@@ -12,9 +12,11 @@ and overrides it where they differ.
   the targetless calibration judgements), gui-mode checks on a Metal session, and work waiting on real
   footage.
 - **Branches.** `develop` holds M9; `feature/M9` is deleted on origin. `feature/M15` (rig design) was
-  cut from M9, had M9 merged in on 2026-11-10 and `develop` on 2026-11-19, so it holds both.
-- **Last verified** on `feature/M15`, 2026-11-19, after merging `develop`: `ctest -j8` **1720/1720**
-  MSVC Debug and **1728/1728** MSVC Release, with video, OpenCV and Ceres on. CI was last green on all
+  cut from M9, had M9 merged in on 2026-11-10 and `develop` on 2026-11-19 and again on 2026-12-01 (PR
+  #3's CI tiers), so it holds both.
+- **Last verified** on `feature/M15`, 2026-12-01, after merging `develop` again: `ctest -j8`
+  **1728/1728** MSVC Release (toolset 14.52), with video, OpenCV and Ceres on. MSVC Debug was last
+  run on 2026-11-19, 1720/1720. CI was last green on all
   eight jobs at `178a5b0` ([run 44204963901](https://github.com/luckyneko/lain/actions/runs/44204963901)); GCC and
   macOS are built only there. gui-mode is verified by the repo owner's eyeball on a Metal machine,
   never by CI.
@@ -292,6 +294,12 @@ beside this repo) before writing:
   A **TEST_CASE name is ASCII** — `catch_discover_tests` hands it back to the executable
   as an argv filter, and a non-ASCII byte does not survive that trip on Windows. Prose and
   SECTION names keep their em dashes.
+  A case that takes **20 s or more on any CI runner is tagged `[comprehensive]`**, and its
+  executable registers through `lain_discover_tests` (cmake/addcatch2.cmake) rather than
+  `catch_discover_tests`, which gives it the ctest label `comprehensive`. Plain `ctest` runs every
+  case; `ctest -LE comprehensive` is the CI tier, which every CI leg but macOS Release runs. A
+  tagged case in an executable still on `catch_discover_tests` is not labelled, and runs in the CI
+  tier.
   **A time or a memory peak is a measurement, not a check.** It belongs in a bench
   (`bench-camera-*`, behind `LAIN_BUILD_BENCHMARK`, never run by ctest), printed rather than
   bounded. The test beside it keeps what the code guarantees. A ctest bound on one fails when

@@ -135,7 +135,7 @@ if(TARGET lain::camera::opencv)
 	lain_opencv_stage_runtime(test-flowview)
 endif()
 
-catch_discover_tests(test-flowview TEST_PREFIX "(flowview) " ${LAIN_TEST_DL_PATHS})
+lain_discover_tests(test-flowview TEST_PREFIX "(flowview) " ${LAIN_TEST_DL_PATHS})
 
 # The synthetic-capture vertical (WORK.md M15 slice 7): the committed example rig plan rendered with
 # lain::rigplan::capture on every kind of device the machine offers, then registered and scored through

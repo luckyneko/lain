@@ -156,7 +156,7 @@ static double rmsOver(const std::vector<registration::RigCamera>& cameras, const
 	return ids.empty() ? 0.0 : evidence(registration::validate(cameras, truth, set, ids)).rmsAngle;
 }
 
-TEST_CASE("the rig's feature tracks measured against their truth", "[camera][registration][comparison]")
+TEST_CASE("the rig's feature tracks measured against their truth", "[camera][registration][comparison][comprehensive]")
 {
 	lain::testing::skipInDebug("the comparison runs in Release builds: a Debug build takes seconds to draw each HD frame");
 	const lain::testing::ThreadPool pool;
