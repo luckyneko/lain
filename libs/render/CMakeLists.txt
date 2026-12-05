@@ -4,10 +4,8 @@
 # the CPU what a ray meets (raycast.h), for a click or a test. It knows
 # nothing of rig plans; a rig plan's realisation at one frame is turned into a render scene elsewhere.
 #
-# Its GLSL is compiled at build time and embedded (cmake/lainShaders.cmake), so nothing is staged
-# beside an executable that links it.
-
-include(lainShaders)
+# Its GLSL is compiled at build time and embedded by archimedes' acm_embed_shaders, so nothing is
+# staged beside an executable that links it.
 
 add_library(render STATIC
 	src/scene.cpp
@@ -19,7 +17,7 @@ add_library(render STATIC
 )
 add_library(lain::render ALIAS render)
 
-lain_embed_shaders(render NAMESPACE lain::render SHADERS
+acm_embed_shaders(render NAMESPACE lain::render SHADERS
 	shaders/scene.vert
 	shaders/scene.frag
 	shaders/distance.frag

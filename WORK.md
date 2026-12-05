@@ -20984,6 +20984,91 @@ look for it.
   `RefinementObservation` is left in code.
 - **Not run:** GCC and macOS.
 
+## archimedes at develop's head, and the shader embedder moved into it (built 2026-12-05)
+
+Two changes, asked for by the repo owner while reviewing M15: `lain::render` stays in lain, and what it
+works around belongs in archimedes, of which the shader embedder was the generic piece. The submodule
+moves from `828c3e2` (archimedes PR #1, the CPU device) to develop's head, `6b3e4e3` (PR #3, review
+fixes), and `lain_embed_shaders` becomes archimedes' `acm_embed_shaders`.
+
+### The bump: 31 commits, and no change to lain
+
+- **What it brings:**
+  - recording and descriptor calls return `acm::Error`, and a command buffer keeps the first
+    rejection, which `submitSync` returns;
+  - a log handler per instance, and validation in archimedes' own tests and CI;
+  - `fragmentStoresAndAtomics` among the curated features, and a depth-stencil state on every
+    graphics pipeline;
+  - usage checks on buffers and textures;
+  - warnings as errors in a top-level archimedes build only, so not inside lain.
+- **lain compiles unchanged**, since `acm::Error` is not `[[nodiscard]]`. The renderer's synchronous
+  paths (`renderer.cpp`, and `viewport.cpp`'s read) already check `submitSync`, so a recording call
+  refused there now becomes a problem rather than a submission. lain's `DescriptorSet::set*` calls
+  still drop theirs: indexed under *Deferred — serialization, params, graphics*.
+
+### The embedder: `acm_embed_shaders`
+
+- **Moved, not rewritten.** `extern/archimedes/cmake/acmShaders.cmake` holds lain's function under
+  archimedes' prefix, and `acmEmbedSpirv.cmake` its build-time script. The generated header
+  (`<target>shaders.h`) and its functions are unchanged, so `libs/render` changes one call and two
+  comments. `cmake/lainShaders.cmake` and `cmake/lainEmbedSpirv.cmake` are gone, and with them lain's
+  include of a path inside archimedes' module directory.
+- **A parent calls it with no include**, as it calls `acm_require_vulkan_runtime`: archimedes' top-level
+  CMakeLists includes the module, and the function finds its own files through
+  `CMAKE_CURRENT_FUNCTION_LIST_DIR`, since a parent's scope does not see archimedes' directory.
+- **One difference: the compiler is found on the first call**, not when the module is included, so a
+  build that embeds nothing fetches no glslang. A library-only archimedes configure fetches none.
+- **Found moving it, fixed in archimedes:** `vk_target_shaders`, which builds the testbed's shaders,
+  passed `--target-env vulkan1.3` as two arguments whatever the compiler, and glslc takes it as one
+  (`--target-env=vulkan1.3`); lain's function had known that. The spelling is now
+  `ACM_GLSL_TARGET_ENV`, set with the compiler in `addGlslang.cmake` and used by both functions. **Not
+  exercised:** this machine has no system glslc, so every build here used glslang from source, whose
+  spelling did not change.
+- **archimedes' proof is its CI `add_subdirectory` smoke.** The parent project embeds a compute shader,
+  and its binary creates it on the CPU device. That covers what the move could break: the call from a
+  parent's scope, the compiler found from there, the generated names. A sabotage (the script dropping
+  each shader's first byte) fails it with "the embedded shader is not SPIR-V".
+- archimedes' CLAUDE.md, README and `docs/TOOLING.md` describe it.
+- **It is archimedes' branch `feature/embed-shaders`, and lain's pin names that branch's commit.** The
+  commit must reach archimedes' remote before lain's is pushed, or the pin cannot be checked out. Merged
+  into archimedes' `develop` with a merge commit, the pin stays good; a squash merge would orphan it, and
+  the pin would move to the squash.
+
+### Verified
+
+On macOS (Apple Silicon, Apple clang, Metal through MoltenVK), Release, with video, camera and Ceres on,
+in a fresh build directory:
+
+- **The bump alone** builds clean: the only warnings are fmt's `char_traits` deprecation and the linker's
+  duplicate libraries, both indexed. `ctest -j8` gives **1727/1728**. The one failure is the comparison
+  case below, which fails identically on the old pin.
+- **With the embedder moved**, `ctest -j8` gives **1727/1728**, the same case failing. Recompiled
+  through `acm_embed_shaders`, the eight shaders are byte-identical to `lain_embed_shaders`' (the same
+  command, `glslang -V --target-env vulkan1.3`), and the generated source differs only in its comment.
+  `format-check` exit 0 over 943 files.
+- **The gui:** the 20 window cases, run with `LAIN_GUI_SMOKE=1`, pass on Metal. `rigplan` ran 90 frames
+  of `three-poles.json` in gui-mode (with a scratch `HOME`), exit 0, and `rigplan render` wrote its 144
+  frames in 4.5 s. The editor was not eyeballed.
+- **archimedes:** the `add_subdirectory` smoke, built as a parent of the edited submodule, passes on
+  SwiftShader (a 264-byte shader). The testbed builds warning-clean. The sabotage above was caught, and
+  the script restored byte-identical.
+- **Not run:** MSVC and GCC; archimedes' own test suite, since no library source changed.
+
+### The comparison case fails on Apple Silicon's GPU (found 2026-12-05)
+
+`one rig registered with a board and without one agrees with itself and its truth`
+(`plugins/camera/test/test_comparison.cpp`) fails on Metal. The targetless rig's worst centre is
+4.13 mm from the truth and from the board's rig, against bounds of 4 mm (0.0041318 and 0.0041360 m);
+the board result and every other check hold.
+
+- **It is not the bump:** archimedes `828c3e2` gives the same numbers to the last digit, and the CPU
+  device passes on both pins.
+- **No Mac's GPU had run it.** Its bounds were set from an RTX 4090 (2.72 mm) and the CPU device
+  (0.87 mm), keeping "a hardware GPU's margin", and macOS CI has only the CPU device. Metal's footage,
+  through macOS arm64's SIFT features (which find others there, as the case's own comment records from
+  CI on 2026-11-12), lands past that margin.
+- Indexed under *Known defects*. Widening the bound or finding out why is the repo owner's call.
+
 ## Outstanding work — one index
 
 Every deferred item, known defect and standing refusal in this file, in one place. It exists because
@@ -21308,6 +21393,13 @@ M12 §Not in this milestone.)*
 - **A finer ray-table lattice near a fold**, at a half or quarter pixel, for a camera whose pixel-corner
   lattice interpolates it worse than the tolerance. **Trigger:** the first realised camera refused for
   it. *(M15 §Sub-slice 4a built.)*
+- **lain drops what `DescriptorSet::set*` returns**: 15 calls, in `libs/render`'s `renderer.cpp` and
+  `viewport.cpp` and `libs/gui`'s `context.cpp`. Since archimedes `6b3e4e3` a write archimedes refuses
+  does nothing and returns why, so a draw reads the descriptor as it was. The `[gpu]` cases check what
+  those draws produce, so a refusal on a tested path would show as a wrong picture rather than a named
+  problem. **Trigger:** a set that could be refused for something a caller chose, such as a layout built
+  from data, or a refusal met in a validation run. *(§archimedes at develop's head, and the shader
+  embedder moved into it.)*
 
 ### Deferred — the app harness
 
@@ -21443,8 +21535,15 @@ review of 2026-10-20 moved after it), with clock-domain identity and timestamp g
 
 ### Known defects, each owed its own commit
 
-Not deferred features — acknowledged bugs, listed here so they stop being rediscovered. **None is
-open.**
+Not deferred features — acknowledged bugs, listed here so they stop being rediscovered. **One is
+open:**
+
+- **The comparison case fails on Apple Silicon's GPU** (found 2026-12-05). `one rig registered with a
+  board and without one agrees with itself and its truth` puts the targetless rig's worst centre
+  4.13 mm out on Metal, against bounds of 4 mm; the CPU device passes, and the result does not depend
+  on archimedes' pin. Its bounds were set on an RTX 4090 and the CPU device, and no Mac's GPU had run
+  it. Widen the bound, or find out why Metal's footage lands there. *(§archimedes at develop's head,
+  and the shader embedder moved into it.)*
 
 **Eleven earlier ones are fixed** — board registration whitening a detector's covariance without
 checking it (2026-11-13; see *Board registration refuses a covariance that is not positive definite*),
