@@ -376,14 +376,21 @@ TEST_CASE("one rig registered with a board and without one agrees with itself an
 
 	// 2. Each method against the truth, and the two against each other, in the truth's metres. The
 	// truth is relative to the rig plan's first camera and both methods chose another, so the
-	// comparison derives the truth again for theirs. Measured, on a hardware GPU and on the CPU device:
-	// - the board result 0.15 and 0.20 mrad and 0.34 and 0.41 mm from the truth once scaled, by 1.00014
-	//   and 1.00018; unscaled, its centres 0.26 and 0.33 mm out;
-	// - the targetless result 1.02 and 0.25 mrad and 2.72 and 0.87 mm, scaled by 4.219 and 4.223;
-	// - the two 0.91 and 0.34 mrad and 2.72 and 1.03 mm apart.
-	// The targetless result moves with the device as much as with the seed (WORK.md, *Fixed-rig footage
-	// from committed rig plans*), so its bounds keep a hardware GPU's margin. The cameras stand 3.2 m
-	// from the room's far side and 0.6 m apart, the board 1.6 m away.
+	// comparison derives the truth again for theirs. The cameras stand 3.2 m from the room's far side and
+	// 0.6 m apart, the board 1.6 m away. Measured on four devices: an RTX 4090 and the CPU device under
+	// Windows, then Metal (an Apple M4 Pro) and the CPU device under macOS arm64:
+	// - the board result 0.15, 0.20, 0.17 and 0.20 mrad and 0.34, 0.41, 0.36 and 0.41 mm from the truth
+	//   once scaled, by 1.00014 to 1.00018; unscaled, its centres 0.26 to 0.33 mm out;
+	// - the targetless result 1.02, 0.25, 1.04 and 0.68 mrad and 2.72, 0.87, 4.13 and 2.88 mm, scaled by
+	//   4.213 to 4.223;
+	// - the two 0.91, 0.34, 0.97 and 0.62 mrad and 2.72, 1.03, 4.14 and 2.90 mm apart.
+	// The targetless result moves with the device and the seed alike. Its error lies across the
+	// baselines, whose directions a row of cameras fixes less well than their lengths. Registered 30
+	// times on the Mac (both devices; seeds 1 to 3; each from all its tracks, then from those within 20,
+	// 5, 2 and 1 px of the still scene), all Ready, its worst centre was 2.4 mm RMS and 4.77 mm at most,
+	// its worst rotation 0.73 mrad RMS and 1.10 at most (WORK.md, *The comparison case fails on Apple
+	// Silicon's GPU*). So its centres are bounded at 0.2% of the 4.2 m median depth, the position
+	// steadiness registration-targetless/1 asks of a Ready rig, and its rotations at 2 mrad.
 	const std::optional<registration::RegisteredRig> byBoard = board.rig();
 	const std::optional<registration::RegisteredRig> byScene = targetless.rig();
 	REQUIRE(byBoard.has_value());
@@ -406,12 +413,12 @@ TEST_CASE("one rig registered with a board and without one agrees with itself an
 	CHECK(unscaled < 0.002);
 	const RigComparison sceneTruth = compareRigs(c.truth, *byScene);
 	REQUIRE(sceneTruth.compared());
-	CHECK(sceneTruth.worstRotation()->rotation < 0.0015);
-	CHECK(sceneTruth.worstCentre()->centre < 0.004);
+	CHECK(sceneTruth.worstRotation()->rotation < 0.002);
+	CHECK(sceneTruth.worstCentre()->centre < 0.008);
 	const RigComparison between = compareRigs(*byBoard, *byScene);
 	REQUIRE(between.compared());
-	CHECK(between.worstRotation()->rotation < 0.0015);
-	CHECK(between.worstCentre()->centre < 0.004);
+	CHECK(between.worstRotation()->rotation < 0.002);
+	CHECK(between.worstCentre()->centre < 0.008);
 	for (const RigComparison* comparison : {&boardTruth, &sceneTruth, &between})
 	{
 		CHECK(comparison->onlyExpected.empty());

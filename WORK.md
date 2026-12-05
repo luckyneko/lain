@@ -21067,7 +21067,106 @@ the board result and every other check hold.
   (0.87 mm), keeping "a hardware GPU's margin", and macOS CI has only the CPU device. Metal's footage,
   through macOS arm64's SIFT features (which find others there, as the case's own comment records from
   CI on 2026-11-12), lands past that margin.
-- Indexed under *Known defects*. Widening the bound or finding out why is the repo owner's call.
+- Measured the same day (below), and fixed by widening the bounds (*Fixed*, at the end).
+
+#### Measured: the targetless method's spread, not Metal's
+
+Release on this Mac (Apple M4 Pro), in a fresh build directory on `feature/M15`, with the case printing
+what step 3's table records. That printout was temporary and has been reverted byte-identical. The
+unmodified case gives the failing digits above.
+
+| | Metal | CPU device |
+|---|---|---|
+| board vs truth: rotation / centre (scale) | 0.17 mrad / 0.36 mm (1.00016) | 0.20 / 0.41 (1.00018) |
+| board vs truth, unscaled centre | 0.28 mm | 0.33 mm |
+| targetless vs truth: rotation / centre, both cam3 | 1.04 mrad / 4.13 mm (scale 4.2214) | 0.68 / 2.88 (4.2132) |
+| targetless centres, cam0 / cam2 / cam3 | 1.14 / 2.69 / 4.13 mm | 0.68 / 0.84 / 2.88 |
+| board vs targetless | 0.97 mrad / 4.14 mm | 0.62 / 2.90 |
+| held out: tracks, members; board / targetless RMS | 54, 147; 1.32 / 1.37 mrad | 54, 140; 0.75 / 0.76 |
+| tracks; off the still scene; worst member | 269; 2; 17.2 px | 269; 3; 14.2 px |
+| members per camera, cam0 to cam3 | 164, 203, 217, 169 | 161, 209, 220, 171 |
+| targetless resampled spread, worst camera (cam3) | 0.64 mrad / 1.4 mm | 0.93 / 1.7 |
+| verdicts | Ready, Ready | Ready, Ready |
+
+Step 3 measured 1.02 mrad / 2.72 mm on the RTX 4090 and 0.25 / 0.87 on the CPU device under Windows.
+
+- **Metal renders the capture right.** Its board result is as close to the truth as on the RTX 4090 and
+  the CPU device, to within 0.05 mrad and 0.05 mm. The geometry the targetless half sees is sound.
+- **No camera is starved.** Metal's members per camera are within 3% of the CPU device's. Its camera
+  pairs share 67 to 128 tracks, against the CPU device's 72 to 135.
+- **The wrong matches are not the cause.** Metal has the two step 3 recorded on the RTX 4090: features of
+  the floor or far wall, slid along their epipolar lines. Registered again from Metal's own tracks
+  without them, cam3 is 3.04 mm from the truth. Keeping only the 230 tracks whose every member lies
+  within 1 px of the still scene, it is 4.40 mm.
+- **The error lies across the baselines.** On Metal, cam3's error is (+0.8, −3.2, −2.6) mm in cam1's
+  frame. On the CPU device it is (−0.5, +2.4, +1.5): the same direction, the other sign. Every camera's
+  error is across its baseline from cam1 rather than along it: on Metal, 1.9, 4.3 and 3.5 mrad of
+  direction for cam0, cam2 and cam3. Four cameras 0.6 m apart in a row 1.75 m long, at a median depth
+  of 4.2 m, fix their baselines' lengths better than their directions. The bootstrap says the same, since cam3's
+  resampled spread is the rig's worst in every draw.
+- **4.13 mm is an ordinary draw.** The plan was registered 30 times: Metal and the CPU device; seeds 1
+  to 3; each seed from all its tracks, then from only those within 20, 5, 2 and 1 px of the still scene.
+  Every result is Ready.
+  - The worst centre is 2.4 mm RMS, and 4.77 mm at most. 3 of the 30 are over 4 mm, all at seed 1:
+    Metal's 4.13 and 4.40, and the CPU device's 4.77 from its tracks within 2 px.
+  - The worst rotation is 0.73 mrad RMS, and 1.10 mrad at most.
+  - The subsets share most of their tracks, so they are not independent draws. What they show is how far
+    the result moves on the same footage.
+  - Fitted as a two-dimensional normal, the worst centre is past 4 mm in about 7% of draws, past 6 mm in
+    0.2%, and past 8 mm in about 2 in 100,000. The worst rotation is past 1.5 mrad in about 1.5%, and
+    past 2 mrad in under 0.1%.
+- **The bounds were set from two draws**, 2.72 and 0.87 mm, with 1.47 times the larger as margin. macOS's
+  arm64 features alone move the CPU device from 0.87 to 2.88 mm.
+- **Found beside it, at the uncommitted seeds only.**
+  - The held-out RMS check (`rmsAngle < 0.002`) failed at seed 2 on the CPU device (23.4 mrad) and at
+    seed 3 on Metal (14.0). Both rigs read the same, so one wrong held-out match decides it. The
+    median-based figure that fitness judges read 0.09 to 0.14 mrad.
+  - At seed 3 on Metal the still-scene check failed too: 6 of 269 tracks against 2%.
+  - At the committed seed, Metal's held-out RMS is 1.37 of 2 mrad for the same reason. Registered again
+    without the two wrong matches, it is 0.65.
+
+**Recommended, and taken by the repo owner the same day (*Fixed*, below):**
+- **Widen both centre checks to 8 mm** (`sceneTruth` and `between`).
+  - 8 mm is 0.2% of the 4.2 m median depth, the position steadiness `registration-targetless/1` asks of
+    a Ready rig.
+  - It is 1.7 times the worst of the 30 draws.
+  - A sabotage of the targetless method, to show what a broken result reads against 8 mm, belongs with
+    the change. Two were run with it (below).
+- **Widen the targetless rotation checks to 2 mrad with them.** None failed, but Metal's 1.04 mrad and the
+  worst draw's 1.10 sit where the RTX 4090's 2.72 mm sat before today.
+- **Restate the case's comment.** Give the targetless numbers on all four devices and the 30-draw spread,
+  in place of "a hardware GPU's margin".
+- **Not recommended:**
+  - 6 mm: 1.25 times the worst draw, which is today's position again on the next device.
+  - Filtering the wrong matches in the method: it takes Metal from 4.13 to 3.04 mm, but the 1 px subset
+    is still 4.40.
+  - A new plan: considered and left on 2026-11-12.
+- **The held-out RMS check is a separate decision.** Judged on `robustAngle`, as fitness is, one wrong
+  held-out match could not decide it. At the committed seed it holds on every device measured.
+
+#### Fixed: the bounds widened (2026-12-05)
+
+`test_comparison.cpp` bounds both targetless comparisons, with the truth and with the board's rig, at
+8 mm and 2 mrad, where they were 4 mm and 1.5 mrad. The case's comment gives the four devices' numbers
+and the 30-draw spread in place of "a hardware GPU's margin". The board's bounds and the held-out RMS
+check are unchanged; the latter is indexed under *Deferred — build and dependencies*.
+
+- **Two sabotages of the targetless method**, each built, its object checked newer than its source, and
+  run on both devices; then the source restored byte-identical and rebuilt.
+  - **The global refinement skipped**, so the result is the incremental placement: **not caught, at
+    either bound.** It reads 2.66 mm and 0.73 mrad on Metal, closer to the truth than the refined
+    4.13 mm, and 2.89 mm and 0.60 mrad on the CPU device, against 2.88 refined. Only the CPU device's
+    verdict moves, to Exploratory on cam3's rotation variation (1.07 mrad), which step 6 allows. On this
+    footage the refinement does not move the result outside the method's spread, so no bound that
+    holds the spread can see it missing; 4 mm could not either.
+  - **Every camera refined with the reference camera's model**, as if one calibration served the whole
+    rig: **caught.** 46.1 mm and 7.5 mrad on Metal, 43.4 mm and 8.8 mrad on the CPU device, over five
+    times the centre bound. The held-out RMS (6.5 and 6.4 mrad) and the verdict (Rejected) fail with
+    them.
+- **Verified** on the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on: warning-clean, the
+  case passing on Metal and the CPU device (202 assertions), `ctest -j8` **1728/1728**, and
+  `format-check` exiting 0 over 943 files. **Not run:** MSVC, GCC, and a Debug build, where the case
+  skips.
 
 ## Outstanding work — one index
 
@@ -21515,6 +21614,11 @@ The rest of the answers' follow-ups, each its own commit. *(§NOTES.txt (2026-11
 - **M15's cases over 20 s are not yet in the comprehensive tier**, so every CI leg runs them: each needs
   `[comprehensive]`, and its executable `lain_discover_tests`. *(§Two test tiers, and Ninja on every
   leg.)*
+- **The comparison case's held-out RMS check** (`rmsAngle < 0.002`) can be decided by one wrong
+  held-out match. At seeds 2 and 3, neither committed, it read 23.4 and 14.0 mrad where the
+  median-based figure fitness judges read 0.09 to 0.14. At the committed seed it holds on every device
+  measured. Judging it on `robustAngle`, as fitness does, is the repo owner's call, left apart from
+  the bounds widened on 2026-12-05. *(§The comparison case fails on Apple Silicon's GPU.)*
 
 ### Backlog tiers — speculative and foundational
 
@@ -21535,17 +21639,12 @@ review of 2026-10-20 moved after it), with clock-domain identity and timestamp g
 
 ### Known defects, each owed its own commit
 
-Not deferred features — acknowledged bugs, listed here so they stop being rediscovered. **One is
-open:**
+Not deferred features — acknowledged bugs, listed here so they stop being rediscovered. **None is
+open.**
 
-- **The comparison case fails on Apple Silicon's GPU** (found 2026-12-05). `one rig registered with a
-  board and without one agrees with itself and its truth` puts the targetless rig's worst centre
-  4.13 mm out on Metal, against bounds of 4 mm; the CPU device passes, and the result does not depend
-  on archimedes' pin. Its bounds were set on an RTX 4090 and the CPU device, and no Mac's GPU had run
-  it. Widen the bound, or find out why Metal's footage lands there. *(§archimedes at develop's head,
-  and the shader embedder moved into it.)*
-
-**Eleven earlier ones are fixed** — board registration whitening a detector's covariance without
+**Twelve earlier ones are fixed** — the comparison case failing on Apple Silicon's GPU (2026-12-05: its
+targetless bounds sat inside the method's own spread, and are widened to 8 mm and 2 mrad; see *The
+comparison case fails on Apple Silicon's GPU*), board registration whitening a detector's covariance without
 checking it (2026-11-13; see *Board registration refuses a covariance that is not positive definite*),
 `gui::Texture` freeing a descriptor set a running frame
 could still read (2026-09-29; see Milestone 14 › *A texture's descriptor outlives the frames that
