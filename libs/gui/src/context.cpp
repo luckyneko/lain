@@ -190,12 +190,11 @@ namespace lain::gui
 
 		entry.texture = texture;
 		entry.descriptor = device->createDescriptorSet(textureLayout);
-		if (!entry.descriptor.valid())
+		if (!entry.descriptor.valid() || entry.descriptor.setSampledImage(0, texture))
 		{
 			resolved.erase(at);
 			return std::nullopt;
 		}
-		entry.descriptor.setSampledImage(0, texture);
 		entry.id = reinterpret_cast<ImTextureID>(acm::interop::descriptorSet(entry.descriptor));
 		return entry.id;
 	}
@@ -249,15 +248,15 @@ namespace lain::gui
 		acm::Texture texture = m->device->createTexture(acm::Format::R8G8B8A8_Unorm, acm::Extent2D{static_cast<std::uint32_t>(img.width()), static_cast<std::uint32_t>(img.height())});
 		if (!texture.valid())
 			return {};
-		texture.upload(img.data(), img.byteSize()); // synchronous; leaves it SHADER_READ_ONLY
+		if (texture.upload(img.data(), img.byteSize())) // synchronous; leaves it SHADER_READ_ONLY
+			return {};
 
 		// The descriptor is archimedes', not one from ImGui's pool (ImGui_ImplVulkan_AddTexture), so
 		// releasing the Texture defers destroying it past every frame that could have drawn it —
 		// which ImGui_ImplVulkan_RemoveTexture, an immediate vkFreeDescriptorSets, did not.
 		acm::DescriptorSet descriptor = m->device->createDescriptorSet(m->textureLayout);
-		if (!descriptor.valid())
+		if (!descriptor.valid() || descriptor.setSampledImage(0, texture))
 			return {};
-		descriptor.setSampledImage(0, texture);
 		const VkDescriptorSet set = acm::interop::descriptorSet(descriptor);
 		return Texture(std::move(texture), std::move(descriptor), reinterpret_cast<ImTextureID>(set));
 	}

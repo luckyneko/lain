@@ -248,12 +248,11 @@ namespace rigplan
 		}
 		// A new texture each time, never one rewritten in place: a frame in flight may be drawing the last.
 		acm::Texture texture = m_device.createTexture(acm::Format::R8G8B8A8_Unorm, acm::Extent2D{std::uint32_t(picture.width()), std::uint32_t(picture.height())});
-		if (!texture.valid())
+		if (!texture.valid() || texture.upload(picture.data(), picture.byteSize())) // synchronous: shader-read when it returns
 		{
 			m_picture = {};
 			return;
 		}
-		texture.upload(picture.data(), picture.byteSize()); // synchronous: shader-read when it returns
 		m_picture = std::move(texture);
 	}
 

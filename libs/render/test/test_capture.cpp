@@ -17,6 +17,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <string>
 #include <vector>
 
 using namespace lain;
@@ -448,6 +449,39 @@ TEST_CASE("a capture tiled finely is the capture tiled coarsely", "[render][capt
 													 << coarseTable.tiles().size() << ", worst relative difference " << worst);
 		CHECK(worst < 1e-4);
 	}
+}
+
+TEST_CASE("a ray table whose tile is larger than the device draws is refused, saying how large each is", "[render][capture][gpu]")
+{
+	REQUIRE_RENDERER(renderer);
+	const std::uint32_t most = renderer.maxTileSide();
+	const acm::DeviceLimits& limits = device->deviceInfo().limits;
+	INFO("a tile at most " << most << " a side on " << device->deviceInfo().name);
+	CHECK(most >= 4096);
+	CHECK(most <= limits.maxImageDimension2D);
+	CHECK(most <= std::min(limits.maxFramebufferWidth, limits.maxFramebufferHeight));
+	CHECK(most <= std::min(limits.maxViewportDimensions[0], limits.maxViewportDimensions[1]));
+
+	// A small pinhole, oversampled until its one face is twice as wide as the device draws.
+	camera::CameraModelParameters p;
+	p.image = {160, 120};
+	p.intrinsics = {150.0, 150.0, 79.5, 59.5};
+	p.distortion = camera::NoDistortion{};
+	CaptureSettings settings;
+	settings.oversampling = 2.0 * most / 160;
+	settings.maxTileSide = 4 * most;
+	const RayTable table = tableOf(modelOf(p), settings);
+	REQUIRE(table.tiles().size() == 1);
+	const CaptureTile& tile = table.tiles()[0];
+	const std::uint32_t side = std::uint32_t(std::max(tile.last.x - tile.first.x, tile.last.y - tile.first.y) + 1);
+	REQUIRE(side > most);
+
+	const GpuRayTableResult uploaded = renderer.upload(table);
+	CHECK_FALSE(uploaded.table);
+	REQUIRE(uploaded.problems.size() == 1);
+	INFO(uploaded.problems[0]);
+	CHECK(uploaded.problems[0].find(std::to_string(side)) != std::string::npos);
+	CHECK(uploaded.problems[0].find(std::to_string(most)) != std::string::npos);
 }
 
 TEST_CASE("a capture refuses a table or scene another renderer uploaded, and a view it cannot draw", "[render][capture][gpu]")

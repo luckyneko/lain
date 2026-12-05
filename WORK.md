@@ -16422,6 +16422,8 @@ format-check clean. Every case ran on Metal and on the CPU device.
     wait a tile and needs no chain at all.
   - The plan's 4b bullet is corrected in place. The finding joins the archimedes todo in the
     Outstanding index.
+  - *(Explained 2026-12-05 on Metal, and not reproduced on the CPU device: §A capture's tile in one
+    submission.)*
 - **Measured on both devices**, at 160×120 with the strong camera set:
 
   | Case | Measured | Bound |
@@ -21004,7 +21006,8 @@ fixes), and `lain_embed_shaders` becomes archimedes' `acm_embed_shaders`.
 - **lain compiles unchanged**, since `acm::Error` is not `[[nodiscard]]`. The renderer's synchronous
   paths (`renderer.cpp`, and `viewport.cpp`'s read) already check `submitSync`, so a recording call
   refused there now becomes a problem rather than a submission. lain's `DescriptorSet::set*` calls
-  still drop theirs: indexed under *Deferred — serialization, params, graphics*.
+  still drop theirs: indexed under *Deferred — serialization, params, graphics*, until *`acm::Error` is
+  `[[nodiscard]]` where nothing else carries it* below checked them, the same day.
 
 ### The embedder: `acm_embed_shaders`
 
@@ -21167,6 +21170,405 @@ check are unchanged; the latter is indexed under *Deferred — build and depende
   case passing on Metal and the CPU device (202 assertions), `ctest -j8` **1728/1728**, and
   `format-check` exiting 0 over 943 files. **Not run:** MSVC, GCC, and a Debug build, where the case
   skips.
+
+## A capture's tile in one submission: archimedes' finish names its readers (built 2026-12-05)
+
+The second archimedes change the capture pass worked around (the Outstanding index, *Two archimedes
+changes the capture pass works around*, item 2), and what lain drops with it. Asked for in three steps:
+find out whether archimedes orders a drawing, a compute read of it and a second drawing in one command
+buffer; if the cause is archimedes', name the stages in the `Sampled` finish and in `transitionImage`;
+then record the capture's tiles without the waits, as far as that allows.
+
+### What 4b's race was
+
+An archimedes `[gpu]` case drew a 1024² target, read every texel in compute, and drew it again, one
+command buffer and one submission, the target finished `CopySrc` and moved to `General` by hand as the
+capture did. Measured on the Mac (Apple M4 Pro, MoltenVK 1.4.1) and the CPU device:
+
+| | Metal | CPU device |
+|---|---|---|
+| one pass | passes, 8 of 8 runs | passes |
+| pass after pass (8 rounds) | 5 to 7 of 8 rounds wrong, up to every texel | passes |
+
+Three temporary edits to archimedes' barriers, since reverted, split it:
+
+- **archimedes' own, a write after a read.** The next pass's begin barrier waited for the attachment's
+  writes and for the finish's stage (a copy, for `CopySrc`), never for a compute read. Wrong texels held
+  a **later** round's colour: the next pass cleared and drew before the read was done.
+- **MoltenVK's, a dropped chain.** With that fixed, a read reached only through the chain
+  COLOR_ATTACHMENT_OUTPUT → TRANSFER → COMPUTE (valid by the spec's chaining) read the **previous**
+  round's colour on 18 to 86% of texels. 1.4.1 is the release that builds barriers from Metal fences,
+  and it does not carry a dependency through a stage that no command used between the two barriers.
+- **Ending the finish at COMPUTE directly fixed both.** The end barrier then needs no chain, and the
+  next begin barrier waits for COMPUTE.
+- **The CPU device passed every variant.** SwiftShader drains at every barrier and runs a dispatch
+  synchronously, so it can show neither race. **4b's race on the CPU device is not reproduced** here
+  (*Not reproduced* below).
+
+Run first without a validation layer, since this Mac had none; validated afterwards (*Under
+validation*, below).
+
+### archimedes: a finish and a transition that name the stages reading them
+
+- **`RenderTargetConfig::sampledBy`**, an `acm::ShaderStage` mask, defaulting to `Fragment` (the old
+  behaviour). A `Sampled` finish's end barrier reaches those stages directly, and the next pass's begin
+  barrier waits for them. An empty mask is refused when the target is made.
+- **`CommandBuffer::transitionImage(texture, from, to, stages)`.** A side in `General` or
+  `ShaderReadOnly` is used in `stages`; the three-argument form keeps `General` for compute and
+  `ShaderReadOnly` for fragment. An empty mask is a recording error.
+- **Cases**, on both devices:
+  - *a target finished for compute is read and drawn again in one command buffer*, one pass and pass
+    after pass;
+  - *transitionImage orders compute writes against compute samples of one image*, eight rounds;
+  - an empty mask refused, in the recording-errors case.
+- **Sabotages, each caught on Metal:** the finish ending at the fragment stage only; the begin barrier
+  blind to compute; `transitionImage` ignoring its stages. The CPU device cannot show them by running,
+  as above; synchronization validation catches the first two there (*Under validation*).
+- archimedes' CLAUDE.md (a new invariant: a barrier names the stage that uses the image),
+  `docs/ARCHITECTURE.md`, `docs/ROUGH-EDGES.md` (the MoltenVK chain), `docs/TESTING.md`, README and
+  WORK.md describe it.
+- **It was built on archimedes' branch `acm-compute-finish`**, cut from lain's pin `80e2e8e`, and
+  combined with the day's other two archimedes changes (*The three archimedes changes combined*), where
+  lain's pin moves to it.
+
+### lain: one submission a tile
+
+- **The intermediate image's target is finished `Sampled` for `Compute`**, and the remap reads it as a
+  sampled image (`texelFetch`, through `GL_EXT_samplerless_texture_functions`), still blending by hand.
+  The texture is no longer a storage image, and the transition to `General` is gone.
+- **Each tile is drawn and remapped in one waited submission**, where it took two.
+- **One wait a tile is left, and it is lain's own:** the next tile rewrites the frame and tile
+  constants both read. Batching a capture's tiles into one submission needs a frame buffer and tile
+  constants per tile, and scene descriptor sets per tile and material, made again whenever the scene
+  is; `rigplan render` updates its scene every frame. One submission's length would then grow with the
+  tile count. **Every camera of both example rig plans is one tile** (measured with a temporary
+  printout, reverted), so they have nothing to batch. Indexed with a trigger.
+- `renderer.cpp`, `state.h` and `capture.comp` say so, and so do ADR-0028 (amended) and the camera
+  view's comment (`cameraviewpane.h`).
+- **Sabotage:** `sampledBy` left at `Fragment`. Built, its object checked newer than its source, and run
+  5 times on Metal: **caught every time.** The tiling case read a worst relative difference of 1.91
+  against 1e-4, and the coverage case thousands of wrong pixels a model, up to 18,415. The CPU device
+  passed it.
+  Restored byte-identical and rebuilt.
+
+### Measured
+
+`rigplan render` of the two example rig plans, Release on the Mac (Apple M4 Pro), three runs each. Its
+capture seconds are `Renderer::capture`'s alone; a measurement, not a check.
+
+| Capture seconds | Metal, two submissions a tile | Metal, one | CPU device, two | CPU device, one |
+|---|---|---|---|---|
+| `three-poles.json` (144 captures) | 1.6, 1.2, 1.5 | 1.0, 0.9, 1.1 | 32.2, 31.1, 31.1 | 35.5, 32.9, 30.7 |
+| `two-methods.json` (64 captures) | 0.8, 0.6, 0.6 | 0.4, 0.5, 0.5 | 16.0, 16.7, 18.6 | 18.2, 17.9, 17.6 |
+
+- **On Metal a capture takes about 7 ms where it took about 10.** One tile each, so the second
+  submission and its wait cost about 3 ms a capture.
+- **A render's wall time does not move on Metal:** the writers set it, and the renderer spent 1.7 to
+  3.0 s of `three-poles`' 4.1 to 6.0 s waiting for room among the frames in flight, before and after.
+- **The CPU device is unchanged within its spread.** SwiftShader's drawing is the capture there.
+
+### Not reproduced: 4b's race on the CPU device
+
+4b's own shape was put back for the experiment: the target finished `CopySrc`, a storage image moved to
+`General` by hand, `imageLoad`, and each tile drawn and remapped in one waited submission. Built (its
+objects and shader checked newer than their sources), then the capture cases were run 10 times on each
+device:
+
+- **Metal failed 10 of 10**, the coverage case on every model and the tiling case at a worst relative
+  difference of 3.27.
+- **The CPU device passed 10 of 10.**
+
+So the CPU device's race 4b recorded does not happen with today's archimedes and its SwiftShader.
+Whether 4b's code or an older SwiftShader differed was not looked into, since the capture no longer
+records that chain. Restored byte-identical and rebuilt.
+
+### Under validation
+
+Afterwards, the Khronos validation layer was built from Khronos' source at
+`vulkan-sdk-1.4.341.0`, the release archimedes pins. It went into a scratch folder outside both repos
+and was found through `VK_ADD_LAYER_PATH` and `DYLD_LIBRARY_PATH`. With `ACM_VALIDATION=1` a layer
+that fails to load fails every archimedes `[gpu]` case, and the loader's log showed it inserted into
+lain's test instances.
+
+- **archimedes: clean.** `ctest` 103/103 under validation and under synchronization validation, on
+  Metal and on the CPU device.
+- **Synchronization validation does not see shader accesses by default.** In this layer, what a shader
+  reads or writes through a descriptor is checked only with `syncval_shader_accesses_heuristic` on as
+  well (`VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`). Without it, neither sabotage
+  below was reported. archimedes' CI pass sets only `validate_sync`: recorded in archimedes' WORK.md,
+  item 1.
+- **With the heuristic it catches this change's hazards on the CPU device**, which cannot show them
+  by running. Two sabotages of archimedes' `RenderTarget.cpp` were run on its case, then restored:
+  - the next pass not waiting for the compute read gives `SYNC-HAZARD-WRITE-AFTER-READ`;
+  - the finish ending at the fragment stage gives that and `SYNC-HAZARD-READ-AFTER-WRITE`.
+- **With the heuristic, archimedes' suite reports one hazard, not this change's.** *Renderer runs a
+  compute pre-pass before the draw* gives `SYNC-HAZARD-WRITE-AFTER-WRITE`: each frame's dispatch writes
+  one storage buffer, ordered only against the vertex stage. Recorded in archimedes' WORK.md.
+- **lain: no message.** `test-render` (54 cases) and `test-camera-comparison` pass on both devices
+  under validation, synchronization validation and the heuristic, and log no validation message.
+- **Found beside it: under synchronization validation a lain `[gpu]` test binary crashes at exit**,
+  after every case has passed (exit 139, on both devices, with or without a capture case). The stack
+  ends inside the layer, in `SyncValidator::PostCallRecordDeviceWaitIdle`. It is reached from
+  `acm::Device::~Device` while `lain::render::testing::Gpu`, a function-local static, is destroyed at
+  exit. Under plain validation `test-render` exits 0. Not looked into further: whether it is the
+  layer's bug or a static's teardown order.
+
+### Verified
+
+On the Mac (Apple M4 Pro, MoltenVK 1.4.1), Release, with video, OpenCV and Ceres on:
+
+- **archimedes:** `ctest` 103/103 on Metal and on the CPU device (`VK_LOADER_DRIVERS_DISABLE='*'`);
+  `format-check` exit 0.
+- **lain:** warning-clean but for the linker's duplicate libraries, already indexed. `ctest -j8`
+  **1728/1728** before the lain change (against the changed archimedes) and after it. `test-render` and
+  `test-camera-comparison` pass on both devices; the capture cases passed 20 runs in a row on Metal.
+  `format-check` exit 0 over 943 files.
+- **The gui:** `rigplan` ran 150 frames of `three-poles.json` in gui-mode (with a scratch `HOME`), exit
+  0, nothing logged. **Not eyeballed**, and whether the camera view, which captures through this path,
+  was the tab in front is not known.
+- **Validation:** *Under validation*, above.
+- **Not run:** MoltenVK other than 1.4.1; MSVC, GCC, and a Debug build; CI; lain's full `ctest` under
+  validation.
+
+## `acm::Error` is `[[nodiscard]]` where nothing else carries it (built 2026-12-05)
+
+The deferred item *lain drops what `DescriptorSet::set*` returns* waited on a trigger. Instead of
+waiting, this change has the compiler find every dropped error, in archimedes and in lain, and handles
+each one. archimedes' change was built on its own branch, `acm-nodiscard-error`, from `80e2e8e`, and
+combined with the other two (*The three archimedes changes combined*).
+
+### The line drawn in archimedes
+
+- **Each call is marked, not the class.** Every public call returning an `acm::Error` is
+  `[[nodiscard]]`:
+  - every handle's `error()`, which says why its factory failed, and the command buffer's sticky one;
+  - `Buffer::write` and `Texture::upload`;
+  - the five `DescriptorSet::set*`;
+  - `CommandBuffer::begin` and `end`;
+  - both `Device::submitSync` and both `Renderer::render`;
+  - `interop::withQueue`.
+- **The exceptions are the recording calls between `begin()` and `end()`.** The command buffer's sticky
+  `error()` keeps their first rejection, and `render` and `submitSync(record)` return it, so a run of
+  them is checked once. Marking the class would make every one a check of its own.
+- **A recording call is still checked on its own where a later call depends on it.** A draw checks the
+  scope and the pipeline, not what was bound before it, so a refused bind followed by a draw records
+  that draw against the last binding.
+- archimedes' CLAUDE.md (*Errors and fallbacks*) states the rule, and ARCHITECTURE.md, README.md (its
+  *Upgrading* section) and TESTING.md follow it.
+- **archimedes' own callers:**
+  - The library's sources needed no change.
+  - Eighteen test files check what they dropped, with `REQUIRE_FALSE`.
+  - The descriptor bench checks its writes.
+  - The testbed's `onUpdate` and `onRenderView` return an `acm::Error`, which ends the run with exit
+    code 1, and the six examples check their writes, uploads and descriptor writes in `onInit`.
+
+### lain
+
+- **`libs/render`:**
+  - `detail::sceneSet` returns the first refused write, filling the set through an out parameter.
+    `buildScene` and `Viewport::record` name the material, as they already did for a refused set.
+  - The ray table's band writes (`upload(RayTable)`), and the viewport's line-set and grid-set writes,
+    are checked. Each refusal is reported where the set's creation already was.
+  - `recordScene` checks each draw's descriptor, vertex and index binds before the draw.
+    `Viewport::record` checks its `setViewportAndScissor`, and the grid's and the lines' binds.
+- **`libs/gui`:** `Context::createTexture` checks its upload and its descriptor write, and
+  `descriptorFor` checks its write. A refusal gives no texture, as a refused creation did. The one
+  explicit discard, `NewFrame`'s `(void)acm::interop::withQueue`, was already there with its reason.
+- **`flowview` and `rigplan`** check `Renderer::render`. When a frame is not drawn, they log a warning
+  if the reason has changed since the last frame.
+- **`rigplan`'s camera view and visibility panes** check their uploads. The camera view adds a problem,
+  and the visibility pane shows no picture.
+- **Tests:** `libs/app`'s and `libs/gui`'s `[gpu]` cases check each `render` and upload with `CHECK`,
+  since they run inside the window's frame loop.
+
+### What dropping them hid
+
+No refusal was met: nothing behaves differently on a path that succeeds. What a refusal would have
+done:
+
+- **A refused bind drew with the bindings from before.** `recordScene` and `Viewport::record` checked
+  their draws but not their binds, so a draw after a refused bind read the previous draw's material,
+  mesh or object offset, or nothing.
+  - The sticky error still refused the submission, so the frame was dropped, not drawn wrong.
+  - But `Viewport::record` reported no problem, so the drop was seen only in `render`'s result, and
+    flowview and rigplan dropped that.
+- **A window frame refused for any reason went unreported.** Both apps dropped `render`'s result.
+- **A refused upload was shown.** `gui::Context::createTexture` returned a texture whose upload had
+  failed, so a preview showed whatever the texture held.
+- **A refused descriptor write left the set as it was**, so a draw read the old descriptor, or none.
+  This is the deferred item's case.
+
+### Left as found
+
+- **The viewport's constructor reports only `frames[0]`'s buffer and set** when they are not created.
+  Another frame's invalid set is now caught when `record` binds it.
+- **`SwapChain::recreate()` returns `bool`**, not an `acm::Error`, so the rule does not reach it.
+- **archimedes' private backend functions are not marked.** A probe that marked them found nothing that
+  dropped one outside a recording.
+
+### Verified
+
+On macOS (Apple Silicon, Apple clang, Metal through MoltenVK), Release:
+
+- **archimedes**, standalone, with warnings as errors: the library, tests, testbed and bench build
+  clean. ctest passes **101/101**, both on the hardware driver and with
+  `VK_LOADER_DRIVERS_DISABLE='*'` (the CPU device only). `format-check` exits 0.
+- **lain**, with video, OpenCV, Ceres and the benchmarks on: warning-clean, apart from the linker's
+  duplicate libraries, which are already indexed. `ctest -j8` passes **1728/1728**. `format-check`
+  exits 0.
+- **Not run:** MSVC and GCC, so code built only on Windows or Linux was not compiled against the marks.
+  The gui was not eyeballed, the testbed was built but not run live, and the validation layer is not
+  installed here, so archimedes' suite ran without it.
+
+## Capture tiles bounded by the device: archimedes' `DeviceLimits` (built 2026-12-05)
+
+The first of the *Two archimedes changes the capture pass works around*: archimedes reports device
+limits, the renderer says how large a tile its device draws and refuses a larger one, and a host that
+asks for larger tiles is held to it. The default tile stays at Vulkan's guaranteed 4096 a side, by
+the repo owner's decision below. The band of the ray table stays at Vulkan's guaranteed 2^27 bytes,
+since measured, a wider one bought nothing.
+
+### Measured first
+
+On this Mac (Apple M4 Pro, Release), the capture call itself, timed around `Renderer::capture` in
+`rigplan render`. The limits were raised by hand through a temporary instrument: an environment
+override of `maxTileSide` and of the band's bytes, and a printout of each camera's tiles and bands.
+The instrument has been reverted byte-identical.
+
+- **Plans:** `two-methods.json`, and copies of it with every sensor 2, 3 and 4 times as many pixels a
+  side at the same field of view (1280 x 720 to 5120 x 2880), each at 2 frames.
+- **Runs:** each frame captured 8 more times. Configurations were interleaved over 5 rounds on Metal
+  (320 captures each) and 3 on the CPU device (48 each), with `--in-flight 1`.
+- **Load:** the two sibling sessions were building and testing at the same time (load average up to
+  70). Medians moved by half between identical one-tile runs, so the fastest capture is the figure to
+  read, and the medians only for direction.
+
+Metal, the fastest capture (median), in ms:
+
+| camera | tiles at 4096 / 8192 / 16384 | 4096 | 8192 | 16384 |
+|---|---|---|---|---|
+| 1280 x 720 | 1 / 1 / 1 | 2.5 (7.5) | 2.5 (7.7) | 2.5 (7.5) |
+| 2560 x 1440 | 2 / 1 / 1 | 11.1 (14.7) | 10.6 (14.1) | 10.7 (13.1) |
+| 3840 x 2160 | 6 / 2 / 1 | 21.2 (33.5) | 20.1 (27.9) | 19.3 (27.7) |
+| 5120 x 2880 | 6 / 2 / 1 | 35.0 (54.8) | 33.6 (43.5) | 33.1 (50.5) |
+
+The CPU device, in ms. Its framebuffer and viewport stop at 8192, so 16384 was not run:
+
+| camera | tiles at 4096 / 8192 | 4096 | 8192 |
+|---|---|---|---|
+| 1280 x 720 | 1 / 1 | 156.6 (229.3) | 156.6 (218.5) |
+| 2560 x 1440 | 2 / 1 | 639.6 (918.5) | 630.4 (885.2) |
+| 3840 x 2160 | 6 / 2 | 1669.8 (2071.5) | 1655.9 (2038.8) |
+
+- **A tile costs 0.3 to 0.4 ms on Metal.** That is its two waited submissions and its draw of the
+  scene. At 3840 x 2160 and 5120 x 2880, 2 tiles in place of 6 took 4 to 5% off the fastest capture,
+  and 1 tile 9% and 5%. On the CPU device every difference is under 1.5%, inside its spread.
+- **Bands: nothing.** At 5120 x 2880, the one size with two bands at 2^27 bytes, one band of 2^31 gave
+  35.1 ms at 6 tiles against 35.0, and 33.0 at one tile against 33.1. A band adds a dispatch to a
+  submission a tile already makes, not a submission.
+- **No camera in an example or a test is affected.** Every one is 1280 x 720 or smaller, one tile.
+  And in `rigplan render`, encoding rather than capturing is the slow part: at 3840 x 2160 the capture
+  was a tenth of the render's time.
+- **If the per-tile waits go**, as the session reworking the capture's submissions may make them, a
+  tile costs only its draw, and fewer tiles matter less still.
+
+### What changed
+
+- **archimedes: `DeviceLimits`**, plain data on `DeviceInfo::limits`, filled at enumeration from
+  `VkPhysicalDeviceLimits`, so a caller reads it before creating a device or from one
+  (`Device::deviceInfo()`). It holds what lain uses, the texture, framebuffer and viewport sides that
+  bound a render target drawn whole, and what archimedes refuses a call for exceeding: the uniform and
+  storage buffer ranges and the compute group count.
+  - **Its test** checks each field against `vkGetPhysicalDeviceProperties` and Vulkan 1.3's minimums.
+    And a dispatch one group past the reported count, along each axis, is refused naming that count.
+  - **Documented** in its CLAUDE.md (the plain-data structs), `docs/ARCHITECTURE.md` (*Device limits*),
+    `docs/ROUGH-EDGES.md`, which now also says a texture's extent is not checked against the limit,
+    and `docs/TESTING.md`.
+- **`Renderer::maxTileSide()`**: the least of the device's largest texture, framebuffer and viewport
+  sides, 0 when the renderer cannot draw. Metal reports 16384. The CPU device reports 8192: its
+  textures reach 16384, but its framebuffer and viewport stop at 8192, which is why the framebuffer
+  limits are in the struct.
+- **`Renderer::upload(RayTable)` refuses a table with a larger tile**, naming both sides, where such a
+  tile would have reached `vkCreateImage` past the device's limit.
+- **`CaptureSettings::maxTileSide` stays 4096 by default**, the repo owner's decision on 2026-12-05
+  (below). A host may ask for more, up to `Renderer::maxTileSide()`.
+- **The two hosts that build tables take the lesser of their settings and the device's side:**
+  `rigplan::writeCapture`, whose renderer is now made before its tables so the check before writing
+  builds them as the capture will, and the editor's camera view.
+- ADR-0028 and CONTEXT.md (*Intermediate image*) are amended.
+
+### Where the limit enters, and what was not chosen
+
+The ray table is built on the CPU with no device, and its tiles are part of it. So the settings carry
+the bound a host asks for, the renderer says what its device draws, a host that has a renderer takes
+the lesser, and `upload` refuses rather than clamps.
+
+- **The default: 4096, the repo owner's decision on 2026-12-05.** This change first proposed 8192,
+  the side at which the tile texture reaches 2^30 bytes, the largest allocation every Vulkan device
+  makes. The repo owner kept 4096 for memory, 256 MiB of tile texture a table on the device against
+  1 GiB at 8192 (plus a quarter of either in depth), and for a capture that tiles the same way on
+  every device. What 8192 would buy, measured above: 4 to 5% at 3840 x 2160 and 5120 x 2880 on Metal,
+  nothing on the CPU device, and nothing for the 1280 x 720 cameras in use, one tile either way.
+- **Not chosen: tiling at upload.** Tiling the table for the device as it is uploaded would move the
+  tile pass, a sweep over every pixel, into `upload`, and change what `RayTable::tiles()` means to the
+  tests.
+- **Not chosen: the hosts widening the default.** A host would then overwrite a setting its caller
+  may have chosen; a host takes only the lesser.
+- **Not chosen: the device's own side.** On Metal that is a 4 GiB tile texture, and on an RTX 4090's
+  32768, 16 GiB, for 5 to 9% over 4096.
+
+### Verified
+
+On the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on:
+
+- **archimedes**, standalone: warning-clean, and `ctest -j8` 102/102 with the hardware drivers on and
+  with `VK_LOADER_DRIVERS_DISABLE='*'`. Validation did not run: `VK_LAYER_KHRONOS_validation` is not
+  installed on this machine, so three cases skip. `format-check` exits 0.
+- **lain**: warning-clean apart from the indexed linker note, `ctest -j8` **1729/1729** (1728 and the
+  new case), and `format-check` exits 0 over 943 files, each run again once the default was back at
+  4096. The new `test-render` case runs on Metal and
+  the CPU device, and the comparison case passes on both (202 assertions).
+- **The real binary:** `rigplan render` of the 3840 x 2160 copy draws each camera in 6 tiles at the
+  default, and drew 2 on both devices with 8192 asked for. With 16384 asked for through a temporary
+  override, since reverted, Metal drew 1 tile and the CPU device was held to 8192 and drew 2. The
+  editor ran 120 frames of `three-poles.json` and exited 0.
+- **Not run:** MSVC, GCC, a Debug build, an eyeball of the gui (the camera view's change is one line),
+  and a device that draws less than a host asks for. None here does, so the `test-render` case forces
+  the refusal by oversampling past the device's side.
+- **archimedes' change was built on a local branch, `acm-device-limits`**, from `80e2e8e`
+  (`feature/embed-shaders`), and combined with the other two (*The three archimedes changes
+  combined*), where lain's pin moves to it.
+
+## The three archimedes changes combined (2026-12-05)
+
+The compute-read fix, the `[[nodiscard]]` marks and the device limits were each built in a worktree of
+their own, from lain's `b21bcbf` and archimedes' `80e2e8e`, then combined in the main checkout in that
+order. All of it is uncommitted.
+
+- **archimedes combined without a conflict.** In lain, four places overlapped:
+  - `renderer.cpp`'s capture descriptors: the remap's intermediate image is bound as a sampled image
+    (the compute-read fix), inside the loop that checks each write (`[[nodiscard]]`).
+  - `Renderer::upload` keeps the tile-size refusal (the limits) before it creates the intermediate
+    image, which is no longer a storage image (the compute-read fix).
+  - ADR-0028 carries both of the day's amendments.
+  - This file: the three sections above, and one Outstanding item for both archimedes changes.
+- **Verified** on the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on:
+  - **archimedes**, standalone: the library, tests, testbed and bench build warning-clean. ctest passes
+    **104/104** with the hardware drivers, with `VK_LOADER_DRIVERS_DISABLE='*'`, and under the
+    validation layer with `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=1`. That layer was the one the
+    compute-read work built, so the three validation cases ran rather than skipped. `format-check`
+    exits 0.
+  - **lain** builds warning-clean. `ctest -j8` passes **1729/1729**, and `format-check` exits 0 over
+    943 files.
+  - **The gui:** `test-app` and `test-gui` pass with `LAIN_GUI_SMOKE=1` (17 and 15 cases). Under a
+    scratch `HOME`, rigplan (`three-poles.json`) and flowview (`--example`) each ran 120 frames, exited
+    0 and logged no warning. `rigplan render` of `three-poles.json` wrote 144 frames of 6 cameras, 1.0 s
+    of it capturing. **Not eyeballed.**
+  - **Not run:** MSVC, GCC, a Debug build, CI, and lain's suite under validation.
+- **lain's pin moves to archimedes `17e7492`**, the three changes as one commit on
+  `feature/embed-shaders`, after `80e2e8e`. Neither is on archimedes' remote yet. As with `80e2e8e`
+  (*archimedes at develop's head*), the branch must be pushed before lain's commit is, and merged into
+  archimedes' `develop` with a merge commit, not a squash, or the pin is orphaned.
 
 ## Outstanding work — one index
 
@@ -21465,23 +21867,22 @@ M12 §Not in this milestone.)*
   sequence), and **keyboard-search add**. *(ADR-0005.)*
 - **The non-encoding swapchain** — designed, dormant on MoltenVK; an archimedes change for when a
   target surface actually forces sRGB. *(ADR-0002.)*
-- **Two archimedes changes the capture pass works around** (decided 2026-10-24: not in M15 slice 4):
-  1. **Device-limit queries:** `maxImageDimension2D`, `maxStorageBufferRange`, and the per-stage
-     storage-image count. Today none is exposed, so a capture keeps to Vulkan's guaranteed minimums:
-     a tile at most 4096 a side, a band at most 2^27 bytes.
-  2. **A `Sampled` finish and a `ShaderReadOnly` transition whose barriers reach the compute stage.**
-     Both are fragment-only (`RenderTarget.cpp`, `Convert.cpp`), so a capture renders with `CopySrc`,
-     transitions to `General`, and reads with `imageLoad`. **And that chain, recorded in one command
-     buffer, did not order the reads after the drawing** on MoltenVK or SwiftShader (M15 sub-slice
-     4b), though archimedes records its barriers in a valid order. So a capture draws and remaps
-     each tile in two waited submissions. Whether the cause is the drivers or the chain wants its
-     own archimedes test: a compute read of a target finished with `CopySrc` in the same command
-     buffer.
-
-  **Once they land**, lain drops the fixed limits (sizing tiles and bands to the device), the
-  storage-image chain (sampling a `Sampled` target directly), and the second submission a tile. **Trigger:** the first capture the fixed
-  limits measurably slow, or a second compute pass that reads a rendered target. *(M15 §Slice 4
-  planned; ADR-0028.)*
+- **Two archimedes changes the capture pass worked around** (decided 2026-10-24: not in M15 slice 4;
+  **both built 2026-12-05**, and one wait a tile left, which is lain's own):
+  1. **Device-limit queries: built 2026-12-05** (§Capture tiles bounded by the device). archimedes
+     reports `DeviceLimits`, `Renderer::maxTileSide()` is the largest tile the device draws, and
+     `upload` refuses a larger one. A tile stays 4096 a side by default (the repo owner, 2026-12-05),
+     and a host may ask for more, up to what its device draws. A band stays at 2^27 bytes, since a
+     wider one measured no faster, and the per-stage storage-image count is not needed: a capture
+     binds one, of the four every device allows.
+  2. **Built 2026-12-05: a `Sampled` finish and a `transitionImage` that name the shader stages
+     reading them** (`RenderTargetConfig::sampledBy`, and `stages`). A capture finishes its tile's
+     target for compute, samples it, and draws and remaps each tile in one waited submission, where it
+     took two. **Left, and lain's own: one wait a tile**, since the next tile rewrites the frame and
+     tile constants both read. One submission a capture needs those per tile, with scene descriptor
+     sets per tile and material made again whenever the scene is, and grows with the tile count; every
+     camera of the example rig plans is one tile. **Trigger:** a capture of many tiles measurably
+     slowed by its waits. *(§A capture's tile in one submission; M15 §Slice 4 planned; ADR-0028.)*
 - **MSAA in a capture's face pass.** Without it a silhouette is placed to ±0.5 / m camera px; a texture
   feature such as a board is not affected. Per-format multisample support needs checking first, since
   archimedes clamps the sample count per device. **Trigger:** a measurement that needs silhouettes
@@ -21492,13 +21893,6 @@ M12 §Not in this milestone.)*
 - **A finer ray-table lattice near a fold**, at a half or quarter pixel, for a camera whose pixel-corner
   lattice interpolates it worse than the tolerance. **Trigger:** the first realised camera refused for
   it. *(M15 §Sub-slice 4a built.)*
-- **lain drops what `DescriptorSet::set*` returns**: 15 calls, in `libs/render`'s `renderer.cpp` and
-  `viewport.cpp` and `libs/gui`'s `context.cpp`. Since archimedes `6b3e4e3` a write archimedes refuses
-  does nothing and returns why, so a draw reads the descriptor as it was. The `[gpu]` cases check what
-  those draws produce, so a refusal on a tested path would show as a wrong picture rather than a named
-  problem. **Trigger:** a set that could be refused for something a caller chose, such as a layout built
-  from data, or a refusal met in a validation run. *(§archimedes at develop's head, and the shader
-  embedder moved into it.)*
 
 ### Deferred — the app harness
 

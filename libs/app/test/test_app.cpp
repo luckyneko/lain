@@ -87,12 +87,13 @@ namespace
 		}
 	};
 
-	// Windowed smoke: clear the frame.
+	// Windowed smoke: clear the frame. The delegates CHECK rather than REQUIRE what render returns:
+	// they run inside the frame loop, which an exception would unwind.
 	struct ClearWindow : app::WindowDelegate
 	{
 		void onRender(app::Window& window, const app::TimeState&) override
 		{
-			window.renderer().render([](acm::CommandBuffer, uint32_t) {});
+			CHECK_FALSE(window.renderer().render([](acm::CommandBuffer, uint32_t) {}));
 		}
 	};
 
@@ -141,7 +142,8 @@ namespace
 			if (!source.valid() || !readback.valid())
 				return false;
 			const std::vector<std::uint8_t> pixels(bytes, kFill);
-			source.upload(pixels.data(), pixels.size()); // synchronous; leaves it ShaderReadOnly
+			if (source.upload(pixels.data(), pixels.size())) // synchronous; leaves it ShaderReadOnly
+				return false;
 			const std::vector<std::uint8_t> zeros(bytes, 0);
 			return !readback.write(zeros.data(), zeros.size());
 		}
@@ -150,17 +152,17 @@ namespace
 		{
 			if (time.frame != lastFrame)
 			{
-				window.renderer().render([](acm::CommandBuffer&, uint32_t) {});
+				CHECK_FALSE(window.renderer().render([](acm::CommandBuffer&, uint32_t) {}));
 				return;
 			}
 			// A copy is a transfer, so it goes in the pre-pass, outside the rendering scope.
-			window.renderer().render(
+			CHECK_FALSE(window.renderer().render(
 				[this](acm::CommandBuffer& cmd, uint32_t)
 				{
 					cmd.transitionImage(source, acm::ImageLayout::ShaderReadOnly, acm::ImageLayout::TransferSrc);
 					cmd.copyTextureToBuffer(source, readback);
 				},
-				[](acm::CommandBuffer&, uint32_t) {});
+				[](acm::CommandBuffer&, uint32_t) {}));
 		}
 
 		void onShutdown(app::Window&) override
@@ -212,7 +214,7 @@ namespace
 			lastFrame = time.frame;
 			if (time.frame == 2 || time.frame == 6)
 				window.requestClose();
-			window.renderer().render([](acm::CommandBuffer, uint32_t) {});
+			CHECK_FALSE(window.renderer().render([](acm::CommandBuffer, uint32_t) {}));
 		}
 
 		bool onCloseRequested(app::Window&) override

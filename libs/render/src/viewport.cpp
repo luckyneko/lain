@@ -86,16 +86,17 @@ namespace lain::render
 			gridConfig.blend = acm::BlendMode::AlphaBlend; // transparent between its lines
 			m->grid = device.createPipeline(grid, target, gridConfig);
 		}
+		acm::Error written; // the first refused write of a frame's grid set
 		for (detail::ViewportState::Frame& frame : m->frames)
 		{
 			frame.constants = device.createBuffer(sizeof(detail::FrameConstants), acm::BufferUsage::Uniform);
 			frame.gridSet = device.createDescriptorSet(m->renderer->gridLayout);
-			if (frame.constants.valid() && frame.gridSet.valid())
-				frame.gridSet.setBuffer(0, frame.constants);
+			if (frame.constants.valid() && frame.gridSet.valid() && !written)
+				written = frame.gridSet.setBuffer(0, frame.constants);
 		}
 
 		for (const acm::Error& error : {target.error(), m->scene.error(), m->lines.error(), m->grid.error(), m->frames[0].constants.error(),
-										m->frames[0].gridSet.error()})
+										m->frames[0].gridSet.error(), written})
 		{
 			if (error)
 			{
@@ -181,9 +182,9 @@ namespace lain::render
 			f.sets.clear();
 			for (std::size_t i = 0; i < gpu.materials.size(); ++i)
 			{
-				acm::DescriptorSet set = detail::sceneSet(*m->renderer, gpu, i, f.constants);
-				if (!set.valid())
-					return {string::format("the device refused material {}'s descriptors: {}", i, set.error().message())};
+				acm::DescriptorSet set;
+				if (const acm::Error error = detail::sceneSet(*m->renderer, gpu, i, f.constants, set))
+					return {string::format("the device refused material {}'s descriptors: {}", i, error.message())};
 				f.sets.push_back(std::move(set));
 			}
 			f.sceneSerial = gpu.serial;
@@ -205,8 +206,14 @@ namespace lain::render
 				f.lineCapacity = 0;
 				return {"the device refused the lines: " + error.message()};
 			}
-			f.lineSet.setBuffer(0, f.constants);
-			f.lineSet.setBuffer(1, f.lineVertices);
+			for (const acm::Error& error : {f.lineSet.setBuffer(0, f.constants), f.lineSet.setBuffer(1, f.lineVertices)})
+			{
+				if (error)
+				{
+					f.lineCapacity = 0;
+					return {"the device refused the lines: " + error.message()};
+				}
+			}
 			f.lineCapacity = capacity;
 		}
 		if (vertices > 0)
@@ -229,27 +236,28 @@ namespace lain::render
 												  srgb.fromLinear(std::clamp(gpu.background.g, 0.0f, 1.0f)),
 												  srgb.fromLinear(std::clamp(gpu.background.b, 0.0f, 1.0f)), 1.0f))
 			return {"the device refused the viewport's drawing: " + error.message()};
-		cmd.setViewportAndScissor(extent);
-		acm::Error error = detail::recordScene(cmd, m->scene, gpu, f.sets);
+		// Every call the draws depend on is checked before them: a refused one records nothing, and a draw
+		// does not check what was set or bound before it.
+		acm::Error error = cmd.setViewportAndScissor(extent);
+		if (!error)
+			error = detail::recordScene(cmd, m->scene, gpu, f.sets);
 		// The grid's backdrop after the scene, so the depth it is tested against is the scene's, and
 		// before the lines, which are drawn over everything that is not in front of them.
 		if (!error && grid)
 		{
 			error = cmd.bindPipeline(m->grid);
 			if (!error)
-			{
-				cmd.bindDescriptorSet(m->grid, f.gridSet);
+				error = cmd.bindDescriptorSet(m->grid, f.gridSet);
+			if (!error)
 				error = cmd.draw(6);
-			}
 		}
 		if (!error && vertices > 0)
 		{
 			error = cmd.bindPipeline(m->lines);
 			if (!error)
-			{
-				cmd.bindDescriptorSet(m->lines, f.lineSet);
+				error = cmd.bindDescriptorSet(m->lines, f.lineSet);
+			if (!error)
 				error = cmd.draw(std::uint32_t(vertices));
-			}
 		}
 		cmd.endRendering();
 		if (error)

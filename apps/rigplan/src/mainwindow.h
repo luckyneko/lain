@@ -56,5 +56,7 @@ namespace rigplan
 		bool m_seedLayout = false;
 		bool m_resetLayout = false;
 		std::string m_title; // what the title bar says, so it is set only when it changes
+		// Why the last frame was not drawn, so it is logged only when it changes.
+		std::string m_renderError;
 	};
 } // namespace rigplan

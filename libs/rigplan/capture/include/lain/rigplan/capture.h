@@ -50,6 +50,7 @@ namespace lain::rigplan
 		// Both deviation scales, locked together (CONTEXT.md, "Deviation scale"); the rig plan's otherwise.
 		std::optional<double> deviation;
 		std::optional<double> noise; // the noise scale; the rig plan's otherwise
+		// Its maxTileSide is lowered to what the device draws (Renderer::maxTileSide), if more.
 		render::CaptureSettings settings;
 		// How many frames may be recorded, encoded and written at once, on the process pool, while the
 		// device renders the next; unset is one a pool worker (at least one), since each frame is one

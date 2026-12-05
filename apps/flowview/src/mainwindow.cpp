@@ -14,6 +14,7 @@
 #include <lain/gui/dock.h>	  // the docking seam (no imgui_internal in the app)
 #include <lain/gui/gui.h>	  // IsAnyItemActive (coalesce a drag into one undo snapshot)
 #include <lain/gui/nodes.h>	  // SelectNode (re-select after an undo/redo restore)
+#include <lain/log/log.h>
 
 #include <archimedes/archimedes.h>
 
@@ -317,8 +318,11 @@ namespace flowview
 		// later frame starts the next.
 		appDelegate.pumpRun(m_ctx.options.trigger, gestureEnded);
 
-		window.renderer().render([&](acm::CommandBuffer cmd, uint32_t frame)
-								 { m_guiCtx->render(cmd, frame); });
+		const acm::Error rendered = window.renderer().render([&](acm::CommandBuffer cmd, uint32_t frame)
+															 { m_guiCtx->render(cmd, frame); });
+		if (rendered && rendered.message() != m_renderError)
+			log::warn("flowview: the window's frame was not drawn: {}", rendered.message());
+		m_renderError = rendered.message();
 	}
 
 	bool MainWindow::onCloseRequested(app::Window& window)

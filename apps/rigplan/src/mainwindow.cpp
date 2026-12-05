@@ -9,6 +9,7 @@
 #include <lain/gui/dock.h>
 #include <lain/gui/gizmo.h> // IsUsing: a gizmo drag, like a widget's, is one step of history
 #include <lain/gui/gui.h>
+#include <lain/log/log.h>
 #include <lain/string/format.h>
 
 #include <archimedes/archimedes.h>
@@ -120,10 +121,13 @@ namespace rigplan
 
 		// The Viewport is drawn into its texture in the pre-pass, outside any rendering scope, and the pane
 		// shows that texture when ImGui records the frame after it (gui::FrameTexture).
-		window.renderer().render([&](acm::CommandBuffer& cmd, std::uint32_t frame)
-								 { m_viewport->record(cmd, frame); },
-								 [&](acm::CommandBuffer& cmd, std::uint32_t frame)
-								 { m_gui->render(cmd, frame); });
+		const acm::Error rendered = window.renderer().render([&](acm::CommandBuffer& cmd, std::uint32_t frame)
+															 { m_viewport->record(cmd, frame); },
+															 [&](acm::CommandBuffer& cmd, std::uint32_t frame)
+															 { m_gui->render(cmd, frame); });
+		if (rendered && rendered.message() != m_renderError)
+			log::warn("the window's frame was not drawn: {}", rendered.message());
+		m_renderError = rendered.message();
 	}
 
 	bool MainWindow::onCloseRequested(app::Window& window)

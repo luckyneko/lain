@@ -34,18 +34,22 @@ namespace lain::render
 			}
 		}
 
-		acm::DescriptorSet sceneSet(const RendererState& renderer, const SceneState& scene, std::size_t material, const acm::Buffer& frame)
+		acm::Error sceneSet(const RendererState& renderer, const SceneState& scene, std::size_t material, const acm::Buffer& frame,
+							acm::DescriptorSet& set)
 		{
-			acm::DescriptorSet set = renderer.device->createDescriptorSet(renderer.sceneLayout);
+			set = renderer.device->createDescriptorSet(renderer.sceneLayout);
 			if (!set.valid())
-				return set;
+				return set.error();
 			const std::size_t texture = scene.materialTextures[material];
-			set.setBuffer(0, frame);
-			set.setDynamicBuffer(1, scene.objects, sizeof(ObjectConstants));
-			set.setBuffer(2, scene.materials[material]);
-			set.setTexture(3, texture < scene.textures.size() ? scene.textures[texture] : scene.white, renderer.sampler);
-			set.setBuffer(4, scene.lights);
-			return set;
+			for (const acm::Error& error :
+				 {set.setBuffer(0, frame), set.setDynamicBuffer(1, scene.objects, sizeof(ObjectConstants)), set.setBuffer(2, scene.materials[material]),
+				  set.setTexture(3, texture < scene.textures.size() ? scene.textures[texture] : scene.white, renderer.sampler),
+				  set.setBuffer(4, scene.lights)})
+			{
+				if (error)
+					return error;
+			}
+			return {};
 		}
 
 		FrameConstants frameConstants(const SceneState& scene, const View& view, bool encode, const Grid* grid)
@@ -91,9 +95,14 @@ namespace lain::render
 				return error;
 			for (const SceneState::Draw& draw : scene.draws)
 			{
-				cmd.bindDescriptorSet(pipeline, sets[draw.material], draw.objectOffset);
-				cmd.bindVertexBuffer(scene.meshes[draw.mesh].vertices);
-				cmd.bindIndexBuffer(scene.meshes[draw.mesh].indices);
+				// Each bind checked before the draw: a refused bind records nothing, and archimedes' draw does
+				// not check what is bound, so it would read what an earlier draw bound, or nothing.
+				if (acm::Error error = cmd.bindDescriptorSet(pipeline, sets[draw.material], draw.objectOffset))
+					return error;
+				if (acm::Error error = cmd.bindVertexBuffer(scene.meshes[draw.mesh].vertices))
+					return error;
+				if (acm::Error error = cmd.bindIndexBuffer(scene.meshes[draw.mesh].indices))
+					return error;
 				if (acm::Error error = cmd.drawIndexed(draw.indexCount, 1, draw.firstIndex, 0, 0))
 					return error;
 			}
@@ -179,7 +188,7 @@ namespace lain::render
 		m->captureLayout = device.createDescriptorSetLayout({
 			{0, acm::DescriptorType::UniformBuffer, acm::ShaderStage::Compute},
 			{1, acm::DescriptorType::UniformBuffer, acm::ShaderStage::Compute},
-			{2, acm::DescriptorType::StorageImage, acm::ShaderStage::Compute},
+			{2, acm::DescriptorType::SampledImage, acm::ShaderStage::Compute},
 			{3, acm::DescriptorType::StorageBuffer, acm::ShaderStage::Compute},
 			{4, acm::DescriptorType::StorageBuffer, acm::ShaderStage::Compute},
 		});
@@ -460,9 +469,9 @@ namespace lain::render
 			return refused("the frame constants", gpu->frame.error());
 		for (std::size_t i = 0; i < scene.materials.size(); ++i)
 		{
-			acm::DescriptorSet set = detail::sceneSet(renderer, *gpu, i, gpu->frame);
-			if (!set.valid())
-				return refused(string::format("material {}'s descriptors", i), set.error());
+			acm::DescriptorSet set;
+			if (const acm::Error error = detail::sceneSet(renderer, *gpu, i, gpu->frame, set))
+				return refused(string::format("material {}'s descriptors", i), error);
 			gpu->sets.push_back(std::move(set));
 		}
 
@@ -597,6 +606,16 @@ namespace lain::render
 		return {std::move(distances), {}};
 	}
 
+	std::uint32_t Renderer::maxTileSide() const
+	{
+		if (!m->problems.empty())
+			return 0;
+		// A tile is a texture drawn whole as a render target, so the framebuffer and viewport bound it too.
+		const acm::DeviceLimits& limits = m->device->deviceInfo().limits;
+		return std::min({limits.maxImageDimension2D, limits.maxFramebufferWidth, limits.maxFramebufferHeight, limits.maxViewportDimensions[0],
+						 limits.maxViewportDimensions[1]});
+	}
+
 	GpuRayTableResult Renderer::upload(const RayTable& table)
 	{
 		if (!m->problems.empty())
@@ -615,20 +634,28 @@ namespace lain::render
 		const auto refused = [](const std::string& what, const acm::Error& error)
 		{ return GpuRayTableResult{std::nullopt, {string::format("the device refused {}: {}", what, error.message())}}; };
 
-		// One texture for every tile, drawn into in turn, so it is as large as the largest. A storage image
-		// too, since the remap reads it as one: archimedes orders a compute read after a drawing only that way.
+		// One texture for every tile, drawn into in turn, so it is as large as the largest. Its target is
+		// finished for the remap, which samples it: the remap's reads wait for a tile's drawing directly,
+		// with no chain of barriers between, and the next tile's drawing waits for those reads.
 		acm::Extent2D largest{1, 1};
 		for (const CaptureTile& tile : gpu->tiles)
 		{
 			largest.width = std::max(largest.width, std::uint32_t(tile.last.x - tile.first.x + 1));
 			largest.height = std::max(largest.height, std::uint32_t(tile.last.y - tile.first.y + 1));
 		}
-		acm::TextureConfig storage;
-		storage.storage = true;
-		gpu->texels = device.createTexture(kColourFormat, largest, storage);
+		const std::uint32_t side = std::max(largest.width, largest.height);
+		if (side > maxTileSide())
+		{
+			return {std::nullopt, {string::format("a tile of the ray table is {} texels a side, and this device draws at most {} "
+												  "(CaptureSettings::maxTileSide)",
+												  side, maxTileSide())}};
+		}
+		gpu->texels = device.createTexture(kColourFormat, largest);
 		if (!gpu->texels.valid())
 			return refused("the intermediate image", gpu->texels.error());
-		gpu->target = device.createRenderTarget(gpu->texels, acm::RenderTargetConfig{acm::RenderTargetFinish::CopySrc, true});
+		acm::RenderTargetConfig finished{acm::RenderTargetFinish::Sampled, true};
+		finished.sampledBy = acm::ShaderStage::Compute;
+		gpu->target = device.createRenderTarget(gpu->texels, finished);
 		if (!gpu->target.valid())
 			return refused("the intermediate image's target", gpu->target.error());
 		gpu->tileConstants = device.createBuffer(sizeof(detail::TileConstants), acm::BufferUsage::Uniform);
@@ -670,11 +697,13 @@ namespace lain::render
 			band.set = device.createDescriptorSet(m->captureLayout);
 			if (!band.set.valid())
 				return refused(name + "'s descriptors", band.set.error());
-			band.set.setBuffer(0, gpu->tileConstants);
-			band.set.setBuffer(1, band.constants);
-			band.set.setStorageImage(2, gpu->texels);
-			band.set.setBuffer(3, band.corners);
-			band.set.setBuffer(4, band.sums);
+			for (const acm::Error& error : {band.set.setBuffer(0, gpu->tileConstants), band.set.setBuffer(1, band.constants),
+											band.set.setSampledImage(2, gpu->texels), band.set.setBuffer(3, band.corners),
+											band.set.setBuffer(4, band.sums)})
+			{
+				if (error)
+					return refused(name + "'s descriptors", error);
+			}
 			gpu->bands.push_back(std::move(band));
 		}
 		return {GpuRayTable{std::move(gpu)}, {}};
@@ -734,15 +763,12 @@ namespace lain::render
 			if (const acm::Error error = rays.tileConstants.write(&constants, sizeof(constants)))
 				return {{}, {"the device refused a tile's constants: " + error.message()}};
 
-			// Each tile is drawn and waited for, then remapped and waited for: two submissions, not one.
-			// Re-rendering the one texture in a single command buffer would race the previous tile's
-			// remap, and archimedes cannot fence a depth attachment. And within one command buffer,
-			// CopySrc's finish followed by a transition to General (the only chain archimedes offers to
-			// the compute stage) did not, measured, order the remap's reads after the drawing on MoltenVK
-			// or on the CPU device: some rays read texels not yet drawn. The wait between the two does.
+			// Each tile is drawn and remapped in one submission, and waited for, since the next tile
+			// rewrites the frame and tile constants both read. The target's finish (Sampled, for compute)
+			// orders the remap's reads after the drawing.
 			const acm::Extent2D extent{tileView.image.width, tileView.image.height};
 			acm::Error recording;
-			acm::Error submitted = device.submitSync(
+			const acm::Error submitted = device.submitSync(
 				[&](acm::CommandBuffer& cmd)
 				{
 					recording = cmd.beginRendering(rays.target, gpu.background.r, gpu.background.g, gpu.background.b, 0.0f);
@@ -751,19 +777,12 @@ namespace lain::render
 					cmd.setViewportAndScissor(extent);
 					recording = detail::recordScene(cmd, m->pipeline, gpu, gpu.sets);
 					cmd.endRendering();
-				});
-			if (recording)
-				return {{}, {"the device refused a tile's drawing: " + recording.message()}};
-			if (submitted)
-				return {{}, {"the device failed a tile's drawing: " + submitted.message()}};
+					if (recording)
+						return;
 
-			submitted = device.submitSync(
-				[&](acm::CommandBuffer& cmd)
-				{
-					// The previous tile's additions, made visible to this one's, and the drawing to its reads.
+					// The previous tile's additions, made visible to this one's.
 					for (const detail::RayTableState::Band& band : rays.bands)
 						cmd.bufferBarrier(band.sums, acm::ShaderStage::Compute, acm::ShaderStage::Compute);
-					cmd.transitionImage(rays.texels, acm::ImageLayout::TransferSrc, acm::ImageLayout::General);
 					cmd.bindComputePipeline(m->capturePipeline);
 					for (const detail::RayTableState::Band& band : rays.bands)
 					{
@@ -775,8 +794,10 @@ namespace lain::render
 						cmd.dispatch(std::uint32_t(tile.pixelEnd.x - tile.pixelFirst.x + 7) / 8, std::uint32_t(end - first + 7) / 8);
 					}
 				});
+			if (recording)
+				return {{}, {"the device refused a tile's drawing: " + recording.message()}};
 			if (submitted)
-				return {{}, {"the device failed a tile's remap: " + submitted.message()}};
+				return {{}, {"the device failed a tile: " + submitted.message()}};
 		}
 
 		image::Image picture(int(rays.width), int(rays.height), image::PixelFormat::RGBA32F, image::ColorSpace::Linear,

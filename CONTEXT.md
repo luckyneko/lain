@@ -847,10 +847,11 @@ recorded: camera geometry's methods run on it unchanged, and its ground truth sc
   its nominal or its realised model, so what it shows is what the capture will hold, shown as its
   sensor records it but without the noise. _Avoid_: viewport render, camera preview.
 - **Intermediate image** — what a capture render rasterises before it remaps: pinhole **faces** at
-  the camera's optical centre, each cut into **tiles** at most 4096 a side. It is either the front
-  face alone or the cube's faces (front and four sides, never the back, since every camera model sees
-  only Z > 0), whichever takes fewer texels. Either way it is fine enough that every step of a camera
-  pixel spans at least m of its texels. It is shaded like the viewport and never written anywhere.
+  the camera's optical centre, each cut into **tiles** at most 4096 a side unless a host asks for
+  more, and never larger than the device draws. It is either the front face alone or the cube's faces
+  (front and four sides, never the back, since every camera model sees only Z > 0), whichever takes
+  fewer texels. Either way it is fine enough that every step of a camera pixel spans at least m of its
+  texels. It is shaded like the viewport and never written anywhere.
   _Avoid_: cubemap (a cube texture is what archimedes lacks, and a narrow lens uses one face), canvas.
 - **Ray table** — what lain's own `unproject` gives a capture render, built once per camera model: the
   ray through every pixel corner. A sub-sample's ray is its pixel's four corner rays blended, which is

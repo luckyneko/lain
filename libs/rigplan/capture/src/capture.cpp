@@ -189,17 +189,21 @@ namespace lain::rigplan
 				scenes.push_back(std::move(scene.scene));
 			}
 		}
+		render::Renderer renderer(device);
+		for (const std::string& problem : renderer.problems())
+			problems.push_back(problem);
+		// Tiled as coarsely as the settings allow and this device draws, since each tile is a pass.
+		render::CaptureSettings settings = options.settings;
+		if (renderer.problems().empty())
+			settings.maxTileSide = std::min(settings.maxTileSide, renderer.maxTileSide());
 		// Every camera's ray table, built once here to be sure it can be and dropped again: a table is
 		// large (a direction per pixel corner) and a capture holds one at a time, so it is built again
 		// when its camera renders. A refusal found an hour into a capture is a capture lost.
 		for (const RealisedCamera& camera : realisation.cameras)
 		{
-			for (const std::string& problem : render::RayTable::build(camera.model, options.settings).problems)
+			for (const std::string& problem : render::RayTable::build(camera.model, settings).problems)
 				problems.push_back(string::format("camera '{}': {}", camera.name, problem));
 		}
-		render::Renderer renderer(device);
-		for (const std::string& problem : renderer.problems())
-			problems.push_back(problem);
 		if (!problems.empty())
 			return report;
 		report.refused = false;
@@ -255,7 +259,7 @@ namespace lain::rigplan
 		{
 			const detail::OutputCamera& camera = cameras[c];
 			const RealisedCamera& realised = realisation.cameras[c];
-			render::RayTableResult table = render::RayTable::build(realised.model, options.settings);
+			render::RayTableResult table = render::RayTable::build(realised.model, settings);
 			std::optional<render::GpuRayTable> rays;
 			if (table.table)
 			{

@@ -153,7 +153,13 @@ namespace lain::render
 		// either side of it. Synchronous, as render() is. `scene` must have been uploaded by this renderer.
 		DistanceResult renderDistance(GpuScene& scene, const View& view);
 
-		// Copies `table` to the device, for any number of captures through its camera model.
+		// The largest tile side, in texels, a capture on this device draws: the least of the device's
+		// largest texture, framebuffer and viewport sides, each 4096 or more on every Vulkan device. 0
+		// when the renderer cannot draw.
+		std::uint32_t maxTileSide() const;
+
+		// Copies `table` to the device, for any number of captures through its camera model. Refused
+		// when a tile is larger than maxTileSide().
 		GpuRayTableResult upload(const RayTable& table);
 
 		// What the camera `table` was built for records of `scene` from `view` (a capture render,

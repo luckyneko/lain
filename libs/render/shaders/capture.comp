@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_samplerless_texture_functions : require
 
 // A capture render's remap (ADR-0028): each camera pixel adds the bilinear blend, from one tile of the
 // intermediate image, of every one of its s x s rays that the tile takes. One dispatch per tile and
@@ -25,7 +26,7 @@ layout(set = 0, binding = 1) uniform Band
 }
 band;
 
-layout(set = 0, binding = 2, rgba32f) uniform readonly image2D intermediate;
+layout(set = 0, binding = 2) uniform texture2D intermediate; // the tile, as drawn: its render target, finished for compute
 
 layout(std430, set = 0, binding = 3) readonly buffer Corners
 {
@@ -90,7 +91,7 @@ bool accepts(ivec2 at)
 vec4 texel(ivec2 at)
 {
 	// A ray lands at least the guard band inside its face, so this only keeps a read inside the tile.
-	return imageLoad(intermediate, clamp(at, ivec2(0), tile.texels.zw - tile.texels.xy));
+	return texelFetch(intermediate, clamp(at, ivec2(0), tile.texels.zw - tile.texels.xy), 0);
 }
 
 void main()

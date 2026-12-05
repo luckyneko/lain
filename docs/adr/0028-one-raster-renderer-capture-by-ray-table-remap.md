@@ -44,7 +44,8 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
      *(Amended 2026-10-24: no lain model reaches 180°, since every one needs Z > 0, but a pinhole's
      tan φ makes one face wasteful long before. So the intermediate image is the front face alone or
      the cube's faces, front and four sides, whichever takes fewer texels at the density below. Each
-     face is cut into tiles of at most 4096 a side.)*
+     face is cut into tiles of at most 4096 a side.)* *(Amended 2026-12-05: a host may ask for larger
+     tiles, never larger than its device draws; see the limits below.)*
   2. Build a **ray table** on the CPU: lain's `unproject` gives a direction for each output pixel's
      sub-samples. *(Amended 2026-10-24, decided with the repo owner: for every pixel CORNER, and a
      sub-sample's direction is its pixel's four corner directions blended. A direction per sub-sample
@@ -118,7 +119,9 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
   camera, whatever the rig's size.
   - *Amended 2026-10-25 (M15 slice 5d), on what that order costs.* One camera at a time means one ray
     table on the device at a time. Each holds a tile texture of up to 4096² RGBA32F (256 MB), so
-    keeping every camera's table resident would grow GPU memory with the rig. So a capture streams
+    keeping every camera's table resident would grow GPU memory with the rig. *(Amended 2026-12-05:
+    still, by default; a host that asks for larger tiles grows it with the side's square, to 1 GiB at
+    8192.)* So a capture streams
     **camera by camera**, and each frame's scene reaches the device once per camera.
     - `Renderer::update(GpuScene&, Scene)` makes that cheap. A mesh or texture the next scene names by
       the same `shared_ptr` keeps its device copy. Everything else (materials, instances, lights,
@@ -155,7 +158,21 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
   archimedes changes, limit queries and a compute-visible `Sampled` finish, are deferred with a
   trigger in WORK.md's Outstanding index. *(Found building it, 2026-10-24: that chain in one command
   buffer did not order the remap's reads after the drawing on MoltenVK or SwiftShader, so a capture
-  draws each tile and remaps it in two waited submissions.)*
+  draws each tile and remaps it in two waited submissions.)* *(Amended 2026-12-05: archimedes'
+  `Sampled` finish now names the shader stages that read it. A capture finishes its tile's target for
+  compute and reads it as a sampled image with `texelFetch`, still blending by hand, and draws and
+  remaps each tile in one waited submission. On Metal the race was archimedes' and MoltenVK's both:
+  the next drawing did not wait for the remap's reads, and MoltenVK 1.4.1 drops a dependency chained
+  through a stage no command used. On the CPU device it no longer reproduces.)* *(Amended 2026-12-05,
+  the limit queries built: archimedes reports `DeviceLimits`, and `Renderer::maxTileSide` is the largest tile the
+  device draws, the least of its largest texture, framebuffer and viewport sides. `Renderer::upload`
+  refuses a table with a larger tile, and a host that asks for larger tiles takes the lesser of the
+  two. The default stays 4096, decided by the repo owner: a capture is tiled the same way on every
+  device, and a table's tile texture stays at 256 MiB rather than the 1 GiB of 8192 a side. Larger
+  tiles measured little. A tile cost 0.3 to 0.4 ms on Metal, so a 3840 x 2160 or 5120 x 2880 capture
+  in 2 tiles rather than 6 was 4 to 5% faster at its fastest; nothing was measurable on the CPU
+  device, and the 1280 x 720 cameras in use are one tile either way. The band stays at 2^27 bytes,
+  since a wider one measured no faster. WORK.md, *Capture tiles bounded by the device*.)*
 - **A silhouette is placed to half a texel** *(measured 2026-10-24)*. The face pass takes one sample
   a texel, so a geometric edge lands within ±0.5 texel, a quarter of a camera pixel at m = 2; at a
   square's edges the coverage differs from the exact area by up to 0.34. The claim that the remap

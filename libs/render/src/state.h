@@ -182,12 +182,14 @@ namespace lain::render::detail
 		std::vector<Band> bands;
 
 		acm::Buffer tileConstants; // rewritten before each tile's submission
-		acm::Texture texels;	   // a tile's picture: RGBA32F, a storage image as well as a target
+		acm::Texture texels;	   // a tile's picture: RGBA32F, a target finished for the remap, which samples it
 		acm::RenderTarget target;
 	};
 
-	// A surface's descriptor set for `material`, reading its per-view constants from `frame`.
-	acm::DescriptorSet sceneSet(const RendererState& renderer, const SceneState& scene, std::size_t material, const acm::Buffer& frame);
+	// Makes `set` a surface's descriptor set for `material`, reading its per-view constants from `frame`.
+	// Returns the device's refusal, or nothing.
+	acm::Error sceneSet(const RendererState& renderer, const SceneState& scene, std::size_t material, const acm::Buffer& frame,
+						acm::DescriptorSet& set);
 
 	// `view`'s constants for `scene`, with `grid` when it is a viewport's that shows one. A capture and a
 	// synchronous render pass none, so neither ever draws a grid.

@@ -16,6 +16,7 @@
 #include <lain/gui/context.h>
 
 #include <memory>
+#include <string>
 
 namespace flowview
 {
@@ -61,6 +62,9 @@ namespace flowview
 		// A document swap happened at the end of last frame: drop its thumbnails at the top of this
 		// one, never in the swap itself, which runs after the panes have drawn them (see onRender).
 		bool m_dropPreviews = false;
+
+		// Why the last frame was not drawn, so it is logged only when it changes.
+		std::string m_renderError;
 
 		// The shared model the panes read/write: graph-adjacent metadata, cross-pane signals, and the
 		// document / pending-load state. The window owns it and hands panes a reference.

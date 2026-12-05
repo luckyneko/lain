@@ -211,8 +211,9 @@ static acm::Texture solidTexture(acm::Device& device, int size, std::uint8_t r, 
 	const image::Image pixels = solid(size, r, g, b);
 	acm::Texture texture = device.createTexture(acm::Format::R8G8B8A8_Unorm,
 												acm::Extent2D{static_cast<std::uint32_t>(size), static_cast<std::uint32_t>(size)});
+	// CHECK, not REQUIRE: this runs inside the probe's frame loop, which an exception would unwind.
 	if (texture.valid())
-		texture.upload(pixels.data(), pixels.byteSize()); // synchronous; leaves it SHADER_READ_ONLY
+		CHECK_FALSE(texture.upload(pixels.data(), pixels.byteSize())); // synchronous; leaves it SHADER_READ_ONLY
 	return texture;
 }
 

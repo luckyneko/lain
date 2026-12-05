@@ -27,7 +27,7 @@ namespace rigplan
 	//
 	// It captures on the frame loop, and only when what the picture shows changed: the camera, the model
 	// chosen, the frame, the plan's revision, its assets, or the resolution step, and only while the pane
-	// is on screen. A capture is two waited submissions a tile (ADR-0028) and holds the queue lock the
+	// is on screen. A capture is one waited submission a tile (ADR-0028) and holds the queue lock the
 	// window's own submit and present take, so on another thread every wait would still hold up the
 	// window. Its ray table is built on the process pool, never while a gesture is under way, so a lens
 	// dragged in the Inspector builds one table where the drag ends; the picture shown meanwhile is the

@@ -222,7 +222,8 @@ namespace rigplan
 		if (!fits && !refused && !m_building && !gesture)
 		{
 			m_buildingModel = *m_atStep;
-			const render::CaptureSettings settings = settingsAtDivisor(render::CaptureSettings{}, divisor);
+			render::CaptureSettings settings = settingsAtDivisor(render::CaptureSettings{}, divisor);
+			settings.maxTileSide = std::min(settings.maxTileSide, m_renderer.maxTileSide());
 			m_building.emplace(task::async([model = *m_atStep, settings]()
 										   { return render::RayTable::build(model, settings); }));
 		}
@@ -280,7 +281,11 @@ namespace rigplan
 			m_captureProblems.push_back("the picture could not be shown");
 			return;
 		}
-		texture.upload(shown.data(), shown.byteSize()); // synchronous: shader-read when it returns
+		if (const acm::Error error = texture.upload(shown.data(), shown.byteSize())) // synchronous: shader-read when it returns
+		{
+			m_captureProblems.push_back("the picture could not be shown: " + error.message());
+			return;
+		}
 		m_picture = std::move(texture);
 		m_pictureSize = {std::uint32_t(shown.width()), std::uint32_t(shown.height())};
 		m_captureMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

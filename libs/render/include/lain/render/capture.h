@@ -27,7 +27,9 @@ namespace lain::render
 		// ray table is refused (RayTable::interpolationError).
 		double interpolationTolerance = 0.01;
 		// A tile's largest side as drawn, in texels. 4096 is the least maxImageDimension2D every Vulkan
-		// device has, so a capture is tiled the same way on every device. Smaller only to test tiling.
+		// device has, so a capture is tiled the same way on every device, and its intermediate image (16
+		// bytes a texel) is at most 256 MiB. A host may raise it as far as Renderer::maxTileSide, what
+		// its device draws; Renderer::upload refuses a larger tile. Smaller only to test tiling.
 		std::uint32_t maxTileSide = 4096;
 	};
 
