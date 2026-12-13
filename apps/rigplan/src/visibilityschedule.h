@@ -1,8 +1,8 @@
 #pragma once
 
-#include <lain/render/capture.h>
+#include <lain/render/camera.h>
 #include <lain/render/renderer.h>
-#include <lain/render/view.h>
+#include <lain/rigplan/distancecube.h>
 #include <lain/rigplan/visibility.h>
 #include <lain/task/task.h>
 
@@ -16,14 +16,13 @@
 
 namespace rigplan
 {
-	// A face of one camera's cube to draw, for the map being made (lain::rigplan::visibilityFaces).
+	// A face of one camera's distance cube to draw, for the map being made.
 	struct VisibilityFaceJob
 	{
 		std::uint64_t revision = 0; // which map it is for: a face of an abandoned one is not kept
 		std::size_t camera = 0;		// into the map's cameras
-		std::size_t face = 0;		// into that camera's faces
-		lain::render::CaptureFace capture;
-		lain::render::View view; // faceView of it, from the camera's nominal pose
+		std::size_t face = 0;		// into that camera's cube
+		lain::render::Camera view;	// the face's (DistanceCube::camera) from the camera's nominal pose
 	};
 
 	// How the visibility pane makes its map, without a device (CONTEXT.md, "Visibility map"). The pane
@@ -31,9 +30,9 @@ namespace rigplan
 	// camera whose faces are all back is counted on the process pool (lain::rigplan::seenBy), never on
 	// the frame loop, which may not wait on the pool.
 	//
-	//   * Each face a map needs is handed out once, camera by camera in the plan's order; a camera's
-	//     faces are worked out when its turn comes, since that unprojects its image's border.
-	//   * At most `heldCameras` cameras' faces are held at once: a camera's are let go of once its count
+	//   * Each face a map needs is handed out once, camera by camera in the plan's order; a camera's cube
+	//     is made when its turn comes, since that unprojects its image's border.
+	//   * At most `heldCameras` cameras' cubes are held at once: a camera's is let go of once its count
 	//     is collected (poll), and no further camera is started until one is.
 	//   * A new revision starts again, abandoning the map under way: a face drawn for it is not kept,
 	//     and a count still running finishes and is dropped. One is never started during a gesture (a
@@ -75,9 +74,10 @@ namespace rigplan
 		// faces are held until poll() collects a count.
 		std::optional<VisibilityFaceJob> next();
 
-		// What drawing `job` gave. A face of an abandoned map, or one handed back twice, is not kept; one
-		// the device refused is counted as seeing nothing, and named in problems().
-		void deliver(const VisibilityFaceJob& job, lain::render::DistanceResult drawn);
+		// What drawing `job` gave (a render of its view into Target::Kind::Distance). A face of an abandoned map,
+		// or one handed back twice, is not kept; one the device or the cube refused is counted as seeing
+		// nothing, and named in problems().
+		void deliver(const VisibilityFaceJob& job, lain::render::RenderResult drawn);
 
 		// Keeps the counts that have finished, letting go of their cameras' faces. Never waits.
 		void poll();
@@ -113,9 +113,8 @@ namespace rigplan
 		struct Camera
 		{
 			Stage stage = Stage::Waiting;
-			std::vector<lain::render::CaptureFace> faces;
+			lain::rigplan::DistanceCube cube;
 			std::size_t handedOut = 0;
-			std::vector<lain::rigplan::FaceDistances> drawn;
 			std::vector<bool> delivered;
 			std::optional<lain::task::Handle<std::vector<bool>>> count;
 		};

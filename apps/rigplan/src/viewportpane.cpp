@@ -21,23 +21,20 @@ namespace rigplan
 	namespace rp = lain::rigplan;
 
 	// What the Viewport adds to a plan's own light when Preview Light is on, and what shows where nothing
-	// is drawn: a dark grey, so the grid's backdrop reads against it.
+	// is drawn: a dark grey, so the grid reads against it.
 	static constexpr float kPreviewAmbient = 0.15f;
 	static const image::ColorRGBf kBackground{0.02f, 0.02f, 0.025f};
 
 	ViewportPane::ViewportPane(acm::Device& device, gui::Context& gui)
-		: m_renderer(device)
+		: m_device(device)
+		, m_renderer(device)
 	{
 		m_problems = m_renderer.problems();
-		if (m_problems.empty())
-		{
-			m_viewport.emplace(m_renderer);
-			m_problems = m_viewport->problems();
-		}
 		// Asked when each frame is recorded, after its pre-pass has drawn (and perhaps resized) that frame's
-		// texture, so the pane always shows the picture of the frame it is in (gui::FrameTexture).
-		m_texture = gui.frameTexture([this](std::uint32_t frame)
-									 { return m_viewport ? m_viewport->texture(frame) : acm::Texture{}; });
+		// target, so the pane always shows the picture of the frame it is in (gui::FrameTexture).
+		m_texture = gui.frameTexture(
+			[this](std::uint32_t frame)
+			{ return frame < m_targets.size() && m_targets[frame] ? m_targets[frame]->texture() : acm::Texture{}; });
 	}
 
 	ViewportPane::~ViewportPane()
@@ -170,7 +167,7 @@ namespace rigplan
 					// the top-left pixel, half a pixel in from the pane's corner.
 					const math::Vec2d at{(io.MousePos.x - origin.x) * io.DisplayFramebufferScale.x - 0.5,
 										 (io.MousePos.y - origin.y) * io.DisplayFramebufferScale.y - 0.5};
-					ctx.selection = pick(plan, m_layout, m_scene, rayThrough(m_view, at));
+					ctx.selection = pick(plan, m_layout, m_scene, m_view.ray(at));
 				}
 			}
 		}
@@ -184,7 +181,7 @@ namespace rigplan
 		const std::optional<Bounds> bounds = selected ? boundsOfSelection(ctx.document.plan, m_layout, m_fullScene, ctx.selection)
 													  : boundsOfEverything(ctx.document.plan, m_layout, m_fullScene);
 		if (bounds)
-			m_orbit = framing(m_orbit, bounds->lower, bounds->upper, m_view.image);
+			m_orbit = framing(m_orbit, bounds->lower, bounds->upper, m_view.image());
 	}
 
 	void ViewportPane::update(AppContext& ctx)
@@ -200,9 +197,6 @@ namespace rigplan
 		{
 			m_layout = rp::nominalLayout(plan);
 			m_fullScene = rp::renderScene(plan, m_layout, shared.assets(), frame);
-			m_fullScene.scene.background = kBackground;
-			if (ctx.view.previewLight)
-				m_fullScene.scene.ambient = m_fullScene.scene.ambient + image::ColorRGBf{kPreviewAmbient, kPreviewAmbient, kPreviewAmbient};
 
 			m_builtPlan = shared.planRevision();
 			m_builtAssets = shared.assetsRevision();
@@ -211,27 +205,21 @@ namespace rigplan
 			rebuilt = true;
 		}
 
-		// The dollhouse, from this frame's eye: the device's copy changes only when a wall goes or comes back.
-		const math::Vec3d eye = m_viewValid ? m_view.worldFromCamera.translation() : viewOf(m_orbit, {1, 1}).worldFromCamera.translation();
+		// The dollhouse, from this frame's eye: built again only when a wall goes or comes back.
+		const math::Vec3d eye = m_viewValid ? m_view.eye() : viewOf(m_orbit, {1, 1}).eye();
 		std::vector<bool> cut = cutawayMask(plan, m_fullScene, eye);
 		if (rebuilt || cut != m_cut)
 		{
 			m_scene = cutaway(plan, m_fullScene, eye);
 			m_cut = std::move(cut);
-			m_deviceProblems.clear();
-			if (!m_gpu)
-			{
-				render::UploadResult uploaded = m_renderer.upload(m_scene.scene);
-				m_deviceProblems = std::move(uploaded.problems);
-				if (uploaded.scene)
-					m_gpu.emplace(std::move(*uploaded.scene));
-			}
-			else
-				m_deviceProblems = m_renderer.update(*m_gpu, m_scene.scene).problems;
+			m_drawn = m_scene.scene();
+			m_drawn.background = kBackground; // a rig plan states none, nor any ambient light
+			if (ctx.view.previewLight)
+				m_drawn.ambient = {kPreviewAmbient, kPreviewAmbient, kPreviewAmbient};
 		}
 
 		ctx.viewportProblems.clear();
-		for (const std::string& problem : m_deviceProblems)
+		for (const std::string& problem : m_recordProblems)
 			ctx.viewportProblems.push_back("the Viewport could not draw the plan: " + problem);
 
 		// A plan opened or made is framed whole; the view is not kept with a plan.
@@ -250,24 +238,34 @@ namespace rigplan
 		OverlayOptions options;
 		options.frustumDepth = ctx.view.frustumDepth;
 		options.selection = ctx.selection;
-		m_lines = overlays(plan, m_layout, m_fullScene, options);
-		m_grid = floorGrid(plan);
+		m_overlay = {};
+		m_overlay.grids.push_back(floorGrid(plan));
+		for (const OverlayLine& line : overlays(plan, m_layout, m_fullScene, options))
+			m_overlay.strokes.push_back(render::Stroke{line.from, line.to, line.colour, kStrokeWidth});
 	}
 
 	void ViewportPane::record(acm::CommandBuffer& cmd, std::uint32_t frame)
 	{
-		if (!m_viewport || !m_gpu || !m_viewValid)
+		if (!m_problems.empty() || !m_viewValid || frame >= m_targets.size())
 			return;
-		const std::vector<std::string> problems = m_viewport->record(cmd, frame, *m_gpu, m_view, m_lines, m_grid);
-		if (!problems.empty() && problems != m_recordProblems)
+		// The frame's target, or a new one when the view was resized. It replaces the frame's only once it is
+		// recorded into, so a refusal leaves the frame its last picture rather than one never drawn.
+		std::shared_ptr<const render::Target> target = m_targets[frame];
+		if (!target || !(target->size() == m_view.image()))
+			target = std::make_shared<const render::Target>(m_device, render::Target::Kind::Display, m_view.image());
+		std::vector<std::string> problems = target->problems();
+		if (problems.empty())
+			problems = m_renderer.record(cmd, target, m_drawn, m_view, m_overlay);
+		if (problems.empty())
+			m_targets[frame] = std::move(target);
+		else if (problems != m_recordProblems)
 			log::warn("the Viewport recorded nothing: {}", problems.front());
-		m_recordProblems = problems;
+		m_recordProblems = std::move(problems);
 	}
 
 	void ViewportPane::release()
 	{
 		m_texture = {};
-		m_viewport.reset();
-		m_gpu.reset();
+		m_targets = {};
 	}
 } // namespace rigplan

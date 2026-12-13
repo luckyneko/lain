@@ -1,7 +1,8 @@
 // The visibility map, counted over distances this file casts on the CPU, so each count is judged
 // against the rule it states with nothing drawn: lain's projection, the grazing cutoff, and whether a
 // segment from the camera to the cell meets a box. The last case draws the distances on a device
-// through renderDistance, and SKIPs where the machine has none.
+// with render::Target::Kind::Distance, and SKIPs where the machine has none. Which faces a camera's cube
+// holds, and that a direction reads its nearest texel alone, are render's (test_distancecube.cpp).
 
 #include <lain/camera/projection.h>
 #include <lain/render/renderer.h>
@@ -83,27 +84,26 @@ static double cast(const std::vector<Rect>& rects, const math::Vec3d& origin, co
 	return nearest;
 }
 
-// Every face visibilityFaces gives `camera`, its distances cast through each texel's centre.
-static std::vector<FaceDistances> castFaces(const VisibilityCamera& camera, const std::vector<Rect>& rects, std::uint32_t size)
+// `camera`'s distance cube, each face's distances cast through each texel's centre.
+static DistanceCube castCube(const VisibilityCamera& camera, const std::vector<Rect>& rects, std::uint32_t size)
 {
-	std::vector<FaceDistances> faces;
-	for (const render::CaptureFace& face : visibilityFaces(camera.model, size))
+	DistanceCube cube(camera.model, size);
+	for (std::size_t f = 0; f < cube.faces(); ++f)
 	{
+		const render::Camera view = cube.camera(f, camera.planFromCamera);
 		image::Image distances(int(size), int(size), image::PixelFormat::Gray32F);
 		float* out = reinterpret_cast<float*>(distances.data());
-		const math::Mat3d cameraFromFace = render::cameraFromFace(face.axis);
 		for (std::uint32_t j = 0; j < size; ++j)
 		{
 			for (std::uint32_t i = 0; i < size; ++i)
 			{
-				const math::Vec3d inFace{(i - face.principalPoint.x) / face.focal, (j - face.principalPoint.y) / face.focal, 1.0};
-				const math::Vec3d d = camera.planFromCamera.rotate(cameraFromFace * math::normalize(inFace));
-				out[std::size_t(j) * size + i] = float(cast(rects, camera.planFromCamera.translation(), d));
+				const math::Ray3d ray = view.ray({double(i), double(j)});
+				out[std::size_t(j) * size + i] = float(cast(rects, ray.origin, ray.direction));
 			}
 		}
-		faces.push_back({face, std::move(distances)});
+		REQUIRE(cube.set(f, std::move(distances)).empty());
 	}
-	return faces;
+	return cube;
 }
 
 // A camera of `parameters` at `eye` looking along `forward`, its image's right level.
@@ -215,8 +215,9 @@ TEST_CASE("the static scene keeps what never moves, and drops boards, path props
 	const SceneResult scene = staticScene(plan, nominalLayout(plan), assets);
 	CHECK(scene.problems.empty());
 	std::size_t room = 0, planes = 0, boxes = 0, poles = 0;
-	for (const SceneOwner& owner : scene.owners)
+	for (const SceneInstance& drawn : scene.instances)
 	{
+		const SceneOwner& owner = drawn.owner;
 		room += owner.object == SceneObject::Room ? 1 : 0;
 		planes += owner.object == SceneObject::Plane ? 1 : 0;
 		boxes += owner.object == SceneObject::Box ? 1 : 0;
@@ -229,13 +230,15 @@ TEST_CASE("the static scene keeps what never moves, and drops boards, path props
 	CHECK(planes == 1); // one rectangle, drawn from both sides
 	CHECK(boxes == 6);
 	CHECK(poles == 1);
-	CHECK(std::count_if(scene.owners.begin(), scene.owners.end(), [](const SceneOwner& o)
-						{ return o.object == SceneObject::Prop; }) == 1);
-	CHECK(scene.scene.textures.empty());
-	CHECK(scene.scene.lights.empty());
-	for (const render::Material& material : scene.scene.materials)
-		CHECK_FALSE(material.texture);
-	CHECK(render::validate(scene.scene).empty());
+	CHECK(std::count_if(scene.instances.begin(), scene.instances.end(), [](const SceneInstance& d)
+						{ return d.owner.object == SceneObject::Prop; }) == 1);
+	CHECK(scene.lights.empty());
+	for (const SceneInstance& drawn : scene.instances)
+	{
+		for (const render::Material& material : drawn.instance.materials)
+			CHECK_FALSE(material.texture);
+	}
+	CHECK(scene.scene().problems().empty());
 
 	// A static prop whose mesh is not loaded yet is named: the map waits for it.
 	assets.props.erase(statue.id);
@@ -244,49 +247,14 @@ TEST_CASE("the static scene keeps what never moves, and drops boards, path props
 	CHECK(waiting.problems[0].find("statue") != std::string::npos);
 }
 
-TEST_CASE("a camera's faces are the ones its image reaches", "[rigplan][visibility]")
-{
-	const camera::CameraModel pinhole = *camera::CameraModel::create(render::testing::strongCamera(0)).model;
-	const std::vector<render::CaptureFace> narrow = visibilityFaces(pinhole, 64);
-	REQUIRE(narrow.size() == 1);
-	CHECK(narrow[0].axis == render::FaceAxis::Front);
-	CHECK(narrow[0].focal == 32);
-	CHECK(narrow[0].principalPoint.x == 31.5);
-	const camera::CameraModel fisheye = *camera::CameraModel::create(render::testing::strongCamera(5)).model;
-	CHECK(visibilityFaces(fisheye, 64).size() == 5);
-
-	// Every ray of every strong camera's image falls on a face it has.
-	for (int m = 0; m < render::testing::kStrongModelCount; ++m)
-	{
-		const camera::CameraModel model = *camera::CameraModel::create(render::testing::strongCamera(m)).model;
-		const std::vector<render::CaptureFace> faces = visibilityFaces(model, 64);
-		int missing = 0;
-		for (int v = 0; v < 480; v += 7)
-		{
-			for (int u = 0; u < 640; u += 7)
-			{
-				const camera::Unprojection<double> ray = camera::unproject(model, double(u), double(v));
-				REQUIRE(ray.ok());
-				const render::FaceAxis axis = render::majorAxis({ray.x, ray.y, ray.z});
-				missing += std::none_of(faces.begin(), faces.end(), [&](const render::CaptureFace& f)
-										{ return f.axis == axis; })
-							   ? 1
-							   : 0;
-			}
-		}
-		INFO("model " << m);
-		CHECK(missing == 0);
-	}
-}
-
 TEST_CASE("a bare floor under one camera counts 1 exactly where project() lands in its image, to the grazing cutoff", "[rigplan][visibility]")
 {
 	// A wide pinhole 1.2 m up, tilted down 20 degrees, so its image holds the horizon: the floor meets
 	// the grazing cutoff 13.7 m out, inside the image.
 	const VisibilityCamera camera = looking(render::testing::strongCamera(0), {0.0, 0.0, 1.2}, {0.0, std::cos(0.35), -std::sin(0.35)});
 	const VisibilityGrid g = grid({-20.0, -2.0}, 0.2, 200, 210);
-	const std::vector<FaceDistances> faces = castFaces(camera, {floorRect()}, 512);
-	const std::vector<bool> seen = seenBy(g, camera, faces);
+	const DistanceCube cube = castCube(camera, {floorRect()}, 512);
+	const std::vector<bool> seen = seenBy(g, camera, cube);
 
 	int counted = 0, grazed = 0, wrong = 0;
 	for (int row = 0; row < g.rows; ++row)
@@ -320,7 +288,7 @@ TEST_CASE("a box's shadow counts 0", "[rigplan][visibility]")
 	std::vector<Rect> rects = facesOf(box);
 	rects.push_back(floorRect());
 	const VisibilityGrid g = grid({-3.0, -2.0}, 0.05, 120, 140);
-	const std::vector<bool> seen = seenBy(g, camera, castFaces(camera, rects, 512));
+	const std::vector<bool> seen = seenBy(g, camera, castCube(camera, rects, 512));
 
 	// A cell within 3 cm of the box's outline, as the camera sees it, is left to the rasteriser.
 	int shadow = 0, lit = 0, wrong = 0;
@@ -350,9 +318,9 @@ TEST_CASE("a fisheye counts nothing outside its own image", "[rigplan][visibilit
 	// the horizon, its image a rectangle of it.
 	const VisibilityCamera camera = looking(render::testing::strongCamera(5), {0.0, 0.0, 1.0}, {0.0, 0.0, -1.0});
 	const VisibilityGrid g = grid({-12.0, -12.0}, 0.1, 240, 240);
-	const std::vector<FaceDistances> faces = castFaces(camera, {floorRect()}, 256);
-	REQUIRE(faces.size() == 5);
-	const std::vector<bool> seen = seenBy(g, camera, faces);
+	const DistanceCube cube = castCube(camera, {floorRect()}, 256);
+	REQUIRE(cube.faces() == 5);
+	const std::vector<bool> seen = seenBy(g, camera, cube);
 
 	int inside = 0, outside = 0, wrong = 0;
 	for (int row = 0; row < g.rows; ++row)
@@ -377,8 +345,8 @@ TEST_CASE("two cameras count 2 where they overlap, and each cell names its camer
 	const VisibilityCamera right = looking(render::testing::strongCamera(1), {0.8, 0.0, 2.0}, {-0.3, 0.0, -1.0});
 	const VisibilityGrid g = grid({-4.0, -3.0}, 0.1, 80, 60);
 	VisibilityMap map(g);
-	map.add(left.id, seenBy(g, left, castFaces(left, {floorRect()}, 256)));
-	map.add(right.id, seenBy(g, right, castFaces(right, {floorRect()}, 256)));
+	map.add(left.id, seenBy(g, left, castCube(left, {floorRect()}, 256)));
+	map.add(right.id, seenBy(g, right, castCube(right, {floorRect()}, 256)));
 	REQUIRE(map.cameras() == std::vector<core::Uuid>{left.id, right.id});
 
 	int both = 0, one = 0, wrong = 0;
@@ -413,34 +381,6 @@ TEST_CASE("two cameras count 2 where they overlap, and each cell names its camer
 	}
 }
 
-TEST_CASE("a cell is judged by the texel nearest its ray, never a blend of its neighbours", "[rigplan][visibility]")
-{
-	const VisibilityCamera camera = looking(render::testing::strongCamera(0), {0.0, 0.0, 2.0}, {0.0, 0.0, -1.0});
-	const VisibilityGrid g = grid({0.3, -0.2}, 0.1, 1, 1); // one cell, off the camera's axis
-	std::vector<FaceDistances> faces = castFaces(camera, {floorRect()}, 64);
-	REQUIRE(faces.size() == 1);
-	REQUIRE(seenBy(g, camera, faces)[0]);
-
-	const math::Vec3d toCell = g.centre(0, 0) - camera.planFromCamera.translation();
-	const math::Vec2d texel = render::onFace(faces[0].face, camera.planFromCamera.inverse().rotate(toCell) / math::length(toCell));
-	const int ni = int(std::floor(texel.x + 0.5)), nj = int(std::floor(texel.y + 0.5));
-	float* d = reinterpret_cast<float*>(faces[0].distances.data());
-	const std::vector<float> floor(d, d + 64 * 64);
-
-	// Something a centimetre from the camera at every texel round the nearest, but not on it.
-	for (int j = nj - 1; j <= nj + 1; ++j)
-	{
-		for (int i = ni - 1; i <= ni + 1; ++i)
-			d[j * 64 + i] = (i == ni && j == nj) ? d[j * 64 + i] : 0.01f;
-	}
-	CHECK(seenBy(g, camera, faces)[0]);
-
-	// And on it alone.
-	std::copy(floor.begin(), floor.end(), d);
-	d[nj * 64 + ni] = 0.01f;
-	CHECK_FALSE(seenBy(g, camera, faces)[0]);
-}
-
 TEST_CASE("the map's plane is the room's floor in whole cells, or what the plan places", "[rigplan][visibility]")
 {
 	RigPlan plan = testplan::plan(); // a pole at (2, 3) and a wall bracket at (6, 3)
@@ -466,7 +406,7 @@ TEST_CASE("the map's plane is the room's floor in whole cells, or what the plan 
 	CHECK(visibilityGrid(RigPlan{}).cells() == 0);
 }
 
-TEST_CASE("a rig plan's map counts what renderDistance draws of its static scene", "[rigplan][visibility][gpu]")
+TEST_CASE("a rig plan's map counts what a distance render draws of its static scene", "[rigplan][visibility][gpu]")
 {
 	acm::Device& device = render::testing::device();
 	render::Renderer renderer(device);
@@ -500,20 +440,18 @@ TEST_CASE("a rig plan's map counts what renderDistance draws of its static scene
 	sceneGeometry(plan, assets);
 	const SceneResult scene = staticScene(plan, layout, assets);
 	REQUIRE(scene.problems.empty());
-	render::UploadResult uploaded = renderer.upload(scene.scene);
-	REQUIRE(uploaded.scene);
 
-	std::vector<FaceDistances> faces;
-	for (const render::CaptureFace& face : visibilityFaces(cameras[0].model))
+	DistanceCube cube(cameras[0].model, kVisibilityFaceSize);
+	REQUIRE(cube.faces() == 1);
+	for (std::size_t f = 0; f < cube.faces(); ++f)
 	{
-		render::DistanceResult drawn = renderer.renderDistance(*uploaded.scene, faceView(face, cameras[0].planFromCamera));
+		render::RenderResult drawn = renderer.render(scene.scene(), cube.camera(f, cameras[0].planFromCamera), render::Target::Kind::Distance);
 		REQUIRE(drawn.problems.empty());
-		faces.push_back({face, std::move(drawn.image)});
+		REQUIRE(cube.set(f, std::move(drawn.image)).empty());
 	}
-	REQUIRE(faces.size() == 1);
 	const VisibilityGrid g = visibilityGrid(plan);
 	VisibilityMap map(g);
-	map.add(cameras[0].id, seenBy(g, cameras[0], faces));
+	map.add(cameras[0].id, seenBy(g, cameras[0], cube));
 
 	const Block box{crate.centre - crate.size / 2.0, crate.centre + crate.size / 2.0};
 	int shadow = 0, lit = 0, wrong = 0;

@@ -450,19 +450,26 @@ TEST_CASE("a capture is refused before anything is written", "[rigplan][capture]
 		CHECK(mentions(report.problems, "cameras 'a' and 'a-b' sort one way as folders"));
 		CHECK(mentions(report.problems, "camera '.hidden': a name starting with '.'"));
 	}
-	SECTION("of a camera whose ray table cannot be built, naming it")
-	{
-		CaptureOptions options;
-		options.settings.interpolationTolerance = 1e-12; // no corner lattice interpolates a barrel lens this well
-		const CaptureReport report = refusal(smallPlan(), options);
-		CHECK(mentions(report.problems, "camera 'cam0'"));
-	}
 	SECTION("with no frame ever allowed in flight")
 	{
 		CaptureOptions options;
 		options.maxInFlight = 0;
 		CHECK(mentions(refusal(smallPlan(), options).problems, "maxInFlight"));
 	}
+}
+
+TEST_CASE("a capture of a camera whose ray table cannot be built is refused before anything is written, naming it", "[rigplan][capture][gpu]")
+{
+	// Asked of the renderer, which builds the table, so a device is needed to be refused this way.
+	registerEverything();
+	acm::Device& device = render::testing::device();
+	CaptureOptions options;
+	options.out = testing::scratchPath("untabled");
+	options.settings.interpolationTolerance = 1e-12; // no corner lattice interpolates a barrel lens this well
+	const CaptureReport report = writeCapture(smallPlan(), device, options);
+	CHECK(report.refused);
+	CHECK(mentions(report.problems, "camera 'cam0'"));
+	CHECK((!fs::exists(options.out) || filesUnder(options.out).empty()));
 }
 
 // --- the size estimate: no device ---------------------------------------------------------------

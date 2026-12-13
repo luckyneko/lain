@@ -2,6 +2,8 @@
 
 #include "overlays.h" // kMarkerRadius: a marker is as big to click as it is drawn
 
+#include <lain/mesh/mesh.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -15,17 +17,10 @@ namespace rigplan
 	namespace math = lain::math;
 	namespace rp = lain::rigplan;
 
-	Ray rayThrough(const lain::render::View& view, math::Vec2d pixel)
-	{
-		const lain::camera::Intrinsics& k = view.intrinsics;
-		const math::Vec3d inCamera{(pixel.x - k.cx) / k.fx, (pixel.y - k.cy) / k.fy, 1.0};
-		return {view.worldFromCamera.translation(), math::normalize(view.worldFromCamera.rotate(inCamera))};
-	}
-
 	// The distance along `ray` to where it enters the box of half extents `half` about `pose`'s origin,
 	// in its axes, or to where it leaves when it starts inside; none when it misses. Its bounds are not
 	// `near` and `far`, which <windows.h> defines as empty macros.
-	static std::optional<double> hitBox(const Ray& ray, const math::RigidTransformd& pose, const math::Vec3d& half)
+	static std::optional<double> hitBox(const math::Ray3d& ray, const math::RigidTransformd& pose, const math::Vec3d& half)
 	{
 		const math::RigidTransformd boxFromPlan = pose.inverse();
 		const math::Vec3d origin = boxFromPlan.apply(ray.origin);
@@ -52,7 +47,7 @@ namespace rigplan
 		return entry > 0.0 ? entry : exit;
 	}
 
-	static std::optional<double> hitSphere(const Ray& ray, const math::Vec3d& centre, double radius)
+	static std::optional<double> hitSphere(const math::Ray3d& ray, const math::Vec3d& centre, double radius)
 	{
 		const math::Vec3d toCentre = centre - ray.origin;
 		const double along = math::dot(toCentre, ray.direction);
@@ -101,21 +96,20 @@ namespace rigplan
 		}
 	};
 
-	static void offerPath(Nearest& nearest, const Ray& ray, const lain::core::Uuid& mover, const rp::Path& path)
+	static void offerPath(Nearest& nearest, const math::Ray3d& ray, const lain::core::Uuid& mover, const rp::Path& path)
 	{
 		for (std::size_t k = 0; k < path.keys.size(); ++k)
 			nearest.offer(hitSphere(ray, path.keys[k].position, kMarkerRadius), Selection::keyOf(mover, k));
 	}
 
-	Selection pick(const rp::RigPlan& plan, const rp::NominalLayout& layout, const rp::SceneResult& scene, const Ray& ray)
+	Selection pick(const rp::RigPlan& plan, const rp::NominalLayout& layout, const rp::SceneResult& scene, const math::Ray3d& ray)
 	{
 		Nearest nearest;
 		Nearest room;
-		for (std::size_t i = 0; i < scene.scene.instances.size() && i < scene.owners.size(); ++i)
+		for (const rp::SceneInstance& drawn : scene.instances)
 		{
-			const rp::SceneOwner& owner = scene.owners[i];
-			const std::optional<double> hit = lain::render::hitInstance(ray, scene.scene, scene.scene.instances[i]);
-			(owner.object == rp::SceneObject::Room ? room : nearest).offer(hit, ownerSelection(owner));
+			const std::optional<double> hit = drawn.instance.mesh ? lain::mesh::hit(*drawn.instance.mesh, drawn.instance.worldFromMesh, ray) : std::nullopt;
+			(drawn.owner.object == rp::SceneObject::Room ? room : nearest).offer(hit, ownerSelection(drawn.owner));
 		}
 
 		for (std::size_t i = 0; i < plan.cameras.size() && i < layout.cameras.size(); ++i)

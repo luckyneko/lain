@@ -5,11 +5,12 @@
 #include <lain/image/color.h>
 #include <lain/image/image.h>
 #include <lain/mesh/mesh.h>
+#include <lain/render/camera.h>
 #include <lain/render/scene.h>
-#include <lain/render/view.h>
 
 #include <array>
 #include <memory>
+#include <variant>
 
 namespace lain::render::testing
 {
@@ -36,21 +37,22 @@ namespace lain::render::testing
 		return {math::Vec3d{-1.0, -1.0, 0.0}, math::Vec3d{1.0, -1.0, 0.0}, math::Vec3d{1.0, 1.0, 0.0}, math::Vec3d{-1.0, 1.0, 0.0}};
 	}
 
-	// A camera at rest at the world's origin: the world's axes are the camera frame's.
-	inline View view(std::uint32_t width, std::uint32_t height, double f, double cx, double cy)
+	// A pinhole camera at rest at the world's origin: the world's axes are the camera frame's.
+	inline Camera pinhole(std::uint32_t width, std::uint32_t height, double f, double cx, double cy)
 	{
-		View v;
-		v.image = {width, height};
-		v.intrinsics = {f, f, cx, cy};
-		v.nearPlane = 0.1;
-		v.farPlane = 20;
-		return v;
+		return Camera(math::RigidTransformd{}, Pinhole{{width, height}, {f, f, cx, cy}}, DepthRange{0.1, 20});
 	}
 
-	// The undistorted model of the same pinhole, to project through lain's own camera geometry.
-	inline camera::CameraModel pinholeOf(const View& v)
+	// The pinhole `v` sees through, which it must.
+	inline const Pinhole& pinholeOf(const Camera& v)
 	{
-		return *camera::CameraModel::create({v.image, v.intrinsics, camera::NoDistortion{}}).model;
+		return std::get<Pinhole>(v.lens());
+	}
+
+	// The undistorted camera model of pinhole camera `v`, to project through lain's own camera geometry.
+	inline camera::CameraModel modelOf(const Camera& v)
+	{
+		return *camera::CameraModel::create({pinholeOf(v).image, pinholeOf(v).intrinsics, camera::NoDistortion{}}).model;
 	}
 
 	inline image::ColorRGBAf pixel(const image::Image& picture, int x, int y)

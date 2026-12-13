@@ -3,22 +3,32 @@
 
 // A capture render's remap (ADR-0028): each camera pixel adds the bilinear blend, from one tile of the
 // intermediate image, of every one of its s x s rays that the tile takes. One dispatch per tile and
-// band; the host divides by s * s once every tile has added its share. Its rules are RayTable's
-// (capture.h, capture.cpp), stated again here: a ray is its pixel's four corner rays blended; its face
-// is its major axis, ties to the earlier face; a tile takes it when the floor of where it lands lies
-// in the tile's interior. The blocks must match state.h's.
+// band, the tile pushed; resolve.frag divides by s * s once every tile has added its share. Its rules
+// are RayTable's (raytable.h, raytable.cpp), stated again here: a ray is its pixel's four corner rays
+// blended; its face is its major axis, ties to the earlier face; a tile takes it when the floor of
+// where it lands lies in the tile's interior. The blocks must match blocks.h's.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
-layout(set = 0, binding = 0) uniform Tile
+struct Tile
 {
 	vec4 face;	  // x: focal length, yz: principal point, both in face texels
 	ivec4 texels; // the tile's first texel column and row, then its last, of the face
 	ivec4 open;	  // whether its left, top, right and bottom edges are open
 	ivec4 pixels; // the camera pixels it serves: first column and row, then end
 	ivec4 rule;	  // x: its face's axis (FaceAxis), y: 1 when faces are chosen by major axis, z: s, w: image width
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Tiles
+{
+	Tile tiles[]; // every tile of the ray table
+};
+
+layout(push_constant) uniform Push
+{
+	uint tile; // which of tiles this dispatch adds
 }
-tile;
+push;
 
 layout(set = 0, binding = 1) uniform Band
 {
@@ -68,7 +78,7 @@ int majorAxis(vec3 d)
 	return axis;
 }
 
-// `d` in the frame of the face along `axis`: choosing and negating components, as capture.cpp's inFace.
+// `d` in the frame of the face along `axis`: choosing and negating components, as lain::camera's inFace.
 vec3 inFace(int axis, vec3 d)
 {
 	if (axis == kRight)
@@ -82,13 +92,13 @@ vec3 inFace(int axis, vec3 d)
 	return d;
 }
 
-bool accepts(ivec2 at)
+bool accepts(Tile tile, ivec2 at)
 {
 	return (tile.open.x != 0 || at.x >= tile.texels.x) && (tile.open.z != 0 || at.x < tile.texels.z) &&
 		   (tile.open.y != 0 || at.y >= tile.texels.y) && (tile.open.w != 0 || at.y < tile.texels.w);
 }
 
-vec4 texel(ivec2 at)
+vec4 texel(Tile tile, ivec2 at)
 {
 	// A ray lands at least the guard band inside its face, so this only keeps a read inside the tile.
 	return texelFetch(intermediate, clamp(at, ivec2(0), tile.texels.zw - tile.texels.xy), 0);
@@ -96,6 +106,7 @@ vec4 texel(ivec2 at)
 
 void main()
 {
+	const Tile tile = tiles[push.tile];
 	const int first = max(tile.pixels.y, band.rows.x);
 	const int end = min(tile.pixels.w, band.rows.y);
 	const ivec2 pixel = ivec2(tile.pixels.x, first) + ivec2(gl_GlobalInvocationID.xy);
@@ -128,16 +139,16 @@ void main()
 			const vec2 q = tile.face.x * (f.xy / f.z) + tile.face.yz;
 			const vec2 low = floor(q);
 			const ivec2 at = ivec2(low);
-			if (!accepts(at))
+			if (!accepts(tile, at))
 				continue;
 			// Texel i of the face sits at face coordinate i. Written a + t (b - a), so equal texels blend
 			// to themselves exactly.
 			const vec2 t = q - low;
 			const ivec2 local = at - tile.texels.xy;
-			const vec4 t00 = texel(local);
-			const vec4 t10 = texel(local + ivec2(1, 0));
-			const vec4 t01 = texel(local + ivec2(0, 1));
-			const vec4 t11 = texel(local + ivec2(1, 1));
+			const vec4 t00 = texel(tile, local);
+			const vec4 t10 = texel(tile, local + ivec2(1, 0));
+			const vec4 t01 = texel(tile, local + ivec2(0, 1));
+			const vec4 t11 = texel(tile, local + ivec2(1, 1));
 			const vec4 upper = t00 + t.x * (t10 - t00);
 			const vec4 lower = t01 + t.x * (t11 - t01);
 			sum += upper + t.y * (lower - upper);

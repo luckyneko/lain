@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <exception>
 #include <utility>
 
 namespace rigplan
@@ -100,8 +99,6 @@ namespace rigplan
 			else
 			{
 				notes.insert(notes.end(), m_stepProblems.begin(), m_stepProblems.end());
-				for (const std::string& problem : m_tableProblems)
-					notes.push_back("its ray table cannot be built: " + problem);
 				if (m_building)
 					notes.push_back(string::format("building its ray table at 1/{}...", m_divisor));
 				notes.insert(notes.end(), m_captureProblems.begin(), m_captureProblems.end());
@@ -127,48 +124,11 @@ namespace rigplan
 		gui::End();
 	}
 
-	void CameraViewPane::collectTable()
-	{
-		if (!m_building || !m_building->complete())
-			return;
-		render::RayTableResult built;
-		try
-		{
-			m_building->get(&built);
-		}
-		catch (const std::exception& e)
-		{
-			built.problems = {e.what()};
-		}
-		m_building.reset();
-		std::vector<std::string> problems = std::move(built.problems);
-		if (built.table)
-		{
-			render::GpuRayTableResult uploaded = m_renderer.upload(*built.table);
-			if (uploaded.table)
-			{
-				// The last one is in no capture: a capture waits for the device before it returns.
-				m_table = std::move(uploaded.table);
-				m_tableModel = m_buildingModel;
-				++m_tableVersion;
-			}
-			problems = std::move(uploaded.problems);
-		}
-		m_tableProblems = std::move(problems);
-		// A model whose table was refused is not asked for again until the model changes.
-		// In two branches, not through a conditional's temporary, which GCC 13 at -O3 calls maybe
-		// uninitialized when it is the empty one (as in timeline.cpp).
-		if (m_tableProblems.empty())
-			m_refusedModel.reset();
-		else
-			m_refusedModel = m_buildingModel;
-	}
-
 	void CameraViewPane::update(AppContext& ctx, bool gesture)
 	{
 		const rp::RigPlan& plan = ctx.document.plan;
 		follow(m_choice, plan, ctx.selection);
-		collectTable();
+		m_building = false;
 		if (!m_problems.empty() || !m_visible)
 			return;
 		if (!m_choice.camera)
@@ -185,13 +145,13 @@ namespace rigplan
 		key.plan = shared.planRevision();
 		// What it looks through, again when the camera, the model or the plan changed. Another camera or
 		// model lets go of the picture at once, rather than show one camera's under another's name.
-		if (!m_look || key.camera != m_lookFor.camera || key.model != m_lookFor.model || key.plan != m_lookFor.plan)
+		const bool relook = !m_look || key.camera != m_lookFor.camera || key.model != m_lookFor.model || key.plan != m_lookFor.plan;
+		if (relook)
 		{
 			if (!m_look || key.camera != m_lookFor.camera || key.model != m_lookFor.model)
 				m_picture = {};
 			m_look = lookThrough(plan, key.camera, key.model);
 			m_lookFor = key;
-			m_atStep.reset();
 		}
 		if (!m_look->ready())
 		{
@@ -199,64 +159,56 @@ namespace rigplan
 			return;
 		}
 
-		// The step the pane fits, and the model at it.
+		// The step the pane fits, and the model at it: the one held while it is the same model.
 		const std::uint32_t divisor = lookDivisor(m_look->model->image(), m_paneWidth, m_paneHeight);
-		if (!m_atStep || divisor != m_divisor)
+		if (relook || divisor != m_divisor)
 		{
 			m_divisor = divisor;
 			camera::ModelResult at = modelAtDivisor(*m_look->model, divisor);
 			m_stepProblems.clear();
 			for (const camera::ModelDiagnostic& d : at.diagnostics)
 				m_stepProblems.push_back(string::format("{} has no model at 1/{}: {}", m_look->name, divisor, d.detail));
-			m_atStep = std::move(at.model);
+			if (!at.model)
+				m_atStep.reset();
+			else if (!m_atStep || !sameModel(*m_atStep, *at.model))
+				m_atStep = std::make_shared<const camera::CameraModel>(std::move(*at.model));
 		}
 		if (!m_atStep)
 			return;
 		key.divisor = divisor;
 
-		// Its ray table, on the pool: posted when the model at this step has none and is not being built,
-		// never during a gesture (a lens dragged would build a table for every focal length it passed), and
-		// not again for a model whose table was refused. Until it lands, the last picture stays.
-		const bool fits = m_tableModel && sameModel(*m_tableModel, *m_atStep);
-		const bool refused = m_refusedModel && sameModel(*m_refusedModel, *m_atStep);
-		if (!fits && !refused && !m_building && !gesture)
-		{
-			m_buildingModel = *m_atStep;
-			render::CaptureSettings settings = settingsAtDivisor(render::CaptureSettings{}, divisor);
-			settings.maxTileSide = std::min(settings.maxTileSide, m_renderer.maxTileSide());
-			m_building.emplace(task::async([model = *m_atStep, settings]()
-										   { return render::RayTable::build(model, settings); }));
-		}
-		if (!fits)
+		// The lens: the model at this step, asked of the renderer, which builds its ray table on the pool.
+		// Never during a gesture (a lens dragged would build a table for every focal length it passed), so
+		// the last lens stays until it ends. Until its table is built, the last picture stays.
+		const render::CaptureSettings settings = settingsAtDivisor(render::CaptureSettings{}, divisor);
+		const bool current = m_lens && m_lens->model == m_atStep && m_lens->settings == settings;
+		if (!current && gesture)
 			return;
-		key.table = m_tableVersion;
+		if (!current)
+		{
+			m_lens.emplace(m_atStep, settings);
+			++m_lensVersion;
+		}
+		m_building = !m_renderer.ready(render::Camera(m_look->planFromCamera, *m_lens));
+		if (m_building)
+			return;
+		key.lens = m_lensVersion;
 
-		// Its scene on the device, built again when the camera, the model, the plan, the assets or the
-		// frame changed: an update uploads only what the device does not hold already.
+		// Its scene, built again when the camera, the model, the plan, the assets or the frame changed: the
+		// renderer copies to the device only what it does not hold already.
 		key.assets = shared.assetsRevision();
 		key.frame = ctx.frame;
 		CaptureKey sceneKey = key;
 		sceneKey.divisor = 0;
-		sceneKey.table = 0;
-		if (!m_gpu || sceneKey != m_sceneFor)
+		sceneKey.lens = 0;
+		if (sceneKey != m_sceneFor)
 		{
 			rp::SceneResult scene = lookThroughScene(plan, *m_look, shared.assets(), ctx.frame);
+			m_scene = scene.scene();
 			m_sceneProblems = std::move(scene.problems);
-			std::vector<std::string> device;
-			if (!m_gpu)
-			{
-				render::UploadResult uploaded = m_renderer.upload(scene.scene);
-				device = std::move(uploaded.problems);
-				if (uploaded.scene)
-					m_gpu.emplace(std::move(*uploaded.scene));
-			}
-			else
-				device = m_renderer.update(*m_gpu, scene.scene).problems;
-			for (const std::string& problem : device)
-				m_sceneProblems.push_back("the camera view could not draw the plan: " + problem);
 			m_sceneFor = sceneKey;
 		}
-		if (!m_gpu || (m_captured && *m_captured == key))
+		if (m_captured && *m_captured == key)
 			return;
 		capture(key);
 	}
@@ -267,7 +219,7 @@ namespace rigplan
 		// Not tried again until something it shows changes, whether or not it works.
 		m_captured = key;
 		m_captureProblems.clear();
-		render::RenderResult light = m_renderer.capture(*m_gpu, *m_table, captureView(*m_look));
+		render::RenderResult light = m_renderer.render(m_scene, render::Camera(m_look->planFromCamera, *m_lens));
 		for (const std::string& problem : light.problems)
 			m_captureProblems.push_back("the capture failed: " + problem);
 		if (!light.problems.empty())
@@ -293,15 +245,11 @@ namespace rigplan
 
 	void CameraViewPane::release()
 	{
-		// The table being built is the pane's to keep, so it is waited for; the pool may still be running.
-		if (m_building)
-		{
-			task::waitAll(*m_building);
-			m_building.reset();
-		}
 		m_texture = {};
 		m_picture = {};
-		m_table.reset();
-		m_gpu.reset();
+		m_lens.reset();
+		m_atStep.reset();
+		m_scene = {};
+		m_sceneFor = {};
 	}
 } // namespace rigplan

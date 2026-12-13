@@ -39,8 +39,8 @@ struct Drawn
 	std::size_t roomSurfaces(const rp::SceneResult& s) const
 	{
 		std::size_t n = 0;
-		for (const rp::SceneOwner& owner : s.owners)
-			n += owner.object == rp::SceneObject::Room ? 1 : 0;
+		for (const rp::SceneInstance& drawn : s.instances)
+			n += drawn.owner.object == rp::SceneObject::Room ? 1 : 0;
 		return n;
 	}
 };
@@ -55,15 +55,15 @@ TEST_CASE("the dollhouse leaves out each of the room's surfaces the eye is outsi
 {
 	const Drawn d;
 	REQUIRE(d.roomSurfaces(d.scene) == 6); // the New plan's room: 8 x 6 x 3 m about the origin
-	const std::size_t others = d.scene.scene.instances.size() - 6;
+	const std::size_t others = d.scene.instances.size() - 6;
 
 	// From inside, every surface stays.
 	CHECK(d.roomSurfaces(rigplan::cutaway(d.plan, d.scene, {0.0, 0.0, 1.5})) == 6);
 	// From beyond the south wall (y < -3), at a person's height, that wall alone goes.
 	const rp::SceneResult south = rigplan::cutaway(d.plan, d.scene, {0.0, -10.0, 1.5});
 	CHECK(d.roomSurfaces(south) == 5);
-	CHECK(south.scene.instances.size() == 5 + others); // the plane, the box and the pole stay
-	CHECK(south.owners.size() == south.scene.instances.size());
+	CHECK(south.instances.size() == 5 + others); // the plane, the box and the pole stay
+	CHECK(south.lights.size() == d.scene.lights.size());
 	// From above and beyond a corner: the ceiling and the two walls on that side.
 	CHECK(d.roomSurfaces(rigplan::cutaway(d.plan, d.scene, {10.0, -10.0, 10.0})) == 3);
 	// From below the floor, the floor.
@@ -81,7 +81,7 @@ TEST_CASE("the dollhouse leaves out each of the room's surfaces the eye is outsi
 	rp::SceneAssets assets;
 	rp::sceneGeometry(bare.plan, assets);
 	bare.scene = rp::renderScene(bare.plan, bare.layout, assets, 0);
-	CHECK(rigplan::cutaway(bare.plan, bare.scene, {0.0, -10.0, 1.5}).scene.instances.size() == bare.scene.scene.instances.size());
+	CHECK(rigplan::cutaway(bare.plan, bare.scene, {0.0, -10.0, 1.5}).instances.size() == bare.scene.instances.size());
 }
 
 TEST_CASE("Frame All holds everything, and Frame Selected the selection", "[rigplan][viewing]")
@@ -137,7 +137,6 @@ TEST_CASE("the floor grid covers the room's floor, or 20 m each way without one"
 	rp::RigPlan plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
 	plan.room->centre = {1.0, -0.5};
 	const lain::render::Grid grid = rigplan::floorGrid(plan);
-	CHECK(lain::render::validate(grid).empty());
 	CHECK(grid.origin == math::Vec3d{1.0, -0.5, 0.0});
 	CHECK(grid.extent == math::Vec2d{4.0, 3.0});
 	CHECK(grid.spacing == 0.1);
@@ -145,6 +144,5 @@ TEST_CASE("the floor grid covers the room's floor, or 20 m each way without one"
 
 	plan.room.reset();
 	const lain::render::Grid open = rigplan::floorGrid(plan);
-	CHECK(lain::render::validate(open).empty());
 	CHECK(open.extent == math::Vec2d{20.0, 20.0});
 }

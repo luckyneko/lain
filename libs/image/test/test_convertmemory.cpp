@@ -1,15 +1,15 @@
-// What storing a texture costs in memory (renderer.h, storedTexture), measured. This executable replaces
+// What converting to a format and a space at once costs in memory (convert.h), measured. This executable replaces
 // the global aligned operator new and delete, which every image's lain::memory::Buffer goes through, and
 // counts the bytes they hold at once. It is an executable of its own because a replacement is the whole
 // program's.
 //
 // The point (WORK.md M15, *the 20 m room's footprint*): widened to RGBA32F before its curve was undone, an
-// 8192 x 8192 grey bake held 36 bytes a texel at once, and a room's bakes, run together on the pool,
-// peaked near 7 GB that the allocator kept after they were freed.
+// 8192 x 8192 grey bake stored as a device's texture held 36 bytes a texel at once, and a room's bakes,
+// run together on the pool, peaked near 7 GB that the allocator kept after they were freed.
 
+#include <lain/image/convert.h>
 #include <lain/image/image.h>
 #include <lain/image/pixelformat.h>
-#include <lain/render/renderer.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -107,7 +107,7 @@ static std::size_t peakDuring(F&& work)
 	return count.peak - base;
 }
 
-TEST_CASE("storing a texture holds one float copy of its own channels and the result, beside it", "[render][memory]")
+TEST_CASE("converting to 8-bit sRGB holds one float copy of its own channels and the result, beside it", "[convert][memory]")
 {
 	using lain::image::Image;
 	using lain::image::PixelFormat;
@@ -119,7 +119,7 @@ TEST_CASE("storing a texture holds one float copy of its own channels and the re
 	const Image bake(side, side, PixelFormat::Gray32F, lain::image::ColorSpace::Linear);
 	Image stored;
 	const std::size_t grey = peakDuring([&]
-										{ stored = lain::render::storedTexture(bake); });
+										{ stored = lain::image::convert(bake, PixelFormat::RGBA8, lain::image::ColorSpace::sRGB); });
 	CHECK(stored.pixelFormat() == PixelFormat::RGBA8);
 	CHECK(grey >= 4 * texels); // the result at least: the count sees the conversion
 	CHECK(grey <= 8 * texels);
@@ -127,10 +127,10 @@ TEST_CASE("storing a texture holds one float copy of its own channels and the re
 	// An 8-bit grey picture: widened to Gray32F (4) and its sRGB copy (4), then the copy and the result.
 	const Image picture(side, side, PixelFormat::Gray8, lain::image::ColorSpace::Linear);
 	CHECK(peakDuring([&]
-					 { stored = lain::render::storedTexture(picture); }) <= 8 * texels);
+					 { stored = lain::image::convert(picture, PixelFormat::RGBA8, lain::image::ColorSpace::sRGB); }) <= 8 * texels);
 
 	// An RGB picture: its own three channels in float, twice (12 each), never four.
 	const Image colour(side, side, PixelFormat::RGB16, lain::image::ColorSpace::BT709);
 	CHECK(peakDuring([&]
-					 { stored = lain::render::storedTexture(colour); }) <= 24 * texels);
+					 { stored = lain::image::convert(colour, PixelFormat::RGBA8, lain::image::ColorSpace::sRGB); }) <= 24 * texels);
 }

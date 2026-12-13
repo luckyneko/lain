@@ -40,18 +40,18 @@ One row per library, plugin family and app. Each library's CMakeLists says what 
 | `libs/log` | `lain::log` | logging over spdlog; renders any type with a `toString()` |
 | `libs/string` | `lain::string` | `format` over fmt, and the `<key>` name pattern |
 | `libs/meta` | `lain::meta` | enum reflection (magic_enum), `typeName`, type traits |
-| `libs/math` | `lain::math` | typed GLM, `RigidTransform`, `AxisConvention`, angles, `isFinite` |
+| `libs/math` | `lain::math` | typed GLM, `RigidTransform`, `Ray3`, `AxisConvention`, angles, `isFinite` |
 | `libs/image` | `lain::image` | CPU rasters, pixel formats, colour spaces and conversion, the procedural texture |
-| `libs/mesh` | `lain::mesh` | CPU triangle meshes and mesh clips |
+| `libs/mesh` | `lain::mesh` | CPU triangle meshes and mesh clips, and where a ray meets one |
 | `libs/media` | `lain::media`, `::serialize` | frame sequences: finite, lazy footage |
 | `libs/io` | `lain::io`, `::image`, `::data`, `::sequence`, `::video`, `::mesh` | the transport, and a codec seam per medium |
 | `libs/data` | `lain::data` | the format-neutral `Value` DOM and reflection |
 | `libs/task` | `lain::task` | a namespace alias for `multi`, the process task pool |
 | `libs/flow` | `lain::flow`, `::serialize`, `lain::flow-example` | the node-graph engine, its documents, example nodes |
 | `libs/editor` | `lain::editor` | undo, recent documents, session files, the unsaved-changes guard, the playback clock |
-| `libs/camera` | `lain::camera`, `::flow`, `::serialize`, `::testing` | camera models, boards, features, calibration, registration, comparison |
-| `libs/rigplan` | `lain::rigplan`, `::serialize`, `::scene`, `::capture`, `::testing` | rig design: specifications, rig plans, realisations, synthetic captures |
-| `libs/render` | `lain::render`, `::testing` | the raster renderer over archimedes: offscreen, viewport, capture pass, distance |
+| `libs/camera` | `lain::camera`, `::flow`, `::serialize`, `::testing` | camera models, cube faces, boards, features, calibration, registration, comparison |
+| `libs/rigplan` | `lain::rigplan`, `::serialize`, `::scene`, `::capture`, `::testing` | rig design: specifications, rig plans, realisations, render scenes, the visibility map, synthetic captures |
+| `libs/render` | `lain::render`, `::testing` | the raster renderer over archimedes: a scene seen by a camera (a pinhole, or a camera model for a capture, whose ray table it builds) into a target (light, distance or display), with an overlay |
 | `libs/app` | `lain::app` | the GLFW + CLI11 harness; owns the Vulkan instance, device and task pool |
 | `libs/gui` | `lain::gui` | Dear ImGui, imnodes and ImGuizmo over archimedes |
 | `libs/testing` | `lain::testing` | test support: scratch paths, a thread pool, `skipInDebug`, rooted paths |
@@ -246,6 +246,14 @@ beside this repo) before writing:
   `apps/<name>/` (so `flowview` is `apps/flowview`). Public headers under
   `include/lain/<name>/`; templates in `.inl` beside the header; non-template
   bodies in `src/`. Internals in `lain::<name>::detail` (mirrors `multi::details`).
+- **One class a header, named after it.** A header about a class holds that class and is named
+  for it (`Renderer` in `renderer.h`), with its bodies in `src/renderer.cpp`, as archimedes does.
+  What only serves the class rides with it: a plain struct or enum of its interface, a free
+  function about it. There are exceptions, and they are judgements rather than slips: a header of
+  free functions or plain data structs (an algorithm surface, as `multi`'s are) is named for what
+  they are about, a vocabulary of small values read together (`lain::math`'s types, archimedes'
+  `acmTypes.h`, `lain::render`'s `types.h`) may share one, and a private `src/` header holds whatever
+  its sources share.
 - **Wrapping externals.** An external dep gets a thin `libs/<name>` lib + matching
   `lain::<name>` namespace that fronts it; don't leak the upstream namespace (no
   `tf::`, no `glm::`) past the wrapper. Pull it with a `cmake/addXXX.cmake`
@@ -289,6 +297,13 @@ beside this repo) before writing:
   `archimedes`' pImpl/`shared_ptr` handle + parent-factory pattern. Where it's a
   value algorithm surface, prefer `multi`'s thin free-functions-over-a-`Context`
   pattern. `Graph`/`Node` are owners (handle-ish); the scheduler is internal.
+- **A pImpl is its class's own state, and a friend is a hole.** A pImpl is a nested private
+  `struct State` that only its class's members reach: never a parameter of a free function or a
+  helper class, never a `detail::` type a public header names, and never reached by a friend. What
+  the class's work needs is split into internal classes that own their state and have interfaces of
+  their own (`lain::render`'s programs and bindings). A friend is allowed only where no better path
+  exists, and says which path was looked for. (The repo owner, 2026-12-09. Code from before then is
+  owed a review against it: WORK.md §Every pImpl and friend, reviewed.)
 - **Tests.** Catch2 via `ctest`; `[gpu]` tests `SKIP`-aware (no driver → green),
   exactly as `archimedes` does. Tests exercise the production path, never a copy.
   A **TEST_CASE name is ASCII** — `catch_discover_tests` hands it back to the executable

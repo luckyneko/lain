@@ -70,10 +70,10 @@ namespace lain::rigplan
 	// What a rig plan draws, read, baked and built once so a render scene at any frame shares it: each
 	// prop's mesh (a clip of one) or mesh clip, each picture a material or a mesh's material names, each
 	// procedural surface baked to its extent, each board drawn, and the meshes the plan's own geometry
-	// makes. Every frame's scene names these by the same pointers, so Renderer::update re-uploads none of
-	// them from one frame to the next: a frame costs what moved. Every texture is held as the device
-	// stores it (render::storedTexture), made so by the job that read, baked or drew it, so a host that
-	// uploads on its frame loop pays the copy alone when one lands.
+	// makes. Every frame's scene names these by the same pointers, so a renderer copies none of them to
+	// the device again from one frame to the next: a frame costs what moved. Every texture is held as a
+	// renderer keeps it, 8-bit sRGB RGBA (render::Renderer), converted by the job that read, baked or drew
+	// it, so a host that draws on its frame loop pays the copy alone when one lands.
 	struct SceneAssets
 	{
 		std::map<core::Uuid, PropMesh> props;
@@ -158,11 +158,25 @@ namespace lain::rigplan
 		core::Uuid id; // nil for the room, which has no identity
 	};
 
+	// One instance of a rig plan's render scene, and the plan object it draws.
+	struct SceneInstance
+	{
+		SceneOwner owner;
+		render::Instance instance;
+	};
+
+	// A rig plan's render scene before it is drawn: its instances in drawing order, each beside what it
+	// draws, so a host can leave some out (an editor's cutaway) or ask what a ray met (picking), and its
+	// lights.
 	struct SceneResult
 	{
-		render::Scene scene;
-		std::vector<SceneOwner> owners;	   // one per instance of `scene`, in its order: what each draws
+		std::vector<SceneInstance> instances;
+		std::vector<render::Light> lights;
 		std::vector<std::string> problems; // an asset `assets` lacks; the scene is incomplete when any
+
+		// What lain::render draws of it: every instance and every light, in order. No ambient light, and a
+		// black background. A caller drawing less of it (the editor's cutaway) builds a SceneResult of less.
+		render::Scene scene() const;
 	};
 
 	// `realisation` of `plan` at capture frame `frame`, as a render scene in the plan frame:
@@ -190,7 +204,7 @@ namespace lain::rigplan
 	// What of `plan` never moves, as it was meant, for the visibility map (visibility.h): the room's
 	// present surfaces, the planes, the boxes, the poles, and each prop with neither a path nor a clip.
 	// A board, a prop with a path (even one of a single key) and a clip prop, whose shape changes, are
-	// left out. Every instance shares one plain material and the scene holds no texture and no light,
+	// left out. Every instance is drawn in one plain material, untextured, and the scene holds no light,
 	// since a distance pass reads none, so it needs no picture or bake: only the meshes. A static prop
 	// whose mesh `assets` lacks is a problem, and the scene is incomplete until it has it.
 	SceneResult staticScene(const RigPlan& plan, const NominalLayout& layout, const SceneAssets& assets);

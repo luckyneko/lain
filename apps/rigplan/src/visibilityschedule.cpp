@@ -118,9 +118,8 @@ namespace rigplan
 	{
 		Camera& camera = made.cameras[c];
 		camera.stage = Stage::Drawing;
-		camera.faces = rp::visibilityFaces(made.request.cameras[c].model, m_faceSize);
-		camera.drawn.resize(camera.faces.size());
-		camera.delivered.assign(camera.faces.size(), false);
+		camera.cube = rp::DistanceCube(made.request.cameras[c].model, m_faceSize);
+		camera.delivered.assign(camera.cube.faces(), false);
 	}
 
 	std::optional<VisibilityFaceJob> VisibilitySchedule::next()
@@ -142,20 +141,19 @@ namespace rigplan
 				startCamera(made, c);
 				++held;
 			}
-			if (camera.stage != Stage::Drawing || camera.handedOut == camera.faces.size())
+			if (camera.stage != Stage::Drawing || camera.handedOut == camera.cube.faces())
 				continue;
 			VisibilityFaceJob job;
 			job.revision = made.revision;
 			job.camera = c;
 			job.face = camera.handedOut++;
-			job.capture = camera.faces[job.face];
-			job.view = rp::faceView(job.capture, made.request.cameras[c].planFromCamera);
+			job.view = camera.cube.camera(job.face, made.request.cameras[c].planFromCamera);
 			return job;
 		}
 		return std::nullopt;
 	}
 
-	void VisibilitySchedule::deliver(const VisibilityFaceJob& job, render::DistanceResult drawn)
+	void VisibilitySchedule::deliver(const VisibilityFaceJob& job, render::RenderResult drawn)
 	{
 		if (!m_making || job.revision != m_making->revision || job.camera >= m_making->cameras.size())
 			return;
@@ -165,18 +163,19 @@ namespace rigplan
 			return;
 		camera.delivered[job.face] = true;
 		++made.facesDrawn;
+		if (drawn.problems.empty())
+			drawn.problems = camera.cube.set(job.face, std::move(drawn.image));
 		for (const std::string& problem : drawn.problems)
 			made.problems.push_back(string::format("camera '{}': a face of its map could not be drawn: {}", made.request.cameras[job.camera].name, problem));
-		camera.drawn[job.face] = {camera.faces[job.face], std::move(drawn.image)};
 		if (!std::all_of(camera.delivered.begin(), camera.delivered.end(), [](bool d)
 						 { return d; }))
 			return;
 
-		// Every face back: counted on the pool. The faces go with the count, so they are let go of with it.
+		// Every face back: counted on the pool. The cube goes with the count, so it is let go of with it.
 		camera.stage = Stage::Counting;
-		camera.count.emplace(task::async([grid = made.request.grid, counted = made.request.cameras[job.camera], faces = std::move(camera.drawn)]()
-										 { return rp::seenBy(grid, counted, faces); }));
-		camera.drawn.clear();
+		camera.count.emplace(task::async([grid = made.request.grid, counted = made.request.cameras[job.camera], cube = std::move(camera.cube)]()
+										 { return rp::seenBy(grid, counted, cube); }));
+		camera.cube = rp::DistanceCube{};
 	}
 
 	void VisibilitySchedule::poll()

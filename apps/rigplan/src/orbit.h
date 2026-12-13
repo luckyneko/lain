@@ -2,11 +2,11 @@
 
 #include <lain/camera/cameramodel.h>
 #include <lain/math/types.h>
-#include <lain/render/view.h>
+#include <lain/render/camera.h>
 
 namespace rigplan
 {
-	// The designer's own pinhole in the Viewport, as a turntable about a target: it orbits with +Z
+	// The designer's own camera in the Viewport, a pinhole, as a turntable about a target: it orbits with +Z
 	// always up, as a plan frame's floor is down. It is aimed as a rig plan aims a camera (Aim), with
 	// the plan as its mount, so its yaw is a pan: at a yaw of 0 it looks along +Y, and a positive yaw
 	// turns it left. Its pitch is how far it looks down at the target, so a positive pitch stands it
@@ -26,10 +26,10 @@ namespace rigplan
 		static constexpr double kMaxDistance = 2000;
 	};
 
-	// The pinhole `orbit` is, for a pane `image` pixels in size: square pixels, the principal point at
-	// the image's centre, and a depth range that follows its distance, so what it frames is drawn
-	// however near or far that is.
-	lain::render::View viewOf(const Orbit& orbit, lain::camera::ImageGeometry image);
+	// The camera `orbit` is, for a pane `image` pixels in size: a pinhole with square pixels, the
+	// principal point at the image's centre, and a depth range that follows its distance, so what it
+	// frames is drawn however near or far that is.
+	lain::render::Camera viewOf(const Orbit& orbit, lain::camera::ImageGeometry image);
 
 	// Turns the orbit about its target: a yaw and a pitch in degrees, the pitch held short of straight up
 	// or down.

@@ -8,6 +8,7 @@
 
 #include <lain/render/renderer.h>
 #include <lain/render/testing/testcameras.h>
+#include <lain/rigplan/distancecube.h>
 #include <lain/rigplan/visibility.h>
 #include <lain/testing/threadpool.h>
 
@@ -44,7 +45,7 @@ static rp::VisibilityGrid floorGrid()
 	return grid;
 }
 
-static render::DistanceResult filled(float value)
+static render::RenderResult filled(float value)
 {
 	image::Image distances(int(kFace), int(kFace), image::PixelFormat::Gray32F);
 	float* d = reinterpret_cast<float*>(distances.data());
@@ -98,10 +99,10 @@ TEST_CASE("every face a map needs is handed out once, and every camera is counte
 
 	std::size_t faces = 0;
 	for (const rp::VisibilityCamera& camera : cameras)
-		faces += rp::visibilityFaces(camera.model, kFace).size();
+		faces += rp::DistanceCube(camera.model, kFace).faces();
 	// A pinhole's front, the fisheye's five, and the strong barrel lens's three: its corners reach past
 	// 45 degrees, onto the side faces.
-	CHECK(rp::visibilityFaces(cameras[2].model, kFace).size() == 3);
+	CHECK(rp::DistanceCube(cameras[2].model, kFace).faces() == 3);
 	CHECK(faces == 9);
 	CHECK(handed.size() == faces);
 	CHECK(std::set<std::pair<std::size_t, std::size_t>>(handed.begin(), handed.end()).size() == faces);
@@ -113,9 +114,9 @@ TEST_CASE("every face a map needs is handed out once, and every camera is counte
 	rp::VisibilityMap expected(floorGrid());
 	for (const rp::VisibilityCamera& camera : cameras)
 	{
-		std::vector<rp::FaceDistances> drawn;
-		for (const render::CaptureFace& face : rp::visibilityFaces(camera.model, kFace))
-			drawn.push_back({face, filled(render::kNoSurface).image});
+		rp::DistanceCube drawn(camera.model, kFace);
+		for (std::size_t f = 0; f < drawn.faces(); ++f)
+			REQUIRE(drawn.set(f, filled(render::kNoSurface).image).empty());
 		expected.add(camera.id, rp::seenBy(floorGrid(), camera, drawn));
 	}
 	int differ = 0, seen = 0;

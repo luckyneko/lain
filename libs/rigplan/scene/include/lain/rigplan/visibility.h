@@ -5,8 +5,7 @@
 #include <lain/image/image.h>
 #include <lain/math/rigidtransform.h>
 #include <lain/math/types.h>
-#include <lain/render/capture.h>
-#include <lain/render/view.h>
+#include <lain/rigplan/distancecube.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
 
@@ -19,10 +18,11 @@ namespace lain::rigplan
 {
 	// The visibility map (CONTEXT.md, "Visibility map"): how many cameras see each cell of a plane of a
 	// rig plan, unoccluded, from its nominal poses, over what never moves (staticScene). Each camera
-	// sees the static scene as distances on the faces of a cube at its optical centre, drawn by
-	// render::Renderer::renderDistance through faceView. A cell is seen when lain's own projection
-	// puts it inside the camera's image, and the distance along the cell's ray reaches it. Drawing is
-	// the caller's, a face at a time; counting needs no device.
+	// sees the static scene as a DistanceCube at its optical centre (distancecube.h), of
+	// kVisibilityFaceSize, each face drawn by render::Renderer::render into Target::Kind::Distance through
+	// the cube's camera of it at the camera's planFromCamera. A cell is seen when lain's own projection puts
+	// it inside the camera's image, and the distance along the cell's ray reaches it. Drawing is the
+	// caller's, a face at a time; counting needs no device.
 
 	inline constexpr double kVisibilityCell = 0.05;			   // metres a side
 	inline constexpr std::uint32_t kVisibilityFaceSize = 1024; // texels a side: 2 mrad at a face's centre
@@ -66,36 +66,16 @@ namespace lain::rigplan
 	// and check() says why.
 	std::vector<VisibilityCamera> visibilityCameras(const NominalLayout& layout);
 
-	// The faces of a camera's cube its image reaches, in render::FaceAxis's order: each `size` texels a
-	// side and 90 degrees across, its texels centred on a pixel's way (render::CaptureFace). A face is
-	// reached when a ray of the image's border falls on it, or, for the front face, when the camera's
-	// axis lies inside the image, which is the one face an image can hold without its border reaching
-	// it. So a narrow lens needs only its front face, and a fisheye all five.
-	std::vector<render::CaptureFace> visibilityFaces(const camera::CameraModel& model, std::uint32_t size = kVisibilityFaceSize);
-
-	// How `face` of a camera at `planFromCamera` is drawn: a pinhole at its optical centre, turned to
-	// the face's axis (render::cameraFromFace), drawing what a capture would along any ray it serves
-	// (render::CaptureView's depth range, the near plane pulled in by the face's nearScale).
-	render::View faceView(const render::CaptureFace& face, const math::RigidTransformd& planFromCamera);
-
-	// One face of a camera's cube and its distances: render::Renderer::renderDistance of its faceView.
-	struct FaceDistances
-	{
-		render::CaptureFace face;
-		image::Image distances; // Gray32F, the face's size
-	};
-
-	// The cells of `grid` that `camera` sees, a bit a cell, row by row, over `faces` (one per face
-	// visibilityFaces gives it; a missing or misshapen one sees nothing). A cell is seen when:
+	// The cells of `grid` that `camera` sees, a bit a cell, row by row, over `distances`, its cube (a
+	// face not yet set sees nothing). A cell is seen when:
 	//   * it lies within a capture's depth range of the camera, and its ray meets the plane within
 	//     kGrazingDegrees of the normal;
 	//   * lain's projection puts it inside the camera's image (camera::project, camera::contains);
-	//   * the distance at the texel nearest its ray, on the face its ray falls on, reaches it. A texel is
-	//     never blended with its neighbours: at a silhouette, two distances averaged reach neither.
-	// "Reaches" has a tolerance: the nearest texel's ray is within one texel's angle of the cell's, and
-	// along a plane at slope s to the ray a distance moves by that angle times s, so a cell lying on a
-	// drawn floor would otherwise hide behind the floor itself.
-	std::vector<bool> seenBy(const VisibilityGrid& grid, const VisibilityCamera& camera, const std::vector<FaceDistances>& faces);
+	//   * the cube's distance along its ray (DistanceCube::distance, its nearest texel's) reaches it.
+	// "Reaches" has a tolerance: the distance was drawn along a ray within the sample's angle of the
+	// cell's, and along a plane at slope s to the ray a distance moves by that angle times s, so a cell
+	// lying on a drawn floor would otherwise hide behind the floor itself.
+	std::vector<bool> seenBy(const VisibilityGrid& grid, const VisibilityCamera& camera, const DistanceCube& distances);
 
 	// How many cameras see each cell of a grid, and which.
 	class VisibilityMap

@@ -13,7 +13,6 @@ namespace rigplan
 {
 	namespace math = lain::math;
 	namespace rp = lain::rigplan;
-	using lain::render::Segment;
 
 	std::vector<math::Vec3d> frustumOutline(const lain::camera::CameraModel& model, double depth)
 	{
@@ -100,7 +99,7 @@ namespace rigplan
 		return false;
 	}
 
-	static void line(std::vector<Segment>& out, const math::Vec3d& from, const math::Vec3d& to, const lain::image::ColorRGBf& colour)
+	static void line(std::vector<OverlayLine>& out, const math::Vec3d& from, const math::Vec3d& to, const lain::image::ColorRGBf& colour)
 	{
 		out.push_back({from, to, colour});
 	}
@@ -108,7 +107,7 @@ namespace rigplan
 	// The twelve edges of the box whose corners are `corner(i)` for i in 0..7, bit 0 choosing x, bit 1 y
 	// and bit 2 z.
 	template <typename Corner>
-	static void boxEdges(std::vector<Segment>& out, Corner corner, const lain::image::ColorRGBf& colour)
+	static void boxEdges(std::vector<OverlayLine>& out, Corner corner, const lain::image::ColorRGBf& colour)
 	{
 		for (int i = 0; i < 8; ++i)
 		{
@@ -121,7 +120,7 @@ namespace rigplan
 	}
 
 	// A small octahedron round `centre`: a light's, a key's.
-	static void marker(std::vector<Segment>& out, const math::Vec3d& centre, const lain::image::ColorRGBf& colour)
+	static void marker(std::vector<OverlayLine>& out, const math::Vec3d& centre, const lain::image::ColorRGBf& colour)
 	{
 		const double r = kMarkerRadius;
 		const std::array<math::Vec3d, 6> tips{math::Vec3d{r, 0.0, 0.0}, math::Vec3d{-r, 0.0, 0.0}, math::Vec3d{0.0, r, 0.0},
@@ -138,7 +137,7 @@ namespace rigplan
 		}
 	}
 
-	static void camera(std::vector<Segment>& out, const rp::RigPlan& plan, const rp::PlacedCamera& placed,
+	static void camera(std::vector<OverlayLine>& out, const rp::RigPlan& plan, const rp::PlacedCamera& placed,
 					   const rp::NominalLayout::Camera& laid, const OverlayOptions& options)
 	{
 		if (!laid.planFromCamera)
@@ -169,7 +168,7 @@ namespace rigplan
 		}
 	}
 
-	static void light(std::vector<Segment>& out, const rp::RigPlan& plan, const rp::PlacedLight& placed,
+	static void light(std::vector<OverlayLine>& out, const rp::RigPlan& plan, const rp::PlacedLight& placed,
 					  const rp::NominalLayout::Light& laid, const OverlayOptions& options)
 	{
 		if (!laid.planFromLight)
@@ -199,7 +198,7 @@ namespace rigplan
 
 	// A mover's path, a polyline through its keys: exactly the path, since poseAt moves linearly in
 	// position between keys. And a marker at each key.
-	static void path(std::vector<Segment>& out, const lain::core::Uuid& mover, const rp::Path& path, const Selection& selection)
+	static void path(std::vector<OverlayLine>& out, const lain::core::Uuid& mover, const rp::Path& path, const Selection& selection)
 	{
 		const bool moverSelected = (selection.kind == Selected::Board || selection.kind == Selected::Prop) && selection.id == mover;
 		const lain::image::ColorRGBf colour = moverSelected ? kSelectedColour : kPathColour;
@@ -214,13 +213,13 @@ namespace rigplan
 
 	// The box a scene instance's mesh fills, in its own coordinates, placed where the instance puts it:
 	// what a selected surface or prop is outlined by.
-	static void outline(std::vector<Segment>& out, const lain::render::Scene& scene, const lain::render::Instance& instance)
+	static void outline(std::vector<OverlayLine>& out, const lain::render::Instance& instance)
 	{
-		if (instance.mesh >= scene.meshes.size() || !scene.meshes[instance.mesh] || scene.meshes[instance.mesh]->positions.empty())
+		if (!instance.mesh || instance.mesh->positions.empty())
 			return;
 		math::Vec3d lower{std::numeric_limits<double>::infinity()};
 		math::Vec3d upper{-std::numeric_limits<double>::infinity()};
-		for (const math::Vec3f& p : scene.meshes[instance.mesh]->positions)
+		for (const math::Vec3f& p : instance.mesh->positions)
 		{
 			lower = math::min(lower, math::Vec3d(p));
 			upper = math::max(upper, math::Vec3d(p));
@@ -231,10 +230,10 @@ namespace rigplan
 					 return math::Vec3d(instance.worldFromMesh * local); }, kSelectedColour);
 	}
 
-	std::vector<Segment> overlays(const rp::RigPlan& plan, const rp::NominalLayout& layout, const rp::SceneResult& scene,
-								  const OverlayOptions& options)
+	std::vector<OverlayLine> overlays(const rp::RigPlan& plan, const rp::NominalLayout& layout, const rp::SceneResult& scene,
+									  const OverlayOptions& options)
 	{
-		std::vector<Segment> out;
+		std::vector<OverlayLine> out;
 		// The layout lists each in the plan's own order, one for one.
 		for (std::size_t i = 0; i < plan.cameras.size() && i < layout.cameras.size(); ++i)
 			camera(out, plan, plan.cameras[i], layout.cameras[i], options);
@@ -257,10 +256,10 @@ namespace rigplan
 			if (prop.path)
 				path(out, prop.id, *prop.path, options.selection);
 		}
-		for (std::size_t i = 0; i < scene.scene.instances.size() && i < scene.owners.size(); ++i)
+		for (const rp::SceneInstance& drawn : scene.instances)
 		{
-			if (selected(scene.owners[i], options.selection))
-				outline(out, scene.scene, scene.scene.instances[i]);
+			if (selected(drawn.owner, options.selection))
+				outline(out, drawn.instance);
 		}
 		return out;
 	}

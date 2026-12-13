@@ -7,6 +7,7 @@
 
 add_library(rigplan-scene STATIC
 	src/scene.cpp
+	src/distancecube.cpp
 	src/visibility.cpp
 )
 add_library(lain::rigplan::scene ALIAS rigplan-scene)

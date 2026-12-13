@@ -3,7 +3,6 @@
 #include <lain/camera/projection.h>
 
 #include <algorithm>
-#include <array>
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -14,12 +13,6 @@
 namespace lain::rigplan
 {
 	static constexpr double kPi = 3.14159265358979323846;
-	static constexpr std::array<render::FaceAxis, 5> kAxes = {render::FaceAxis::Front, render::FaceAxis::Right, render::FaceAxis::Left,
-															  render::FaceAxis::Down, render::FaceAxis::Up};
-	// How close to a face's region a border ray may come and still reach it, as a difference of unit
-	// components. A face entered only between two of the border's rays, a pixel apart, is entered by
-	// less than a pixel's angle, which is under this for any camera of more than 70 pixels a radian.
-	static constexpr double kFaceSlack = 0.02;
 	// A distance read back is a float: what it holds of the distance, beside the texel's angle.
 	static constexpr double kFloatTolerance = 1e-5;
 
@@ -107,92 +100,10 @@ namespace lain::rigplan
 		return cameras;
 	}
 
-	// `d`'s component along the axis the face `axis` looks along.
-	static double along(render::FaceAxis axis, const math::Vec3d& d)
-	{
-		return math::dot(d, render::cameraFromFace(axis)[2]);
-	}
-
-	std::vector<render::CaptureFace> visibilityFaces(const camera::CameraModel& model, std::uint32_t size)
-	{
-		std::array<bool, 5> reached{};
-		const camera::Projection<double> axis = camera::project(model, 0.0, 0.0, 1.0);
-		reached[std::size_t(render::FaceAxis::Front)] = axis.ok() && camera::contains(model, axis.u, axis.v);
-
-		auto border = [&](double u, double v)
-		{
-			const camera::Unprojection<double> ray = camera::unproject(model, u, v);
-			if (!ray.ok())
-				return;
-			const math::Vec3d d = math::normalize(math::Vec3d{ray.x, ray.y, ray.z});
-			double largest = -std::numeric_limits<double>::infinity();
-			for (const render::FaceAxis a : kAxes)
-				largest = std::max(largest, along(a, d));
-			for (const render::FaceAxis a : kAxes)
-			{
-				if (along(a, d) >= largest - kFaceSlack)
-					reached[std::size_t(a)] = true;
-			}
-		};
-		// Every pixel along the image's outer edge, its corners included.
-		const std::uint32_t w = model.image().width;
-		const std::uint32_t h = model.image().height;
-		for (std::uint32_t i = 0; i <= w; ++i)
-		{
-			border(i - 0.5, -0.5);
-			border(i - 0.5, h - 0.5);
-		}
-		for (std::uint32_t j = 0; j <= h; ++j)
-		{
-			border(-0.5, j - 0.5);
-			border(w - 0.5, j - 0.5);
-		}
-
-		std::vector<render::CaptureFace> faces;
-		for (const render::FaceAxis a : kAxes)
-		{
-			if (!reached[std::size_t(a)])
-				continue;
-			render::CaptureFace face;
-			face.axis = a;
-			face.focal = size / 2.0; // 90 degrees across: tan 45 is one
-			face.principalPoint = math::Vec2d{(size - 1) / 2.0};
-			face.first = math::Vec2i{0};
-			face.last = math::Vec2i{int(size) - 1};
-			face.nearScale = 1 / std::sqrt(3.0); // its corner's ray is 54.7 degrees off its axis
-			faces.push_back(face);
-		}
-		return faces;
-	}
-
-	render::View faceView(const render::CaptureFace& face, const math::RigidTransformd& planFromCamera)
-	{
-		const render::CaptureView range;
-		render::View view;
-		view.worldFromCamera = planFromCamera * math::RigidTransformd{math::quat_cast(render::cameraFromFace(face.axis)), math::Vec3d{0.0}};
-		view.image = {std::uint32_t(face.last.x - face.first.x + 1), std::uint32_t(face.last.y - face.first.y + 1)};
-		view.intrinsics = {face.focal, face.focal, face.principalPoint.x - face.first.x, face.principalPoint.y - face.first.y};
-		view.nearPlane = range.nearPlane * face.nearScale;
-		view.farPlane = range.farPlane;
-		return view;
-	}
-
-	std::vector<bool> seenBy(const VisibilityGrid& grid, const VisibilityCamera& camera, const std::vector<FaceDistances>& faces)
+	std::vector<bool> seenBy(const VisibilityGrid& grid, const VisibilityCamera& camera, const DistanceCube& distances)
 	{
 		std::vector<bool> seen(grid.cells(), false);
-
-		// Each face by its axis, where its distances are the face's size.
-		std::array<const FaceDistances*, 5> byAxis{};
-		for (const FaceDistances& face : faces)
-		{
-			const int width = face.face.last.x - face.face.first.x + 1;
-			const int height = face.face.last.y - face.face.first.y + 1;
-			const image::Image& d = face.distances;
-			if (d.valid() && d.pixelFormat() == image::PixelFormat::Gray32F && d.width() == width && d.height() == height)
-				byAxis[std::size_t(face.face.axis)] = &face;
-		}
-
-		const render::CaptureView range;
+		const render::DepthRange range;
 		const double grazing = std::cos(kGrazingDegrees * kPi / 180);
 		const math::RigidTransformd cameraFromPlan = camera.planFromCamera.inverse();
 		const math::Vec3d eye = camera.planFromCamera.translation();
@@ -211,25 +122,14 @@ namespace lain::rigplan
 				const camera::Projection<double> pixel = camera::project(camera.model, d.x, d.y, d.z);
 				if (!pixel.ok() || !camera::contains(camera.model, pixel.u, pixel.v))
 					continue;
-				const FaceDistances* face = byAxis[std::size_t(render::majorAxis(d))];
-				if (!face)
+				const std::optional<DistanceCube::Sample> sample = distances.distance(d);
+				if (!sample)
 					continue;
 
-				const render::CaptureFace& f = face->face;
-				const math::Vec2d texel = render::onFace(f, d);
-				const int width = f.last.x - f.first.x + 1;
-				const int height = f.last.y - f.first.y + 1;
-				const int i = std::clamp(int(std::floor(texel.x + 0.5)) - f.first.x, 0, width - 1);
-				const int j = std::clamp(int(std::floor(texel.y + 0.5)) - f.first.y, 0, height - 1);
-				const float stored = reinterpret_cast<const float*>(face->distances.data())[std::size_t(j) * std::size_t(width) + std::size_t(i)];
-
-				// The nearest texel's ray is within half its diagonal of the cell's, and what the rasteriser
-				// drew within a sixteenth of a texel (Vulkan's least precision): under one texel's angle,
-				// which is at most 1 / focal, at the face's centre. Along the plane at slope s to the ray, a
-				// distance moves by that angle times s.
+				// Along the plane at slope s to the ray, a distance moves by the sample's angle times s.
 				const double slope = std::sqrt(std::max(1 - cosine * cosine, 0.0)) / cosine;
-				const double tolerance = r * (slope / f.focal + kFloatTolerance);
-				if (double(stored) >= r - tolerance)
+				const double tolerance = r * (slope * sample->angle + kFloatTolerance);
+				if (double(sample->distance) >= r - tolerance)
 					seen[std::size_t(row) * std::size_t(grid.columns) + std::size_t(column)] = true;
 			}
 		}

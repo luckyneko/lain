@@ -183,26 +183,25 @@ namespace lain::rigplan
 		{
 			for (std::size_t frame = 0; frame < plan.timeline.frames; ++frame)
 			{
-				SceneResult scene = renderScene(plan, realisation, assets.assets, frame);
+				const SceneResult scene = renderScene(plan, realisation, assets.assets, frame);
 				for (const std::string& problem : scene.problems)
 					problems.push_back(string::format("frame {}: {}", frame, problem));
-				scenes.push_back(std::move(scene.scene));
+				scenes.push_back(scene.scene());
 			}
 		}
 		render::Renderer renderer(device);
 		for (const std::string& problem : renderer.problems())
 			problems.push_back(problem);
-		// Tiled as coarsely as the settings allow and this device draws, since each tile is a pass.
-		render::CaptureSettings settings = options.settings;
-		if (renderer.problems().empty())
-			settings.maxTileSide = std::min(settings.maxTileSide, renderer.maxTileSide());
-		// Every camera's ray table, built once here to be sure it can be and dropped again: a table is
-		// large (a direction per pixel corner) and a capture holds one at a time, so it is built again
-		// when its camera renders. A refusal found an hour into a capture is a capture lost.
-		for (const RealisedCamera& camera : realisation.cameras)
+		// Every camera prepared once here to be sure its ray table can be built, and its model dropped
+		// again, so the renderer lets the table go when it builds the next: a table is large (a direction
+		// per pixel corner) and a capture holds one at a time, so it is built again when its camera
+		// renders. A refusal found an hour into a capture is a capture lost.
+		for (std::size_t c = 0; c < realisation.cameras.size() && renderer.problems().empty(); ++c)
 		{
-			for (const std::string& problem : render::RayTable::build(camera.model, settings).problems)
-				problems.push_back(string::format("camera '{}': {}", camera.name, problem));
+			const RealisedCamera& realised = realisation.cameras[c];
+			const render::Camera through(realised.planFromCamera, render::ModelLens(std::make_shared<const camera::CameraModel>(realised.model), options.settings));
+			for (const std::string& problem : renderer.prepare(through))
+				problems.push_back(string::format("camera '{}': {}", realised.name, problem));
 		}
 		if (!problems.empty())
 			return report;
@@ -245,32 +244,25 @@ namespace lain::rigplan
 			return report;
 		report.prepareSeconds = secondsSince(preparing);
 
-		// 3. Camera by camera: one ray table on the device at a time, the frames' scenes updated into one
-		// GpuScene, and each frame's light handed to the pool, at most maxInFlight at once.
+		// 3. Camera by camera, each frame's light handed to the pool, at most maxInFlight at once. The
+		// renderer builds a camera's ray table and copies it to the device on its first frame, and lets it
+		// go once the next camera's is built, since the camera's model is held only while it renders; so
+		// one is on the device at a time. Of each frame's scene it copies only what the last frames' did
+		// not hold.
 		const Clock::time_point rendering = Clock::now();
 		std::atomic<std::size_t> inFlight{0};
 		std::atomic<std::size_t> framesWritten{0};
 		std::atomic<std::uint64_t> bytesWritten{0};
 		std::atomic<bool> writeFailed{false}; // so rendering stops once a frame could not be written
 		std::vector<task::Handle<std::string>> pending;
-		std::optional<render::GpuScene> scene;
 		const double noiseScale = plan.scales.noise;
 		for (std::size_t c = 0; c < cameras.size() && problems.empty() && !writeFailed; ++c)
 		{
 			const detail::OutputCamera& camera = cameras[c];
 			const RealisedCamera& realised = realisation.cameras[c];
-			render::RayTableResult table = render::RayTable::build(realised.model, settings);
-			std::optional<render::GpuRayTable> rays;
-			if (table.table)
-			{
-				render::GpuRayTableResult uploaded = renderer.upload(*table.table);
-				rays = std::move(uploaded.table);
-				for (const std::string& problem : uploaded.problems)
-					problems.push_back(string::format("camera '{}': {}", realised.name, problem));
-			}
-			for (const std::string& problem : table.problems)
+			const render::Camera through(realised.planFromCamera, render::ModelLens(std::make_shared<const camera::CameraModel>(realised.model), options.settings));
+			for (const std::string& problem : renderer.prepare(through))
 				problems.push_back(string::format("camera '{}': {}", realised.name, problem));
-			report.peakRayTables = std::max<std::size_t>(report.peakRayTables, rays ? 1 : 0);
 			const string::Pattern pattern(framePattern(plan.timeline.frames, camera.formatKey));
 			const fs::path folder = out / "rig" / realised.name;
 			io::image::ImageWriterOptions writing;
@@ -278,21 +270,10 @@ namespace lain::rigplan
 
 			for (std::size_t frame = 0; frame < plan.timeline.frames && problems.empty() && !writeFailed; ++frame)
 			{
-				if (!scene)
-				{
-					render::UploadResult uploaded = renderer.upload(scenes[frame]);
-					scene = std::move(uploaded.scene);
-					problems = std::move(uploaded.problems);
-				}
-				else
-				{
-					problems = renderer.update(*scene, scenes[frame]).problems;
-				}
-				if (!problems.empty())
-					break;
 				const Clock::time_point capturing = Clock::now();
-				render::RenderResult light = renderer.capture(*scene, *rays, {realised.planFromCamera});
+				render::RenderResult light = renderer.render(scenes[frame], through);
 				report.captureSeconds += secondsSince(capturing);
+				report.peakRayTables = std::max(report.peakRayTables, renderer.held().rayTables);
 				for (const std::string& problem : light.problems)
 					problems.push_back(string::format("camera '{}' at frame {}: {}", realised.name, frame, problem));
 				if (!problems.empty())

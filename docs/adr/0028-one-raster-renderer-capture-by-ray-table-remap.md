@@ -6,6 +6,8 @@ CPU device (SwiftShader), not lavapipe. Amended 2026-10-24: the renderer is buil
 pin carries the CPU device, and what running on it found is under *Consequences*. Amended 2026-10-24
 again, planning slice 4: the ray table is a pixel-corner lattice, the intermediate image is chosen by
 texel count, a capture keeps to Vulkan's guaranteed limits, and the 0.07 px target was a pinhole's.
+Amended 2026-12-05 and 2026-12-07: `lain::render`'s interface is a few classes over plain values, with
+no device copy a host keeps in step (*Consequences*, "The library's shape").
 ---
 
 Milestone 15's rig design app needs two kinds of image. The **viewport** is the designer's own
@@ -123,10 +125,11 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
     still, by default; a host that asks for larger tiles grows it with the side's square, to 1 GiB at
     8192.)* So a capture streams
     **camera by camera**, and each frame's scene reaches the device once per camera.
-    - `Renderer::update(GpuScene&, Scene)` makes that cheap. A mesh or texture the next scene names by
-      the same `shared_ptr` keeps its device copy. Everything else (materials, instances, lights,
-      descriptor sets) is rewritten, under a new serial, so a viewport rebuilds its sets as for a new
-      upload.
+    - `Renderer::update(GpuScene&, Scene)` makes that cheap *(since 2026-12-07 the renderer does it
+      itself, for every scene it draws: "The library's shape")*. A mesh or texture the next scene
+      names by the same `shared_ptr` keeps its device copy. Everything else (materials, instances,
+      lights, descriptor sets) is rewritten, under a new serial, so a viewport rebuilds its sets as for
+      a new upload.
     - `rigplan::scene` builds every mesh a plan's own geometry makes once, in `SceneAssets`, so a frame
       costs only what moved.
     - Decided with the repo owner, over re-uploading every scene whole and measuring first, and over
@@ -173,6 +176,16 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
   in 2 tiles rather than 6 was 4 to 5% faster at its fastest; nothing was measurable on the CPU
   device, and the 1280 x 720 cameras in use are one tile either way. The band stays at 2^27 bytes,
   since a wider one measured no faster. WORK.md, *Capture tiles bounded by the device*.)*
+  *(Amended 2026-12-09: a capture is one submission, every tile in one command buffer. A tile's frame
+  constants are one entry of a storage buffer that the scene's shaders index by a push constant, which
+  archimedes gained for it, so the scene's descriptor sets are the same for every tile and nothing a
+  tile reads is rewritten before it is drawn. A tile's remap adds its rays' blends into a buffer of
+  sums a band, and once every tile has added its share a resolve pass draws each pixel's sum over
+  s × s into the target, as light or for display. The intermediate image and the sums are the
+  target's, so two captures recorded into one command buffer keep apart. WORK.md, *`lain::render`:
+  one camera, one target, one verb*.)* *(Amended 2026-12-10: the renderer builds a model's ray table
+  itself, so it lowers a host's tile side to what its device draws rather than refusing a table built
+  with a larger one, and `Renderer::maxTileSide` went. WORK.md, *The ray table built by the renderer*.)*
 - **A silhouette is placed to half a texel** *(measured 2026-10-24)*. The face pass takes one sample
   a texel, so a geometric edge lands within ±0.5 texel, a quarter of a camera pixel at m = 2; at a
   square's edges the coverage differs from the exact area by up to 0.34. The claim that the remap
@@ -183,17 +196,119 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
   *(Amended 2026-10-30, planning slice 9: distance along the ray, not z, into a single-sample target,
   since a resolve would average two surfaces' distances at an edge; over five fixed-size cube faces
   per camera, since a ray table's faces are sized for a capture.)* *(Built 2026-11-02, M15 sub-slice
-  9f, as `Renderer::renderDistance`: render()'s pinhole and depth test, each texel the distance from
-  the view's centre along its centre's ray, read back as a `Gray32F` that states no colour space, and
+  9f, as `Renderer::renderDistance`, since 2026-12-05 `render(scene, view, Shading::Distance)`:
+  render()'s pinhole and depth test, each texel the distance from the view's centre along its
+  centre's ray, read back as a `Gray32F` that states no colour space, and
   `kNoSurface` (+infinity, which both devices clear to exactly) where nothing is drawn. Its error is
   the rasteriser's: a vertex placed to 1/256 of a texel turns the drawn surface off the true one, so a
   distance moves by up to half that angle times the surface's slope to the ray; measured, 0.53 of that
   bound on both devices. Vulkan only promises 1/16. A free `onFace` says where a direction lands on a
-  face drawn as a View turned by `cameraFromFace`, and a ray table's own `onFace` delegates to it.)*
+  face drawn as a View turned by `cameraFromFace`, and a ray table's own `onFace` delegates to it.
+  Since 2026-12-07 a camera's faces are a `DistanceCube`: `view(face, pose)` to draw one, `set` what
+  was drawn, and `distance(d)` the nearest texel along a direction. The face arithmetic both shared
+  is private to the library. Since 2026-12-08 the cube is `rigplan::DistanceCube`, which draws a face
+  through `pinhole(face, pose)`, and the face arithmetic is `camera::CubeFace`'s. Since 2026-12-09 a
+  distance render is a pinhole `Camera` drawn into a `Target` of kind `Distance`, and the cube's
+  `camera(face, pose, depth)` is that face's camera.)*
   *(Built 2026-11-02, M15 sub-slice 9g: of the five faces, a camera draws only those its image
   reaches, so a narrow lens draws one. A cell's distance is read at the nearest texel, never blended.)*
   It has no cube or array-layer texture, so an intermediate image past 180° is six 2D textures in
-  a descriptor array. Neither SwiftShader nor MoltenVK has `wideLines`, so overlay lines are 1 px.
+  a descriptor array. Neither SwiftShader nor MoltenVK has `wideLines`, so overlay lines were 1 px
+  until an overlay's strokes became quads (2026-12-08, below).
+- **The library's shape** *(amended 2026-12-05, 2026-12-07, 2026-12-08 and 2026-12-09, decided with the
+  repo owner)*.
+  `lain::render` was built as aggregates a caller filled field by field, a scene naming its meshes,
+  textures and materials by index into lists of its own, and a renderer that took them all and
+  returned `Result` structs. It read as a script, each consumer repeated the same arithmetic (a face's
+  view, a pixel's ray, an upload-else-update), and the capture's ray table showed its faces and tiles
+  to anyone. It is now a few classes over plain values, in archimedes' style:
+  - **What it draws is values, built and then drawn.** A `Scene` is a plain struct of `Instance`s and
+    `Light`s, with an ambient light and a background; an instance holds its mesh (`shared_ptr<const>`),
+    its placement and its `Material`s by value, so no scene can name a mesh it lacks. A host builds a
+    new scene whenever what it shows changes (each frame of a capture, each edit), never editing one it
+    drew, and a renderer tells what changed by comparing it with the few it drew last. `Instance`, `Material`,
+    `Light`, `DepthRange`, `CaptureSettings` and `RenderResult` are plain structs read together in
+    `types.h`, as archimedes' are in `acmTypes.h`: fields, defaults and `==`, with a constructor only
+    where a brace list would trip clang's `-Wmissing-field-initializers` (`Material`'s, `Light`'s). A
+    spot is a `Light` with a `cone`. `Scene::problems`, `Camera::problems` and `Overlay::problems` say
+    what cannot be drawn.
+    *(2026-12-07's `Instance` was a class with `hit` and `place`, a scene could be edited by index, and
+    a light had a `Kind` and factories: the repo owner found a class among structs the odd one out, and
+    a scene that was neither a value nor a handle.)*
+  - **What is not drawing lives with what it is about.** A ray is `math::Ray3d`; where a ray meets a
+    placed mesh, `mesh::hit`; the faces of a cube about a camera, `camera::CubeFace`
+    (`cameraFromFace`, `cubeFaceOf`, `inFace`); a texture in the form the device keeps it,
+    `image::convert(image, format, space)`. A camera's visibility faces are a `rigplan::DistanceCube`,
+    read by direction, since the visibility map alone reads them.
+  - **One camera, one target, one verb** *(2026-12-09)*. A `Camera` is a pose, a depth range and a
+    lens, which is a `Pinhole` or a `ModelLens` (`std::variant`): a camera model, held by
+    `shared_ptr<const camera::CameraModel>`, with the `CaptureSettings` it is captured at. So a
+    capture render is a camera like any other. A `Target` is a picture on the device of one `Kind`, chosen when it is
+    made: `Light` (RGBA32F, linear, for a measurement or a capture), `Distance` (R32F, single-sample,
+    for the visibility map) or `Display` (lain's sRGB curve into 8-bit UNORM, multisampled where the
+    device allows, opaque, for a pane). It owns its picture, has `texture()` to sample and `read()` to
+    read back, and is passed as `shared_ptr<const Target>`. `Renderer::record(cmd, target, scene,
+    camera, overlay)` is the one drawing, into a host's command buffer, and `render(scene, camera,
+    kind)` records into a target of its own, submits, waits and reads back. A camera model into a
+    distance target, or with an overlay, is refused (a capture records neither), and so is a distance
+    target with an overlay. *(Until 2026-12-09 `render(scene, pinhole, shading)`, `capture(scene,
+    table, pose)` and `Display::record(cmd, frame, scene, pinhole, overlay)` were three spellings of
+    one drawing, differing by where the picture went and what its pixels held; the repo owner asked
+    why a lens was not a camera's, and the pixel and the destination one target's.)*
+  - **No device handle.** A renderer brings what it draws to the device itself. A mesh or texture is
+    copied the first time it is drawn, and a camera model's ray table built and copied, keyed by its
+    source's pointer, and held while that source lives (a `weak_ptr`); the rest of a scene is written when it differs from the few drawn
+    last, so a scene drawn again costs nothing and a frame of movers only what moved. What it needs to
+    draw into a target (the cameras' frame constants and the descriptor sets that read them, an
+    overlay's distances, a capture's intermediate image and sums) it keeps per target, keyed weakly by
+    it, and lets go of once the target is gone, so any number of panes may share one renderer.
+    *(2026-12-05 had `GpuScene` and `GpuRayTable` handles that a host kept in step through `upload`
+    and `update`; the repo owner found that style itself part of the problem, and they went. Until
+    2026-12-08 a `View` was what is now a `Pinhole`, and a `Viewport` took its scene once (`setScene`)
+    and its lines and grid by setters; until 2026-12-09 a `Display` held a frame's drawing state for
+    each frame in flight.)*
+  - **The ray table is the renderer's** *(2026-12-10)*. A ray table is how a renderer draws through a
+    camera model, and nothing outside `lain::render` reads one, so it is private (`src/raytable.h`)
+    and the renderer's asset cache builds it: on the task pool, the first time a camera through the
+    model is asked about, once for every camera that names the model at the same settings, with tiles
+    no larger than the device draws, and held, with its device copy or its refusal, while the model
+    is. Building one is slow and can fail, so a host still chooses when to pay, through two calls:
+    `Renderer::ready(camera)` answers without waiting, starting the build if it had not started, for
+    a frame loop, which must not wait on the pool; `Renderer::prepare(camera)` waits, and returns why
+    it cannot be drawn, for a host that wants a refusal before drawing anything. `record` and `render`
+    prepare their camera themselves. A camera's ray through a pixel is the model's own `unproject`,
+    which the table interpolates. Its tests read a table through `../src`, as a capture's expected
+    picture is the table's own rays. *(2026-12-09 had it public and read-only, a camera holding a
+    `shared_ptr<const RayTable>` its host built; the repo owner found it of no use outside render, a
+    renderer's cache rather than a host's type. Until 2026-12-09 it was a handle over a private
+    `detail::RayTableData` that `Renderer` read as its friend.)*
+  - **Its insides are classes that own their state** *(2026-12-09)*. `Renderer` and `Target` keep their
+    state in a nested private `struct State`, which no other code is handed: a pImpl passed to free
+    functions, or reached by a friend, is a hole in the type (the repo owner, 2026-12-09). Behind
+    `Renderer` sit an asset cache (the device copies), three programs (the scene's, the overlay's and
+    the capture's pipelines) and three bindings a target (the scene's frame constants and sets, the
+    overlay's distances, the capture's intermediate image and sums), each a class with its own
+    interface. The public headers name no `detail::` type and grant no friend.
+- **An overlay is drawn by one rule** *(decided 2026-12-08 with the repo owner, replacing 8b's grid in
+  the scene's shading and the device's 1 px lines)*. What a display draws over a scene for whoever is
+  looking, and a capture never records (`Overlay`: its `strokes`, each a straight `Stroke` with its
+  colour and width, and its `grids`), is not depth tested by the device. The scene's distances are drawn first,
+  each frame an overlay is not empty, into a single-sample R32F target (the distance pass); each mark
+  then compares its own distance from the eye with the scene's at its pixel, allowing the scene's
+  slope across the pixel (read from its neighbours, the smaller step each way, so a silhouette beside
+  it does not count) times how far the mark's point stands from that pixel's centre, plus 1e-3 of the
+  distance. A stroke is a screen-aligned quad, its width in pixels whatever the device's own lines
+  are, with analytic anti-aliasing and round ends, cut at the near plane; it compares the segment's
+  point nearest the pixel on screen, worked out from its ends rather than interpolated across a quad
+  that reaches past them. A grid is a mark like any other: a quad on its plane, whose point at a pixel
+  is where that pixel's centre ray meets the plane, as the scene's distance is where the same ray meets
+  a surface, so it is compared with no slope, and a surface on its plane hides none of it while one 5 cm
+  in front hides all of it. Marks never hide each other; the scene's shading knows nothing of them.
+  Interactive handles stay ImGuizmo's, picking the host's, and the shapes drawn (a frustum, a path)
+  the host's too. Measured, a stroke on the oblique floor keeps all of its coverage on Metal and the CPU
+  device (a 1 px line kept a quarter to a half), and a grid over a floor on its plane draws exactly the
+  grid over nothing. A mark a little behind a surface seen nearly edge on, within a pixel's worth of how
+  fast its distance changes there, shows through it: the price of the slack.
 - **What the CPU device found, once lain ran on it (2026-10-24, slice 3d).** Every `[gpu]` case runs
   on each kind of device the machine offers, and three differences showed:
   - its filtered sampling of 8-bit texels is about 1e-4 short of exact, so a material with no
@@ -209,6 +324,7 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
     hair so a surface on the plane always wins, and blended, draws them elsewhere. Both mix in the
     display encoding, so on the oblique floor the two draw one line to within 0.0053 of coverage on
     Metal and 0.032 on the CPU device. A capture's frame constants carry no grid, so a capture never
-    draws one.)*
+    draws one.)* *(Replaced 2026-12-08 by an overlay's one rule, above: a line or a grid is a mark
+    compared with the scene's distances, and the scene's shading knows no grid.)*
   The core split is every logical core to the CPU device, the pool keeping its own workers *(half
   until 2026-10-29, above)*, and `--device gpu|cpu` chooses the kind of device.

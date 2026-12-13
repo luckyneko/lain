@@ -838,8 +838,16 @@ recorded: camera geometry's methods run on it unchanged, and its ground truth sc
   distortion. It draws the rig plan as planned: nominal poses, and each camera's frustum through its
   nominal model, so a fisheye's frustum shows the fisheye's field of view. A room is drawn as a
   **dollhouse**: each of its surfaces the eye is outside of is left out, so the rig inside is seen from
-  any side. What a build of the plan would hold is seen by looking through a camera instead. _Avoid_:
-  camera view, preview render when a capture render is meant.
+  any side. What a build of the plan would hold is seen by looking through a camera instead. What it
+  draws over the plan (frustums, markers, paths, the floor's grid) is its overlay. _Avoid_: camera view,
+  preview render when a capture render is meant.
+- **Overlay** — what a display draws over a render scene for whoever is looking, and a capture never
+  records: strokes (a frustum's edges, a mover's path, a marker) and grids (a floor's). Every mark is
+  hidden where the scene is nearer than it and drawn where it lies on a surface, whatever angle that
+  surface is seen at, and marks never hide each other. It is rebuilt each frame, as the scene is, and
+  handed with it to the renderer, which draws both into the display target a pane shows.
+  _Avoid_: debug draw, gizmo (ImGuizmo's handles are interactive; an overlay only shows), lines (a grid
+  is a mark too).
 - **Capture render** — the image one placed camera records, rendered through its realised camera
   model, distortion included; the only source of a synthetic capture's pixels. It shares the
   viewport's scene and shading, and differs only in whose eye it is and which projection it uses.
@@ -856,18 +864,43 @@ recorded: camera geometry's methods run on it unchanged, and its ground truth sc
 - **Ray table** — what lain's own `unproject` gives a capture render, built once per camera model: the
   ray through every pixel corner. A sub-sample's ray is its pixel's four corner rays blended, which is
   the one approximation of the camera model a capture makes, and the table measures it (the
-  interpolation error, in pixels) and is refused past a tolerance. _Avoid_: remap table, lookup table,
-  distortion map (it maps pixels to rays, not pixels to pixels).
+  interpolation error, in pixels) and is refused past a tolerance. A renderer's own: it builds one on
+  the task pool the first time it draws through a model, and keeps it while the model is held, so no
+  host builds or holds one. _Avoid_: remap table, lookup table, distortion map (it maps pixels to rays,
+  not pixels to pixels).
 - **Render scene** — what `lain::render` draws: meshes placed in a world, the materials their surfaces
-  show and the lights that light them, in metres, with no axis convention of its own (a view states
-  its camera in the same axes). It knows nothing of rig plans: a rig plan's realisation at one frame
+  show and the lights that light them, in metres, with no axis convention of its own (a render camera
+  states its pose in the same axes). It knows nothing of rig plans: a rig plan's realisation at one frame
   is turned into one, and the viewport and every capture render of that frame draw the same one.
-  _Avoid_: scene graph (nothing in it is a hierarchy), world when the drawable content is meant.
+  Each instance holds its own mesh and materials, never an index into a list the scene keeps. It is a
+  value, built and then drawn: a host builds a new one whenever what it shows changes, rather than
+  editing one it drew. A renderer brings it to a device itself, copying each mesh and texture once
+  while anything holds it, so a scene drawn again, or a frame that moved only some of it, copies
+  nothing more. _Avoid_: scene graph (nothing in it is a hierarchy), world when the drawable content is
+  meant, GPU scene (no device copy is a host's to keep in step with it).
+- **Render camera** — what a renderer sees a render scene from: a pose in the scene's world, in lain's
+  camera frame, the depth it draws, and its **lens**, either a pinhole, drawn directly (the viewport's,
+  a distance cube's face), or a camera model with the settings it is captured at, drawn as a capture
+  render through the model's ray table. One camera for either lens, so a capture render is drawn as any
+  other picture is; a camera model records neither distances nor an overlay. A cheap value, made again
+  whenever its pose moves: its model is shared. `render::Camera`. _Avoid_: view (the 2026-12-07 name),
+  viewpoint, projection (a camera model's, which the ray table samples).
+- **Render target** — a picture on the device that a renderer draws a scene into, of one kind chosen
+  when it is made, which says what each pixel holds and how it is stored: **light** (linear and
+  unquantised, what a measurement and a capture render read back), **distance** (how far the camera
+  sees along each pixel's centre ray, for the visibility map) or **display** (light through lain's
+  sRGB curve into 8 bits, multisampled, for a pane to show). It owns its picture; a pane keeps one per
+  frame in flight, and the renderer holds only what it needs to draw into one, while the target lives.
+  `render::Target`. _Avoid_: framebuffer (archimedes' render target is one part of it), display (the
+  2026-12-08 type), canvas.
 - **Visibility map** — a count over a plane of the rig plan (the floor, or a chosen height), of how
   many cameras see each cell unoccluded. Registration needs shared views, so a cell one camera sees
   is still a blind spot for it. It is geometry alone, of what never moves (the room, planes, boxes,
-  poles, and props with neither a path nor a clip), read from how far each camera sees along its rays
-  and lain's own projection: it describes the installation, not one frame. A cell is seen when the
+  poles, and props with neither a path nor a clip), read from how far each camera sees along its rays,
+  its **distance cube** (the distance to the nearest surface on each face of a cube at its optical
+  centre that its image reaches, drawn by the renderer: `rigplan::DistanceCube`), and lain's own
+  projection: it describes the
+  installation, not one frame. A cell is seen when the
   projection puts it inside the camera's image and the distance along its ray reaches it. It counts
   from the rig plan's nominal poses, as the viewport draws them. Predicting which camera pairs would
   register is left to registering a capture. _Avoid_: coverage (calibration's

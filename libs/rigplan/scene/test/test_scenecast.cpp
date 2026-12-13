@@ -81,7 +81,7 @@ TEST_CASE("a pole stands in the still scene where its mount was realised, and hi
 
 	// From a metre off the realised axis, at 1 m up, toward it: the pole, not the room behind, its
 	// surface within a 32-sided cylinder's sag (0.025 (1 - cos(pi / 32)) = 0.12 mm) of the radius.
-	const lain::render::Ray toward{math::Vec3d{axis + away, 1.0}, math::Vec3d{-away, 0.0}};
+	const math::Ray3d toward{math::Vec3d{axis + away, 1.0}, math::Vec3d{-away, 0.0}};
 	const std::optional<SceneHit> hit = cast(still, toward);
 	REQUIRE(hit);
 	CHECK(hit->owner.object == SceneObject::Pole);

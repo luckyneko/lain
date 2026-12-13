@@ -3,7 +3,7 @@
 #include "selection.h"
 
 #include <lain/math/types.h>
-#include <lain/render/viewport.h>
+#include <lain/render/overlay.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
 #include <lain/rigplan/scene.h>
@@ -35,7 +35,8 @@ namespace rigplan
 
 	// `scene` as the Viewport shows it from `eye`: a dollhouse, without each of the room's surfaces the eye
 	// is outside of, so a room seen from beyond a wall is seen into rather than hidden by it. Every other
-	// instance stays, with its owner. The room's centre, halfway up, says which side of a surface is in.
+	// instance stays, with its owner, and every light. The room's centre, halfway up, says which side of a
+	// surface is in.
 	lain::rigplan::SceneResult cutaway(const lain::rigplan::RigPlan& plan, const lain::rigplan::SceneResult& scene, const lain::math::Vec3d& eye);
 
 	// Which of `scene`'s instances cutaway() leaves out, in its order: what changes it, so a view that

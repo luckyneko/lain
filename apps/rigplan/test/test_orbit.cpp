@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <variant>
 
 namespace math = lain::math;
 using Catch::Approx;
@@ -16,10 +17,10 @@ using Catch::Approx;
 static const lain::camera::ImageGeometry kPane{960, 540};
 
 // Where `view`'s pinhole puts plan point `p`, in pixels, and its depth.
-static math::Vec3d project(const lain::render::View& view, const math::Vec3d& p)
+static math::Vec3d project(const lain::render::Camera& view, const math::Vec3d& p)
 {
-	const math::Vec3d c = view.worldFromCamera.inverse().apply(p);
-	const lain::camera::Intrinsics& k = view.intrinsics;
+	const math::Vec3d c = view.worldFromCamera().inverse().apply(p);
+	const lain::camera::Intrinsics& k = std::get<lain::render::Pinhole>(view.lens()).intrinsics;
 	return {k.fx * c.x / c.z + k.cx, k.fy * c.y / c.z + k.cy, c.z};
 }
 
@@ -33,26 +34,27 @@ TEST_CASE("the orbit keeps +Z up, and looks at its target, however it is turned"
 			orbit.target = {1.0, -2.0, 0.8};
 			orbit.yawDegrees = yaw;
 			orbit.pitchDegrees = pitch;
-			const lain::render::View view = rigplan::viewOf(orbit, kPane);
+			const lain::render::Camera view = rigplan::viewOf(orbit, kPane);
 			INFO("yaw " << yaw << " pitch " << pitch);
 			// The image's right is level, its up has +Z in it, and the target is at its centre.
-			CHECK(view.worldFromCamera.rotate({1.0, 0.0, 0.0}).z == Approx(0.0).margin(1e-12));
-			CHECK(view.worldFromCamera.rotate({0.0, -1.0, 0.0}).z > 0.0);
+			CHECK(view.worldFromCamera().rotate({1.0, 0.0, 0.0}).z == Approx(0.0).margin(1e-12));
+			CHECK(view.worldFromCamera().rotate({0.0, -1.0, 0.0}).z > 0.0);
 			const math::Vec3d target = project(view, orbit.target);
-			CHECK(target.x == Approx(view.intrinsics.cx).margin(1e-9));
-			CHECK(target.y == Approx(view.intrinsics.cy).margin(1e-9));
+			const lain::camera::Intrinsics& k = std::get<lain::render::Pinhole>(view.lens()).intrinsics;
+			CHECK(target.x == Approx(k.cx).margin(1e-9));
+			CHECK(target.y == Approx(k.cy).margin(1e-9));
 			CHECK(target.z == Approx(orbit.distance));
 			// A positive pitch stands it above the target, looking down.
-			CHECK((view.worldFromCamera.translation().z > orbit.target.z) == (pitch > 0.0));
+			CHECK((view.worldFromCamera().translation().z > orbit.target.z) == (pitch > 0.0));
 		}
 	}
 
 	// At rest it looks along +Y, as a camera at rest does, and a pan turns it left.
 	rigplan::Orbit level;
 	level.pitchDegrees = 0;
-	CHECK(rigplan::viewOf(level, kPane).worldFromCamera.rotate({0.0, 0.0, 1.0}).y == Approx(1.0));
+	CHECK(rigplan::viewOf(level, kPane).worldFromCamera().rotate({0.0, 0.0, 1.0}).y == Approx(1.0));
 	level.yawDegrees = 90;
-	CHECK(rigplan::viewOf(level, kPane).worldFromCamera.rotate({0.0, 0.0, 1.0}).x == Approx(-1.0));
+	CHECK(rigplan::viewOf(level, kPane).worldFromCamera().rotate({0.0, 0.0, 1.0}).x == Approx(-1.0));
 }
 
 TEST_CASE("orbiting is held short of straight up or down", "[rigplan][orbit]")
@@ -63,7 +65,7 @@ TEST_CASE("orbiting is held short of straight up or down", "[rigplan][orbit]")
 	CHECK(orbit.yawDegrees == Approx(40.0));
 	rigplan::orbitBy(orbit, 0.0, -1000.0);
 	CHECK(orbit.pitchDegrees == -rigplan::Orbit::kMaxPitchDegrees);
-	CHECK(rigplan::viewOf(orbit, kPane).worldFromCamera.rotate({1.0, 0.0, 0.0}).z == Approx(0.0).margin(1e-12));
+	CHECK(rigplan::viewOf(orbit, kPane).worldFromCamera().rotate({1.0, 0.0, 0.0}).z == Approx(0.0).margin(1e-12));
 }
 
 TEST_CASE("a pan keeps what was under the cursor under it", "[rigplan][orbit]")
@@ -74,9 +76,10 @@ TEST_CASE("a pan keeps what was under the cursor under it", "[rigplan][orbit]")
 	const math::Vec3d before = orbit.target;
 	rigplan::panBy(orbit, {40.0, -25.0}, kPane);
 	const math::Vec3d moved = project(rigplan::viewOf(orbit, kPane), before);
-	const lain::render::View view = rigplan::viewOf(orbit, kPane);
-	CHECK(moved.x == Approx(view.intrinsics.cx + 40.0));
-	CHECK(moved.y == Approx(view.intrinsics.cy - 25.0));
+	const lain::render::Camera view = rigplan::viewOf(orbit, kPane);
+	const lain::camera::Intrinsics& k = std::get<lain::render::Pinhole>(view.lens()).intrinsics;
+	CHECK(moved.x == Approx(k.cx + 40.0));
+	CHECK(moved.y == Approx(k.cy - 25.0));
 }
 
 TEST_CASE("a dolly and a zoom move toward the target, within bounds", "[rigplan][orbit]")
@@ -108,14 +111,14 @@ TEST_CASE("framing a box puts every corner of it in view", "[rigplan][orbit]")
 			orbit.pitchDegrees = 30;
 			const rigplan::Orbit framed = rigplan::framing(orbit, lower, upper, pane);
 			CHECK(framed.yawDegrees == orbit.yawDegrees);
-			const lain::render::View view = rigplan::viewOf(framed, pane);
+			const lain::render::Camera view = rigplan::viewOf(framed, pane);
 			INFO("pane " << pane.width << " x " << pane.height << " yaw " << yaw);
 			for (int i = 0; i < 8; ++i)
 			{
 				const math::Vec3d corner{i & 1 ? upper.x : lower.x, i & 2 ? upper.y : lower.y, i & 4 ? upper.z : lower.z};
 				const math::Vec3d p = project(view, corner);
-				CHECK(p.z > view.nearPlane);
-				CHECK(p.z < view.farPlane);
+				CHECK(p.z > view.depth().nearPlane);
+				CHECK(p.z < view.depth().farPlane);
 				CHECK(p.x > -0.5);
 				CHECK(p.x < double(pane.width) - 0.5);
 				CHECK(p.y > -0.5);

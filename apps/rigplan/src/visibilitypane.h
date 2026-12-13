@@ -27,8 +27,9 @@ namespace rigplan
 	// It draws each camera's cube faces on the frame loop, a few milliseconds a frame and only while the
 	// pane is on screen, and counts each camera on the process pool (VisibilitySchedule). A map is made
 	// again when the plan, the plane or the static scene changes (a prop's mesh landing, not a bake), never
-	// during a gesture; the last one stays meanwhile. It owns its renderer and its copy of the static scene
-	// on the device, and releases them in release(), before the gui context and the device go.
+	// during a gesture; the last one stays meanwhile. It owns its renderer, which holds on the device the
+	// static scene it draws, and releases what it draws in release(), before the gui context and the
+	// device go.
 	class VisibilityPane
 	{
 	public:
@@ -78,10 +79,11 @@ namespace rigplan
 		lain::rigplan::SceneResult m_scene; // the static scene of the revision wanted
 		Fingerprint m_fingerprint;
 
-		// The static scene on the device, and the revision it is of.
-		std::optional<lain::render::GpuScene> m_gpu;
-		std::uint64_t m_uploadedFor = 0;
-		std::vector<std::string> m_deviceProblems;
+		// The static scene of the map under way, which its faces are drawn from, the revision it is of, and
+		// why it cannot be drawn.
+		lain::render::Scene m_drawing;
+		std::uint64_t m_drawingFor = 0;
+		std::vector<std::string> m_drawingProblems;
 
 		// The picture, and the map version and scale it shows.
 		acm::Texture m_picture;

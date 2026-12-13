@@ -137,7 +137,7 @@ namespace rigplan
 				notes.push_back("Counted without what did not load:");
 				notes.insert(notes.end(), m_scene.problems.begin(), m_scene.problems.end());
 			}
-			notes.insert(notes.end(), m_deviceProblems.begin(), m_deviceProblems.end());
+			notes.insert(notes.end(), m_drawingProblems.begin(), m_drawingProblems.end());
 			notes.insert(notes.end(), m_schedule.problems().begin(), m_schedule.problems().end());
 			gui::SetCursorScreenPos(origin);
 			gui::PushTextWrapPos(origin.x + area.x);
@@ -180,10 +180,10 @@ namespace rigplan
 		{
 			rp::SceneResult scene = rp::staticScene(plan, rp::nominalLayout(plan), shared.assets());
 			Fingerprint fingerprint;
-			for (const render::Instance& instance : scene.scene.instances)
+			for (const rp::SceneInstance& drawn : scene.instances)
 			{
-				fingerprint.meshes.push_back(scene.scene.meshes[instance.mesh].get());
-				fingerprint.placements.push_back(instance.worldFromMesh);
+				fingerprint.meshes.push_back(drawn.instance.mesh.get());
+				fingerprint.placements.push_back(drawn.instance.worldFromMesh);
 			}
 			if (m_revision == 0 || shared.planRevision() != m_planFor || plane || !(fingerprint == m_fingerprint))
 				++m_revision;
@@ -200,27 +200,19 @@ namespace rigplan
 						[&]
 						{ return VisibilitySchedule::Request{rp::visibilityGrid(plan, height), rp::visibilityCameras(rp::nominalLayout(plan))}; });
 
-		// The static scene of the map under way, on the device: an update uploads only what it lacks.
-		if (m_schedule.working() && m_uploadedFor != m_schedule.revision())
+		// The static scene of the map under way, as it was when the map started: the renderer copies to the
+		// device only what it lacks.
+		if (m_schedule.working() && m_drawingFor != m_schedule.revision())
 		{
-			m_deviceProblems.clear();
-			std::vector<std::string> problems;
-			if (!m_gpu)
-			{
-				render::UploadResult uploaded = m_renderer.upload(m_scene.scene);
-				problems = std::move(uploaded.problems);
-				if (uploaded.scene)
-					m_gpu.emplace(std::move(*uploaded.scene));
-			}
-			else
-				problems = m_renderer.update(*m_gpu, m_scene.scene).problems;
-			for (const std::string& problem : problems)
-				m_deviceProblems.push_back("the visibility map could not draw the plan: " + problem);
-			m_uploadedFor = m_schedule.revision();
+			m_drawing = m_scene.scene();
+			m_drawingProblems.clear();
+			for (const std::string& problem : m_drawing.problems())
+				m_drawingProblems.push_back("the visibility map could not draw the plan: " + problem);
+			m_drawingFor = m_schedule.revision();
 		}
 
 		// Its faces, for a few milliseconds.
-		if (m_schedule.working() && m_gpu && m_deviceProblems.empty())
+		if (m_schedule.working() && m_drawingProblems.empty())
 		{
 			const auto start = std::chrono::steady_clock::now();
 			while (std::chrono::steady_clock::now() - start < kFaceBudget)
@@ -228,7 +220,7 @@ namespace rigplan
 				std::optional<VisibilityFaceJob> job = m_schedule.next();
 				if (!job)
 					break;
-				m_schedule.deliver(*job, m_renderer.renderDistance(*m_gpu, job->view));
+				m_schedule.deliver(*job, m_renderer.render(m_drawing, job->view, render::Target::Kind::Distance));
 			}
 			m_schedule.poll();
 		}
@@ -261,6 +253,7 @@ namespace rigplan
 		m_schedule.wait();
 		m_texture = {};
 		m_picture = {};
-		m_gpu.reset();
+		m_drawing = {};
+		m_drawingFor = 0;
 	}
 } // namespace rigplan

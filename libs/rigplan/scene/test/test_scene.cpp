@@ -1,13 +1,13 @@
 // Unit: a rig plan's render scene, judged on the CPU: which surfaces, facing which way, their
 // pictures laid out, props placed and played, lights posed. Files only where an asset must load.
 
+#include <lain/image/convert.h>
 #include <lain/image/procedural.h>
 #include <lain/io/image/codecs.h>
 #include <lain/io/image/load.h>
 #include <lain/io/image/save.h>
 #include <lain/io/mesh/codecs.h>
 #include <lain/io/mesh/load.h>
-#include <lain/render/renderer.h>
 #include <lain/rigplan/scene.h>
 #include <lain/rigplan/testing/testplan.h>
 #include <lain/testing/scratch.h>
@@ -51,7 +51,7 @@ static RigPlan inRoom(const Room& room)
 
 static const mesh::Mesh& meshOf(const render::Scene& scene, std::size_t instance)
 {
-	return *scene.meshes[scene.instances[instance].mesh];
+	return *scene.instances[instance].mesh;
 }
 
 static math::Vec3d normalOf(const render::Scene& scene, std::size_t instance)
@@ -107,8 +107,8 @@ TEST_CASE("a room's present surfaces are drawn, each facing in", "[rigplan][scen
 	room.ceiling.present = false;
 	const SceneResult result = sceneOf(inRoom(room));
 	REQUIRE(result.problems.empty());
-	const render::Scene& scene = result.scene;
-	CHECK(render::validate(scene).empty());
+	const render::Scene scene = result.scene();
+	CHECK(scene.problems().empty());
 	REQUIRE(scene.instances.size() == 6); // and the test plan's pole, last
 
 	const math::Vec3d middle{1.0, -2.0, 1.6};
@@ -142,7 +142,7 @@ TEST_CASE("a picture repeats every tile and reads upright from the side it faces
 
 	const SceneResult result = sceneOf(plan, assets.assets);
 	REQUIRE(result.problems.empty());
-	const render::Scene& scene = result.scene;
+	const render::Scene scene = result.scene();
 	// The north wall, seen from inside facing north: +X to the right, +Z up, one picture a tile.
 	const mesh::Mesh& wall = meshOf(scene, 2);
 	REQUIRE(normalOf(scene, 2).y == Catch::Approx(-1.0));
@@ -152,9 +152,7 @@ TEST_CASE("a picture repeats every tile and reads upright from the side it faces
 	CHECK(bottomLeft.y == 0.0f);
 	CHECK(topRight.x == Catch::Approx(10.0 / 0.5));
 	CHECK(topRight.y == Catch::Approx(3.2 / 0.25));
-	const render::Material& material = scene.materials[scene.instances[2].materials[0]];
-	REQUIRE(material.texture);
-	CHECK(scene.textures[*material.texture].get() == assets.assets.pictures.at(brick).get());
+	CHECK(scene.instances[2].materials[0].texture == assets.assets.pictures.at(brick));
 }
 
 TEST_CASE("a procedural surface reads proceduralGrey in metres from its corner", "[rigplan][scene]")
@@ -174,7 +172,7 @@ TEST_CASE("a procedural surface reads proceduralGrey in metres from its corner",
 	CHECK(key.seed != 11); // mixed with the surface's identity
 	// The texture under the mixed seed, at that density and size, held as the device stores it. Where a
 	// texel samples (its centre) is lain::image's, and its test pins it.
-	const image::Image expected = render::storedTexture(image::bakeProceduralTexture({key.seed, 0.05}, 800, 600, 400));
+	const image::Image expected = image::convert(image::bakeProceduralTexture({key.seed, 0.05}, 800, 600, 400), image::PixelFormat::RGBA8, image::ColorSpace::sRGB);
 	REQUIRE(bake->pixelFormat() == image::PixelFormat::RGBA8);
 	REQUIRE(bake->byteSize() == expected.byteSize());
 	CHECK(std::memcmp(bake->data(), expected.data(), expected.byteSize()) == 0);
@@ -183,16 +181,14 @@ TEST_CASE("a procedural surface reads proceduralGrey in metres from its corner",
 	// The renderer reads v upward, so texel row t * d is at v = 1 - t * d / height.
 	const SceneResult result = sceneOf(plan, assets.assets);
 	REQUIRE(result.problems.empty());
-	const mesh::Mesh& floor = meshOf(result.scene, 0);
+	const mesh::Mesh& floor = meshOf(result.scene(), 0);
 	const math::Vec2f origin = uvNear(floor, {-0.5, -0.5, 0.0});
 	const math::Vec2f far = uvNear(floor, {1.5, 1.0, 0.0});
 	CHECK(origin.x == 0.0f);
 	CHECK(origin.y == 1.0f);
 	CHECK(far.x == Catch::Approx(1.0));
 	CHECK(far.y == Catch::Approx(0.0).margin(1e-6));
-	const render::Material& material = result.scene.materials[result.scene.instances[0].materials[0]];
-	REQUIRE(material.texture);
-	CHECK(result.scene.textures[*material.texture].get() == bake.get());
+	CHECK(result.instances[0].instance.materials[0].texture == bake);
 }
 
 TEST_CASE("no two surfaces of one procedural material repeat each other", "[rigplan][scene]")
@@ -244,7 +240,7 @@ TEST_CASE("a plane faces as a camera aimed the same way looks, and a box's faces
 
 	const SceneResult result = sceneOf(plan);
 	REQUIRE(result.problems.empty());
-	const render::Scene& scene = result.scene;
+	const render::Scene scene = result.scene();
 	REQUIRE(scene.instances.size() == 8); // and the test plan's pole, last
 
 	// The plane faces the camera that would see it face on: one panned the same way looks along -X,
@@ -310,23 +306,22 @@ TEST_CASE("a prop is placed by planFromProp, plays its clip, and shows its file'
 	{
 		const SceneResult result = renderScene(plan, *realised.realisation, assets.assets, frame);
 		REQUIRE(result.problems.empty());
-		const render::Scene& scene = result.scene;
+		const render::Scene scene = result.scene();
 		REQUIRE(scene.instances.size() == 2); // and the test plan's pole, after it
-		CHECK(scene.meshes[0]->positions[0].x == float(expected[frame]));
+		CHECK(scene.instances[0].mesh->positions[0].x == float(expected[frame]));
 		// The clip's own frame, shared rather than copied.
-		CHECK(scene.meshes[0].get() == &assets.assets.props.at(walker.id).clip->frames[std::size_t(expected[frame])]);
+		CHECK(scene.instances[0].mesh.get() == &assets.assets.props.at(walker.id).clip->frames[std::size_t(expected[frame])]);
 		CHECK(scene.instances[0].worldFromMesh == planFromProp(walker, 0));
 	}
 
 	const SceneResult result = renderScene(plan, *realised.realisation, assets.assets, 0);
-	const render::Material& material = result.scene.materials[result.scene.instances[0].materials[0]];
+	const render::Material& material = result.instances[0].instance.materials[0];
 	CHECK(material.diffuse.r == 0.25f);
 	CHECK(material.diffuse.b == 0.75f);
 	CHECK(material.specular.g == Catch::Approx(0.1f));
 	CHECK(material.shininess == 8.0f);
-	REQUIRE(material.texture);
-	CHECK(result.scene.textures[*material.texture].get() == assets.assets.pictures.at(skin).get());
-	CHECK(render::validate(result.scene).empty());
+	CHECK(material.texture == assets.assets.pictures.at(skin));
+	CHECK(result.scene().problems().empty());
 }
 
 TEST_CASE("a pole is drawn from the floor to its top where its mount is realised", "[rigplan][scene]")
@@ -336,8 +331,8 @@ TEST_CASE("a pole is drawn from the floor to its top where its mount is realised
 	REQUIRE(realised.realisation);
 	const SceneResult result = sceneOf(plan);
 	REQUIRE(result.problems.empty());
-	const render::Scene& scene = result.scene;
-	CHECK(render::validate(scene).empty());
+	const render::Scene scene = result.scene();
+	CHECK(scene.problems().empty());
 	REQUIRE(scene.instances.size() == 1);
 
 	const math::Vec3d axis = realised.realisation->mounts[0].planFromMount.translation();
@@ -353,7 +348,7 @@ TEST_CASE("a pole is drawn from the floor to its top where its mount is realised
 	CHECK(lowest == Catch::Approx(0.0).margin(1e-6));
 	CHECK(highest == Catch::Approx(2.5));
 	CHECK(widest == Catch::Approx(0.025).epsilon(1e-6));
-	CHECK(scene.materials[scene.instances[0].materials[0]].diffuse.r == 0.5f);
+	CHECK(scene.instances[0].materials[0].diffuse.r == 0.5f);
 }
 
 TEST_CASE("a light is its specification at its realised pose", "[rigplan][scene]")
@@ -365,18 +360,18 @@ TEST_CASE("a light is its specification at its realised pose", "[rigplan][scene]
 	REQUIRE(realised.realisation);
 	const SceneResult result = sceneOf(plan);
 	REQUIRE(result.problems.empty());
-	REQUIRE(result.scene.lights.size() == 1);
+	REQUIRE(result.lights.size() == 1);
 
-	const render::Light& light = result.scene.lights[0];
+	const render::Light& light = result.lights[0];
 	const math::RigidTransformd& pose = realised.realisation->lights[0].planFromLight;
-	CHECK(light.kind == render::LightKind::Spot);
+	REQUIRE(light.cone); // a spot
 	CHECK(light.position == pose.translation());
-	CHECK(light.direction == pose.rotate({0.0, 0.0, 1.0}));
-	CHECK(light.direction.z < 0); // the flood is tilted down 45 degrees
+	CHECK(light.cone->direction == pose.rotate({0.0, 0.0, 1.0}));
+	CHECK(light.cone->direction.z < 0); // the flood is tilted down 45 degrees
 	CHECK(light.intensity == 3);
 	CHECK(light.colour.g == 0.9f);
-	CHECK(light.innerConeDegrees == plan.specifications.lights[0].innerConeDegrees);
-	CHECK(light.outerConeDegrees == plan.specifications.lights[0].outerConeDegrees);
+	CHECK(light.cone->innerDegrees == plan.specifications.lights[0].innerConeDegrees);
+	CHECK(light.cone->outerDegrees == plan.specifications.lights[0].outerConeDegrees);
 }
 
 TEST_CASE("what will not load is a problem naming its owner and its file", "[rigplan][scene]")
@@ -394,7 +389,7 @@ TEST_CASE("what will not load is a problem naming its owner and its file", "[rig
 	REQUIRE(realised.realisation);
 	const SceneResult result = renderScene(plan, *realised.realisation, assets.assets, 0);
 	CHECK(result.problems.size() == 2);
-	CHECK(render::validate(result.scene).empty()); // what is there can still be drawn
+	CHECK(result.scene().problems().empty()); // what is there can still be drawn
 }
 
 TEST_CASE("a board needs a board renderer, and without one its load names it", "[rigplan][scene][mover]")
@@ -415,5 +410,5 @@ TEST_CASE("a board needs a board renderer, and without one its load names it", "
 	const SceneResult result = renderScene(plan, *realised.realisation, assets.assets, 0);
 	REQUIRE(result.problems.size() == 1);
 	CHECK(result.problems[0].find("board 'charuco'") != std::string::npos);
-	CHECK(render::validate(result.scene).empty());
+	CHECK(result.scene().problems().empty());
 }

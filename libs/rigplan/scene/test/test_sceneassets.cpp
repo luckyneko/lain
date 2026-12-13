@@ -96,7 +96,7 @@ TEST_CASE("every instance of a scene says which object of the plan it draws", "[
 	REQUIRE(assets.problems.empty());
 	const SceneResult scene = nominalScene(plan, assets.assets);
 	REQUIRE(scene.problems.empty());
-	REQUIRE(scene.owners.size() == scene.scene.instances.size());
+	REQUIRE(scene.instances.size() == scene.instances.size());
 
 	// The room's six surfaces, the plane, the box's six faces, then the pole, in renderScene's order.
 	std::vector<SceneOwner> expected(6, SceneOwner{SceneObject::Room, core::Uuid{}});
@@ -104,12 +104,12 @@ TEST_CASE("every instance of a scene says which object of the plan it draws", "[
 	for (int face = 0; face < 6; ++face)
 		expected.push_back({SceneObject::Box, testplan::crateId});
 	expected.push_back({SceneObject::Pole, testplan::poleId});
-	REQUIRE(scene.owners.size() == expected.size());
+	REQUIRE(scene.instances.size() == expected.size());
 	for (std::size_t i = 0; i < expected.size(); ++i)
 	{
 		INFO("instance " << i);
-		CHECK(scene.owners[i].object == expected[i].object);
-		CHECK(scene.owners[i].id == expected[i].id);
+		CHECK(scene.instances[i].owner.object == expected[i].object);
+		CHECK(scene.instances[i].owner.id == expected[i].id);
 	}
 }
 
@@ -201,15 +201,15 @@ TEST_CASE("a surface waiting on its asset is drawn a matte mid grey, never white
 	sceneGeometry(plan, nothing);
 	const SceneResult scene = nominalScene(plan, nothing);
 	CHECK(scene.problems.size() == 6); // five bakes, and the picture
-	CHECK(render::validate(scene.scene).empty());
+	CHECK(scene.scene().problems().empty());
 	int awaited = 0;
-	for (std::size_t i = 0; i < scene.scene.instances.size(); ++i)
+	for (std::size_t i = 0; i < scene.instances.size(); ++i)
 	{
-		if (scene.owners[i].object != SceneObject::Room)
+		if (scene.instances[i].owner.object != SceneObject::Room)
 			continue; // the plane and the box are flat colours, and a pole is grey whatever its assets hold
-		const render::Material& material = scene.scene.materials[scene.scene.instances[i].materials[0]];
+		const render::Material& material = scene.instances[i].instance.materials[0];
 		INFO("instance " << i);
-		CHECK_FALSE(material.texture.has_value());
+		CHECK_FALSE(material.texture);
 		CHECK(material.diffuse.r == 0.5f);
 		CHECK(material.diffuse.g == 0.5f);
 		CHECK(material.diffuse.b == 0.5f);
@@ -263,10 +263,10 @@ TEST_CASE("a prop whose file changed is read again, and drawn as it was until it
 
 	const auto firstVertex = [&](const SceneResult& scene)
 	{
-		for (std::size_t i = 0; i < scene.owners.size(); ++i)
+		for (std::size_t i = 0; i < scene.instances.size(); ++i)
 		{
-			if (scene.owners[i].object == SceneObject::Prop)
-				return scene.scene.meshes[scene.scene.instances[i].mesh]->positions[0].x;
+			if (scene.instances[i].owner.object == SceneObject::Prop)
+				return scene.instances[i].instance.mesh->positions[0].x;
 		}
 		FAIL("no prop drawn");
 	};
@@ -292,9 +292,9 @@ TEST_CASE("a plan's nominal scene leaves out a pole whose mount has no pose, and
 	AssetsResult assets = loadSceneAssets(plan);
 	const SceneResult scene = nominalScene(plan, assets.assets);
 	CHECK(scene.problems.empty()); // check() is what says why the pole is missing
-	CHECK(render::validate(scene.scene).empty());
-	CHECK(std::none_of(scene.owners.begin(), scene.owners.end(), [](const SceneOwner& o)
-					   { return o.object == SceneObject::Pole; }));
-	CHECK(scene.scene.instances.size() == 6 + 1 + 6);
-	CHECK(scene.scene.lights.size() == 1); // the flood, on the wall bracket
+	CHECK(scene.scene().problems().empty());
+	CHECK(std::none_of(scene.instances.begin(), scene.instances.end(), [](const SceneInstance& drawn)
+					   { return drawn.owner.object == SceneObject::Pole; }));
+	CHECK(scene.instances.size() == 6 + 1 + 6);
+	CHECK(scene.lights.size() == 1); // the flood, on the wall bracket
 }

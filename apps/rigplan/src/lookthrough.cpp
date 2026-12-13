@@ -1,6 +1,6 @@
 #include "lookthrough.h"
 
-#include <lain/render/renderer.h> // storedTexture: what the display decode is
+#include <lain/image/convert.h>
 #include <lain/rigplan/specification.h>
 #include <lain/string/format.h>
 
@@ -98,11 +98,6 @@ namespace rigplan
 						  { return rp::renderScene(plan, layout, assets, frame); }, look.layout);
 	}
 
-	lain::render::CaptureView captureView(const LookThrough& look)
-	{
-		return {look.planFromCamera};
-	}
-
 	static constexpr std::uint32_t kDivisors[] = {1, 2, 4, 8};
 
 	static lain::camera::ImageGeometry dividedBy(const lain::camera::ImageGeometry& image, std::uint32_t divisor)
@@ -151,8 +146,8 @@ namespace rigplan
 		const image::Image recorded = recorder.record(light, rp::NoiseKey{}, 0.0);
 		if (!recorded.valid())
 			return {};
-		// As a texture is stored: its curve undone in float in its own channels, sRGB's applied, then to
-		// opaque RGBA8, a Grey recording replicated.
-		return lain::render::storedTexture(recorded);
+		// Its curve undone in float in its own channels, sRGB's applied, then to opaque RGBA8, a Grey
+		// recording replicated.
+		return image::convert(recorded, image::PixelFormat::RGBA8, image::ColorSpace::sRGB);
 	}
 } // namespace rigplan

@@ -1,125 +1,47 @@
 #pragma once
 
-#include "lain/render/capture.h"
+#include "lain/render/camera.h"
+#include "lain/render/overlay.h"
 #include "lain/render/scene.h"
-#include "lain/render/view.h"
+#include "lain/render/target.h"
+#include "lain/render/types.h"
 
-#include <lain/image/image.h>
-
+#include <archimedes/acmCommandBuffer.h>
 #include <archimedes/acmDevice.h>
 
 #include <cstddef>
-#include <limits>
+#include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
 namespace lain::render
 {
-	namespace detail
-	{
-		struct RendererState;
-		struct SceneState;
-		struct RayTableState;
-	} // namespace detail
-
-	// A scene's copy on the device: its meshes, textures and materials uploaded once, so it can be
-	// drawn from any number of views. Move-only. Renderer::render writes the scene's own per-view
-	// constants, so it draws one view of a scene at a time; a Viewport keeps its own. The device it was
-	// uploaded to must outlive it.
-	class GpuScene
-	{
-	public:
-		GpuScene(GpuScene&&) noexcept;
-		GpuScene& operator=(GpuScene&&) noexcept;
-		~GpuScene();
-
-	private:
-		friend class Renderer;
-		friend class Viewport;
-		explicit GpuScene(std::unique_ptr<detail::SceneState> state);
-		std::unique_ptr<detail::SceneState> m;
-	};
-
-	// An upload's outcome: the scene on the device, or why not.
-	struct UploadResult
-	{
-		std::optional<GpuScene> scene;
-		std::vector<std::string> problems; // empty exactly when there is a scene
-	};
-
-	// An update's outcome: how many meshes and textures it uploaded, or why the scene was left as it was.
-	struct UpdateResult
-	{
-		std::vector<std::string> problems; // empty when the scene was updated
-		std::size_t meshesUploaded = 0;
-		std::size_t texturesUploaded = 0;
-	};
-
-	// A ray table's copy on the device: its pixel-corner rays and its pixels' sums, in bands, and the
-	// texture each tile of the intermediate image is drawn into. Move-only, and written by every
-	// capture through it, so it serves one capture at a time. Uploaded once per camera model, it serves
-	// every frame. The device it was uploaded to must outlive it.
-	class GpuRayTable
-	{
-	public:
-		GpuRayTable(GpuRayTable&&) noexcept;
-		GpuRayTable& operator=(GpuRayTable&&) noexcept;
-		~GpuRayTable();
-
-	private:
-		friend class Renderer;
-		explicit GpuRayTable(std::unique_ptr<detail::RayTableState> state);
-		std::unique_ptr<detail::RayTableState> m;
-	};
-
-	// A ray table upload's outcome: the table on the device, or why not.
-	struct GpuRayTableResult
-	{
-		std::optional<GpuRayTable> table;
-		std::vector<std::string> problems; // empty exactly when there is a table
-	};
-
-	// A drawing's outcome: the picture, or why not.
-	struct RenderResult
-	{
-		// RGBA32F, ColorSpace::Linear: the light each pixel's centre receives from the surface it sees,
-		// or the scene's background. Alpha is coverage, 1 where a surface was drawn and 0 where none was.
-		// Invalid when there are problems.
-		image::Image image;
-		std::vector<std::string> problems;
-	};
-
-	// What renderDistance reads where a texel's ray meets no surface between the view's near and far
-	// planes: nothing there to hide what lies behind, however far.
-	inline constexpr float kNoSurface = std::numeric_limits<float>::infinity();
-
-	// A distance drawing's outcome: how far a view sees, or why not.
-	struct DistanceResult
-	{
-		// Gray32F: the metres from the view's centre to the nearest surface the ray through each texel's
-		// centre meets, along that ray, or kNoSurface. A distance is not light, so it states no colour
-		// space, and no op that averages light (a resize, a blur) will take it: two surfaces' distances
-		// averaged is a distance to neither. Invalid when there are problems.
-		image::Image image;
-		std::vector<std::string> problems;
-	};
-
-	// A texture as a device stores it: 8-bit sRGB RGBA, which the device decodes to linear light before
-	// it filters. An upload converts any other texture to this on the thread that uploads, and that is
-	// nearly all an upload costs: an 8192 x 8192 linear texture took 0.75 s on Metal, 0.03 s once
-	// stored. A texture already stored goes up as it is, uncopied. So a host that uploads on its frame
-	// loop converts its textures elsewhere first, through this, and the device holds the same texels
-	// either way. Its curve is undone in float, never after it was quantised, but in the texture's own
-	// channels: beside the texture, it holds at most one float copy of them and the result. Invalid when
-	// `texture` states no colour space.
-	image::Image storedTexture(const image::Image& texture);
-
-	// The raster renderer (ADR-0028) on one device: its pipelines are built once, then any number of
-	// scenes is uploaded and drawn. The device must outlive it and every scene it uploads. render() is
-	// synchronous: it waits for the device and reads the picture back. A Viewport draws on its behalf
-	// into a window's frame instead (viewport.h).
+	// The raster renderer (ADR-0028) on one device: its pipelines built once, then any number of scenes
+	// drawn, each seen by a Camera into a Target. One verb does every drawing, whatever the camera's lens
+	// and whatever the target holds: record. A pinhole draws the scene directly; a camera model draws its
+	// ray table's intermediate image tile by tile and remaps it, a capture render, all in the one command
+	// buffer.
+	//
+	// It brings what it draws to the device itself. A mesh or a texture is copied there the first time
+	// it is drawn, and held while anything still holds what it was copied from, which it knows by
+	// pointer: an asset is immutable while a shared_ptr<const> names it. So is a camera model, whose ray
+	// table it builds on the task pool the first time a camera through it is asked about (ready, prepare,
+	// record), and holds, with its device copy, while the model is held. A texture is kept as
+	// 8-bit sRGB RGBA, which the device decodes to linear light before it filters; one already so goes up
+	// as it is, and any other is converted on the thread that draws, which is nearly all its first drawing
+	// costs (an 8192 x 8192 linear texture took 0.75 s on Metal, 0.03 s once converted). So a host on a
+	// frame loop converts its textures elsewhere first (image::convert to RGBA8 and sRGB). The rest of a
+	// scene (its placements, materials and lights) is written when the scene differs from those drawn
+	// lately, so a scene drawn again unchanged costs nothing, and one changed by a frame costs only what
+	// changed.
+	//
+	// What it needs to draw into a target (the camera's constants, the descriptor sets that read them,
+	// an overlay's marks, a capture's intermediate image and sums) it holds for that target, and lets go
+	// of once the target is gone. So any number of panes may share one renderer, each with targets of
+	// its own.
+	//
+	// A renderer is used from one thread at a time. The device must outlive it.
 	class Renderer
 	{
 	public:
@@ -128,49 +50,63 @@ namespace lain::render
 		Renderer& operator=(Renderer&&) noexcept;
 		~Renderer();
 
-		// Why this renderer cannot draw (the device is not usable, or refused a pipeline), or empty
-		// when it can.
+		// Whether it can draw, and why not: the device is not usable, or refused a pipeline.
+		bool valid() const;
 		const std::vector<std::string>& problems() const;
 
-		// Validates `scene` (validate(scene)) and copies it to the device.
-		UploadResult upload(const Scene& scene);
+		// Whether `camera` can be drawn without waiting: a pinhole always can, and a camera model once its
+		// ray table is built, or refused. Until then this starts building it on the task pool, if it had
+		// not started, and answers false. So a host on a frame loop asks each frame and draws once it is
+		// true, never waiting on the pool there, where a wait can take up other work queued on it. A
+		// camera that cannot be drawn at all answers true, and record says why.
+		bool ready(const Camera& camera);
 
-		// Makes `scene` the copy of `next`, uploading only the meshes and textures it does not already hold:
-		// one `next` names by the same pointer as `scene` does is shared, and is never compared by its
-		// contents, since an asset is immutable while a shared_ptr<const> names it. Everything else (the
-		// materials, the instances, the lights) is written afresh, so a viewport rebuilds its descriptor
-		// sets for it as for a new upload. What a frame changes, a mover's pose or a mesh clip's frame,
-		// costs only itself. Validates `next` (validate(scene)); on a refusal `scene` is left as it was.
-		// `scene` must have been uploaded by this renderer.
-		UpdateResult update(GpuScene& scene, const Scene& next);
+		// Makes ready what `camera` needs, waiting for it: a camera model's ray table, built on the task
+		// pool, with tiles no larger than the device draws. Returns why the camera cannot be drawn, or
+		// empty: Camera::problems, or the table refused, when a pixel corner has no ray or the corners
+		// interpolate the model worse than the settings' tolerance. record and render prepare their camera
+		// themselves; this is for a host that wants a refusal before it draws anything.
+		std::vector<std::string> prepare(const Camera& camera);
 
-		// `scene` seen through `view`'s pinhole. `scene` must have been uploaded by this renderer.
-		RenderResult render(GpuScene& scene, const View& view);
+		// Records `scene` seen by `camera`, with `overlay` over it, into `target`, in `cmd` outside any
+		// rendering scope: depth tested, each pixel what the target's kind holds. The target is then ready
+		// to sample later in `cmd`. What `scene` and `camera` name that the renderer holds no copy of is
+		// copied to the device first, and that waits for the device; a scene drawn lately costs nothing.
+		//
+		// Returns why nothing was recorded, or empty: the renderer, the target, the scene, the camera or
+		// the overlay cannot be drawn (Target::problems, Scene::problems, Camera::problems,
+		// Overlay::problems, prepare); the target is not the camera's image size; the camera's lens is a
+		// model and the target holds distances or there is an overlay, which a capture never records; the
+		// target holds distances and there is an overlay; or the device refused. The target then keeps
+		// what it last held. A camera model whose ray table is still being built is waited for (ready).
+		//
+		// What the drawing reads stays held until the target is recorded into again or is gone, and the
+		// target must outlive the submission of `cmd`.
+		std::vector<std::string> record(acm::CommandBuffer& cmd, const std::shared_ptr<const Target>& target, const Scene& scene,
+										const Camera& camera, const Overlay& overlay = {});
 
-		// How far `view` sees into `scene` (ADR-0028), for the visibility map: render()'s pinhole, depth
-		// tested, but each texel the distance to what its centre's ray meets rather than its light. One
-		// sample a texel, so a texel at a silhouette is one surface's distance and never a blend of the two
-		// either side of it. Synchronous, as render() is. `scene` must have been uploaded by this renderer.
-		DistanceResult renderDistance(GpuScene& scene, const View& view);
+		// `scene` seen by `camera` into a new target of `kind` the camera's image size, submitted, waited
+		// for and read back (Target::read): what a measurement wants. Refused as record() refuses.
+		RenderResult render(const Scene& scene, const Camera& camera, Target::Kind kind = Target::Kind::Light);
 
-		// The largest tile side, in texels, a capture on this device draws: the least of the device's
-		// largest texture, framebuffer and viewport sides, each 4096 or more on every Vulkan device. 0
-		// when the renderer cannot draw.
-		std::uint32_t maxTileSide() const;
+		// How many meshes, textures and ray tables it has on the device.
+		struct DeviceCopies
+		{
+			std::size_t meshes = 0;
+			std::size_t textures = 0;
+			std::size_t rayTables = 0;
+		};
 
-		// Copies `table` to the device, for any number of captures through its camera model. Refused
-		// when a tile is larger than maxTileSide().
-		GpuRayTableResult upload(const RayTable& table);
+		// What it has copied to the device since it was made.
+		DeviceCopies uploaded() const;
 
-		// What the camera `table` was built for records of `scene` from `view` (a capture render,
-		// ADR-0028): each tile of the intermediate image drawn and waited for in turn, then remapped,
-		// each pixel the mean of the table's s x s rays. The same contract as render(): RGBA32F linear
-		// light at the camera's image size, with alpha as the share of the pixel's rays a surface
-		// covers. Both `scene` and `table` must have been uploaded by this renderer.
-		RenderResult capture(GpuScene& scene, GpuRayTable& table, const CaptureView& view);
+		// What it holds there now. It lets go of a copy when it next brings something new to the device
+		// after the last thing holding the copy's source (for a ray table, its camera model) has let go
+		// of it; each of the few scenes it drew last holds its own assets.
+		DeviceCopies held() const;
 
 	private:
-		friend class Viewport;
-		std::unique_ptr<detail::RendererState> m;
+		struct State;
+		std::unique_ptr<State> m;
 	};
 } // namespace lain::render

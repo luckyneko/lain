@@ -1,4 +1,4 @@
-// Integration: how far a view sees (Renderer::renderDistance), drawn on a real device and read back,
+// Integration: how far a view sees (Target::Kind::Distance), drawn on a real device and read back,
 // each texel judged against the distance along its centre's ray to the squares the scene is made of,
 // worked out here by intersecting that ray with each. SKIPs where the machine has no device.
 
@@ -28,11 +28,10 @@ static constexpr double kPi = 3.14159265358979323846;
 // A scene of testing::square()s, one instance each at these placements.
 static Scene squares(const std::vector<math::Mat4d>& placements)
 {
+	const std::shared_ptr<const mesh::Mesh> square = testing::square();
 	Scene scene;
-	scene.meshes = {testing::square()};
-	scene.materials = {Material{}};
 	for (const math::Mat4d& placement : placements)
-		scene.instances.push_back(Instance{0, placement, {0}});
+		scene.instances.push_back(Instance{square, placement, {Material{}}});
 	return scene;
 }
 
@@ -53,22 +52,14 @@ static std::vector<math::Mat4d> box(const math::Vec3d& centre, const math::Vec3d
 }
 
 // The ray through texel (u, v) of `view`: its centre and unit direction, in the world.
-struct Ray
+static math::Ray3d rayOf(const Camera& view, double u, double v)
 {
-	math::Vec3d origin;
-	math::Vec3d direction;
-};
-
-static Ray rayOf(const View& view, double u, double v)
-{
-	const camera::Intrinsics& k = view.intrinsics;
-	const math::Vec3d d = math::normalize(math::Vec3d{(u - k.cx) / k.fx, (v - k.cy) / k.fy, 1.0});
-	return {view.worldFromCamera.translation(), view.worldFromCamera.rotate(d)};
+	return view.ray({u, v});
 }
 
 // How far along `ray` it meets the plane of the square at `placement`, whether within the square or
 // not, or nothing when it runs parallel to it or meets it behind its origin.
-static std::optional<double> toPlane(const math::Mat4d& placement, const Ray& ray, bool withinSquare)
+static std::optional<double> toPlane(const math::Mat4d& placement, const math::Ray3d& ray, bool withinSquare)
 {
 	const math::Mat4d local = math::inverse(placement);
 	const math::Vec3d o{local * math::Vec4d{ray.origin, 1.0}};
@@ -86,7 +77,7 @@ static std::optional<double> toPlane(const math::Mat4d& placement, const Ray& ra
 
 // The tangent of the angle between `ray` and the normal of the square at `placement`: how fast its
 // distance along the ray changes as the ray turns, per radian, as a share of the distance.
-static double slopeOf(const math::Mat4d& placement, const Ray& ray)
+static double slopeOf(const math::Mat4d& placement, const math::Ray3d& ray)
 {
 	const math::Vec3d n = math::normalize(math::transpose(math::inverse(math::Mat3d{placement})) * math::Vec3d{0.0, 0.0, 1.0});
 	const double c = std::abs(math::dot(n, ray.direction));
@@ -100,7 +91,7 @@ struct Hit
 	double distance = 0;
 };
 
-static Hit nearest(const std::vector<math::Mat4d>& placements, const Ray& ray)
+static Hit nearest(const std::vector<math::Mat4d>& placements, const math::Ray3d& ray)
 {
 	Hit hit;
 	for (std::size_t i = 0; i < placements.size(); ++i)
@@ -114,7 +105,7 @@ static Hit nearest(const std::vector<math::Mat4d>& placements, const Ray& ray)
 
 // Whether texel (x, y) sees one square across all of its footprint (or none across all of it), so a
 // rasteriser has nothing to decide there: the rays through its corners meet what its centre's does.
-static bool settled(const std::vector<math::Mat4d>& placements, const View& view, int x, int y)
+static bool settled(const std::vector<math::Mat4d>& placements, const Camera& view, int x, int y)
 {
 	const std::optional<std::size_t> centre = nearest(placements, rayOf(view, x, y)).square;
 	for (const double du : {-0.5, 0.5})
@@ -133,17 +124,14 @@ static float at(const image::Image& distances, int x, int y)
 	return reinterpret_cast<const float*>(distances.data())[std::size_t(y) * distances.width() + x];
 }
 
-static image::Image distancesOf(Renderer& renderer, const Scene& scene, const View& view)
+static image::Image distancesOf(Renderer& renderer, const Scene& scene, const Camera& view)
 {
-	UploadResult uploaded = renderer.upload(scene);
-	REQUIRE(uploaded.problems.empty());
-	REQUIRE(uploaded.scene);
-	DistanceResult drawn = renderer.renderDistance(*uploaded.scene, view);
+	RenderResult drawn = renderer.render(scene, view, Target::Kind::Distance);
 	REQUIRE(drawn.problems.empty());
 	REQUIRE(drawn.image.valid());
 	REQUIRE(drawn.image.pixelFormat() == image::PixelFormat::Gray32F);
-	REQUIRE(drawn.image.width() == int(view.image.width));
-	REQUIRE(drawn.image.height() == int(view.image.height));
+	REQUIRE(drawn.image.width() == int(view.image().width));
+	REQUIRE(drawn.image.height() == int(view.image().height));
 	return std::move(drawn.image);
 }
 
@@ -162,8 +150,9 @@ TEST_CASE("a texel's distance is along its centre's ray to what it meets, on a t
 	plane = math::rotate(plane, -0.4, math::Vec3d{1.0, 0.0, 0.0});
 	placements.push_back(math::scale(plane, math::Vec3d{5.0}));
 
-	View view = testing::view(120, 90, 70, 57.3, 46.1);
-	view.worldFromCamera = math::RigidTransformd{math::angleAxis(0.12, math::normalize(math::Vec3d{0.2, 1.0, -0.1})), {0.1, -0.2, -0.4}};
+	const Camera atRest = testing::pinhole(120, 90, 70, 57.3, 46.1);
+	const Camera view(math::RigidTransformd{math::angleAxis(0.12, math::normalize(math::Vec3d{0.2, 1.0, -0.1})), {0.1, -0.2, -0.4}},
+					  atRest.lens(), atRest.depth());
 	const image::Image distances = distancesOf(renderer, squares(placements), view);
 
 	// Off the image's axis a texel's distance is its depth over the cosine of its angle, up to 1.3 times
@@ -187,9 +176,9 @@ TEST_CASE("a texel's distance is along its centre's ray to what it meets, on a t
 				continue;
 			}
 			(*hit.square < 6 ? onBox : onPlane) += 1;
-			const Ray ray = rayOf(view, x, y);
+			const math::Ray3d ray = rayOf(view, x, y);
 			const double error = std::abs(at(distances, x, y) - hit.distance) / hit.distance;
-			const double bound = slopeOf(placements[*hit.square], ray) / (256 * view.intrinsics.fx) + 1e-6; // and float's own
+			const double bound = slopeOf(placements[*hit.square], ray) / (256 * testing::pinholeOf(view).intrinsics.fx) + 1e-6; // and float's own
 			worst = std::max(worst, error / bound);
 			if (error > bound)
 				++wrong;
@@ -207,7 +196,7 @@ TEST_CASE("the nearest surface's distance is the one kept, whichever is drawn fi
 
 	const math::Mat4d nearer = math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 2.0}), math::Vec3d{0.5});
 	const math::Mat4d farther = math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 4.0}), math::Vec3d{3.0});
-	const View view = testing::view(64, 64, 64, 31.5, 31.5);
+	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
 
 	for (const std::vector<math::Mat4d>& order : {std::vector<math::Mat4d>{nearer, farther}, std::vector<math::Mat4d>{farther, nearer}})
 	{
@@ -226,7 +215,7 @@ TEST_CASE("where a texel's ray meets no surface between the near and far planes 
 	// A small square ahead, and one beyond the far plane (20 m), which is not drawn.
 	const math::Mat4d ahead = math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 3.0}), math::Vec3d{0.5});
 	const math::Mat4d beyond = math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 25.0}), math::Vec3d{40.0});
-	const View view = testing::view(64, 48, 50, 31.5, 23.5);
+	const Camera view = testing::pinhole(64, 48, 50, 31.5, 23.5);
 	const image::Image distances = distancesOf(renderer, squares({ahead, beyond}), view);
 
 	int nothing = 0, wrong = 0;
@@ -246,7 +235,7 @@ TEST_CASE("where a texel's ray meets no surface between the near and far planes 
 	CHECK(at(distances, 32, 24) < 3.1f);
 
 	// A scene with nothing in it reads kNoSurface everywhere.
-	const image::Image empty = distancesOf(renderer, Scene{}, testing::view(8, 8, 8, 3.5, 3.5));
+	const image::Image empty = distancesOf(renderer, Scene{}, testing::pinhole(8, 8, 8, 3.5, 3.5));
 	for (int y = 0; y < 8; ++y)
 	{
 		for (int x = 0; x < 8; ++x)
@@ -267,7 +256,7 @@ TEST_CASE("a texel on a silhouette is one surface's distance, never a blend of t
 	nearer = math::scale(nearer, math::Vec3d{0.6});
 	const math::Mat4d farther = math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 6.0}), math::Vec3d{10.0});
 	const std::vector<math::Mat4d> placements{nearer, farther};
-	const View view = testing::view(96, 72, 80, 47.3, 35.6);
+	const Camera view = testing::pinhole(96, 72, 80, 47.3, 35.6);
 	const image::Image distances = distancesOf(renderer, squares(placements), view);
 
 	int crossed = 0, blended = 0;
@@ -275,7 +264,7 @@ TEST_CASE("a texel on a silhouette is one surface's distance, never a blend of t
 	{
 		for (int x = 0; x < 96; ++x)
 		{
-			const Ray ray = rayOf(view, x, y);
+			const math::Ray3d ray = rayOf(view, x, y);
 			const double toNear = *toPlane(nearer, ray, false);
 			const double toFar = *toPlane(farther, ray, false);
 			const double value = at(distances, x, y);
@@ -293,16 +282,8 @@ TEST_CASE("a distance the renderer cannot draw is refused, saying why", "[render
 {
 	REQUIRE_RENDERER(renderer);
 
-	UploadResult uploaded = renderer.upload(Scene{});
-	REQUIRE(uploaded.scene);
-	View blind = testing::view(64, 48, 40, 31.5, 23.5);
-	blind.intrinsics.fx = -1;
-	const DistanceResult unseen = renderer.renderDistance(*uploaded.scene, blind);
+	const Camera blind(math::RigidTransformd{}, Pinhole{{64, 48}, {-1, 40, 31.5, 23.5}}, DepthRange{0.1, 20});
+	const RenderResult unseen = renderer.render(Scene{}, blind, Target::Kind::Distance);
 	CHECK_FALSE(unseen.image.valid());
 	CHECK(unseen.problems.size() == 1);
-
-	Renderer other(*device);
-	const DistanceResult stranger = other.renderDistance(*uploaded.scene, testing::view(64, 48, 40, 31.5, 23.5));
-	CHECK_FALSE(stranger.image.valid());
-	CHECK(stranger.problems.size() == 1);
 }

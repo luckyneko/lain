@@ -1,11 +1,14 @@
 // The capture pass's ray table (ADR-0028), on the CPU: lain's unprojection at every pixel corner, how
 // well a blend of four of them stands for the model, and the faces and tiles of an intermediate image
-// every sub-sample can be remapped from. Each case is judged against lain's own camera geometry.
+// every sub-sample can be remapped from. Each case is judged against lain's own camera geometry, and
+// looks inside the table through what it shows of itself.
 
+#include "raytable.h"
+
+#include <lain/camera/cubeface.h>
 #include <lain/camera/projection.h>
-#include <lain/render/capture.h>
+#include <lain/render/camera.h>
 #include <lain/render/testing/testcameras.h>
-#include <lain/render/view.h>
 #include <lain/testing/threadpool.h>
 
 #include <catch2/catch_message.hpp>
@@ -17,12 +20,15 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <variant>
 #include <vector>
 
 using namespace lain;
 using namespace lain::render;
+using detail::RayTable;
+using detail::RayTableResult;
 
-static constexpr std::array<FaceAxis, 5> kAxes = {FaceAxis::Front, FaceAxis::Right, FaceAxis::Left, FaceAxis::Down, FaceAxis::Up};
+static constexpr std::array<camera::CubeFace, 5> kAxes = {camera::CubeFace::Front, camera::CubeFace::Right, camera::CubeFace::Left, camera::CubeFace::Down, camera::CubeFace::Up};
 
 static camera::CameraModel modelOf(const camera::CameraModelParameters& parameters)
 {
@@ -33,28 +39,28 @@ static camera::CameraModel modelOf(const camera::CameraModelParameters& paramete
 
 static RayTable tableOf(const camera::CameraModel& model, const CaptureSettings& settings = {})
 {
-	RayTableResult result = RayTable::build(model, settings);
+	const RayTableResult result = RayTable::build(model, settings);
 	for (const std::string& problem : result.problems)
 		UNSCOPED_INFO(problem);
-	REQUIRE(result.table.has_value());
-	return std::move(*result.table);
+	REQUIRE(result.table);
+	return *result.table;
 }
 
 // `d`'s component along the face `axis` looks along.
-static double along(FaceAxis axis, const math::Vec3d& d)
+static double along(camera::CubeFace axis, const math::Vec3d& d)
 {
-	return math::dot(d, cameraFromFace(axis)[2]);
+	return math::dot(d, camera::cameraFromFace(axis)[2]);
 }
 
 // The faces a remap's float arithmetic might give `d` to: those within `slack` of its largest
 // component. A cube table must have each of them, and each must hold `d`'s bilinear footprint.
-static std::vector<FaceAxis> plausibleAxes(const math::Vec3d& d, double slack)
+static std::vector<camera::CubeFace> plausibleAxes(const math::Vec3d& d, double slack)
 {
 	double best = -std::numeric_limits<double>::infinity();
-	for (FaceAxis axis : kAxes)
+	for (camera::CubeFace axis : kAxes)
 		best = std::max(best, along(axis, d));
-	std::vector<FaceAxis> axes;
-	for (FaceAxis axis : kAxes)
+	std::vector<camera::CubeFace> axes;
+	for (camera::CubeFace axis : kAxes)
 	{
 		if (along(axis, d) >= best - slack)
 			axes.push_back(axis);
@@ -66,10 +72,10 @@ static std::vector<FaceAxis> plausibleAxes(const math::Vec3d& d, double slack)
 // bilinear footprint and visits that pixel. Reports why not.
 static bool covered(const RayTable& table, std::size_t face, const math::Vec3d& d, const math::Vec2i* pixel, std::string& why)
 {
-	const math::Vec2d texel = table.onFace(face, d);
-	const CaptureTile* owner = nullptr;
+	const math::Vec2d texel = table.faces()[face].texel(d);
+	const RayTable::Tile* owner = nullptr;
 	int owners = 0;
-	for (const CaptureTile& tile : table.tiles())
+	for (const RayTable::Tile& tile : table.tiles())
 	{
 		if (tile.face == face && tile.accepts(texel))
 		{
@@ -102,12 +108,12 @@ static bool coveredEverywhere(const RayTable& table, const math::Vec3d& d, const
 {
 	if (!table.cube())
 		return covered(table, 0, d, pixel, why);
-	for (FaceAxis axis : plausibleAxes(d, 1e-6))
+	for (camera::CubeFace axis : plausibleAxes(d, 1e-6))
 	{
 		std::size_t face = table.faces().size();
 		for (std::size_t f = 0; f < table.faces().size(); ++f)
 		{
-			if (table.faces()[f].axis == axis)
+			if (table.faces()[f].axis() == axis)
 				face = f;
 		}
 		if (face == table.faces().size())
@@ -121,62 +127,31 @@ static bool coveredEverywhere(const RayTable& table, const math::Vec3d& d, const
 	return true;
 }
 
-TEST_CASE("a face is a proper rotation looking along its axis", "[render][capture]")
+TEST_CASE("a direction lands on a face where a pinhole turned to the face's axis draws it", "[render][capture]")
 {
-	for (FaceAxis axis : kAxes)
-	{
-		const math::Mat3d r = cameraFromFace(axis);
-		CHECK(math::determinant(r) == 1.0);
-		CHECK(math::transpose(r) * r == math::Mat3d{1.0});
-		CHECK(majorAxis(r[2]) == axis);
-	}
-	// Ties go to the earlier axis, so a ray on a seam has one face.
-	CHECK(majorAxis({1.0, 0.0, 1.0}) == FaceAxis::Front);
-	CHECK(majorAxis({1.0, 1.0, 0.5}) == FaceAxis::Right);
-	CHECK(majorAxis({-1.0, -1.0, 0.5}) == FaceAxis::Left);
-	CHECK(majorAxis({0.0, -1.0, 0.5}) == FaceAxis::Up);
-}
-
-TEST_CASE("a direction lands on a face where a view turned to the face's axis draws it", "[render][capture]")
-{
-	// What a visibility map relies on: a face drawn as a View turned by cameraFromFace, its distance
-	// looked up at onFace. So onFace must agree with how the renderer projects (clipFromCamera), from a
-	// camera that is not at rest, on every face.
+	// What a visibility map relies on: a face drawn as its camera, its distance looked up at its texel.
+	// So texel must agree with how the renderer projects (Pinhole::clipFromCamera), from a camera that is
+	// not at rest, on every face.
 	const math::RigidTransformd worldFromCamera{math::angleAxis(0.7, math::normalize(math::Vec3d{0.3, -1.0, 0.4})), {1.5, -0.25, 2.0}};
-	for (FaceAxis axis : kAxes)
+	for (camera::CubeFace axis : kAxes)
 	{
-		CaptureFace face;
-		face.axis = axis;
-		face.focal = 310.5;
-		face.principalPoint = {201.25, 177.75};
-		View faceView;
-		faceView.worldFromCamera = worldFromCamera * math::RigidTransformd{math::quat_cast(cameraFromFace(axis)), math::Vec3d{0.0}};
-		faceView.image = {400, 360};
-		faceView.intrinsics = {face.focal, face.focal, face.principalPoint.x, face.principalPoint.y};
-		const math::Mat4d clipFromWorld = clipFromCamera(faceView) * faceView.worldFromCamera.inverse().matrix();
+		const RayTable::Face face(axis, 310.5, {201.25, 177.75}, {0, 0}, {399, 359}, 1);
+		const Camera faceCamera = face.camera(worldFromCamera);
+		REQUIRE(faceCamera.image().width == 400);
+		REQUIRE(faceCamera.image().height == 360);
+		const Pinhole& lens = std::get<Pinhole>(faceCamera.lens());
+		const math::Mat4d clipFromWorld = lens.clipFromCamera(faceCamera.depth()) * faceCamera.worldFromCamera().inverse().matrix();
 		for (const math::Vec2d& slope : {math::Vec2d{0.0, 0.0}, math::Vec2d{0.4, -0.3}, math::Vec2d{-0.6, 0.55}, math::Vec2d{0.9, 0.95}})
 		{
-			const math::Vec3d d = cameraFromFace(axis) * math::normalize(math::Vec3d{slope, 1.0});
+			const math::Vec3d d = camera::cameraFromFace(axis) * math::normalize(math::Vec3d{slope, 1.0});
 			const math::Vec4d clip = clipFromWorld * math::Vec4d{worldFromCamera.apply(3.7 * d), 1.0};
 			// The framebuffer coordinate the rasteriser puts it at, less the half texel to its centre.
 			const math::Vec2d drawn{(clip.x / clip.w + 1) / 2 * 400 - 0.5, (clip.y / clip.w + 1) / 2 * 360 - 0.5};
-			const math::Vec2d landed = onFace(face, d);
+			const math::Vec2d landed = face.texel(d);
 			INFO("face " << int(axis) << ", slope (" << slope.x << ", " << slope.y << ")");
 			CHECK(std::abs(landed.x - drawn.x) < 1e-9);
 			CHECK(std::abs(landed.y - drawn.y) < 1e-9);
 		}
-	}
-
-	// A ray table's own onFace is this, of its faces.
-	const RayTable table = tableOf(modelOf(render::testing::strongCamera(5)));
-	REQUIRE(table.cube());
-	for (std::size_t f = 0; f < table.faces().size(); ++f)
-	{
-		const math::Vec3d d = cameraFromFace(table.faces()[f].axis) * math::normalize(math::Vec3d{0.2, -0.1, 1.0});
-		const math::Vec2d a = table.onFace(f, d);
-		const math::Vec2d b = onFace(table.faces()[f], d);
-		CHECK(a.x == b.x);
-		CHECK(a.y == b.y);
 	}
 }
 
@@ -189,9 +164,9 @@ TEST_CASE("a pinhole's ray table is one front face at m times its longer focal l
 	const RayTable table = tableOf(modelOf(p));
 	CHECK_FALSE(table.cube());
 	REQUIRE(table.faces().size() == 1);
-	CHECK(table.faces()[0].axis == FaceAxis::Front);
+	CHECK(table.faces()[0].axis() == camera::CubeFace::Front);
 	// m = 2 by default, and a step of one pixel down spans the least on the face's plane.
-	CHECK(std::abs(table.faces()[0].focal / (2 * 160.0) - 1) < 1e-4);
+	CHECK(std::abs(table.faces()[0].focal() / (2 * 160.0) - 1) < 1e-4);
 	// Even a pinhole is not interpolated exactly: blended unit directions are not unit.
 	INFO("interpolation error: " << table.interpolationError() << " px");
 	CHECK(table.interpolationError() < 1e-3);
@@ -265,7 +240,7 @@ TEST_CASE("a model whose lattice interpolates it too coarsely is refused, saying
 	CaptureSettings strict;
 	strict.interpolationTolerance = nearFold / 2;
 	const RayTableResult refused = RayTable::build(model, strict);
-	CHECK_FALSE(refused.table.has_value());
+	CHECK_FALSE(refused.table);
 	REQUIRE(refused.problems.size() == 1);
 	CHECK(refused.problems[0].find("interpolate") != std::string::npos);
 }
@@ -281,13 +256,13 @@ TEST_CASE("a narrow lens is one front face; a fisheye is the cube's", "[render][
 	REQUIRE(fisheye.faces().size() == 5);
 	for (std::size_t f = 0; f < fisheye.faces().size(); ++f)
 	{
-		const CaptureFace& face = fisheye.faces()[f];
-		CHECK(face.axis == kAxes[f]);
-		CHECK(face.focal == fisheye.faces()[0].focal); // one density, so nothing steps at a seam
+		const RayTable::Face& face = fisheye.faces()[f];
+		CHECK(face.axis() == kAxes[f]);
+		CHECK(face.focal() == fisheye.faces()[0].focal()); // one density, so nothing steps at a seam
 		// The cube's major-axis faces serve rays at most 54.7 degrees off their axis, plus a cell's spread.
-		INFO("near scale " << face.nearScale);
-		CHECK(face.nearScale > 0.55);
-		CHECK(face.nearScale <= 1.0);
+		INFO("near scale " << face.nearScale());
+		CHECK(face.nearScale() > 0.55);
+		CHECK(face.nearScale() <= 1.0);
 	}
 	for (int i = 1; i < render::testing::kStrongModelCount - 1; ++i)
 	{
@@ -320,7 +295,7 @@ TEST_CASE("every step of a pixel spans at least m texels of the face its centre 
 					continue;
 				}
 				const auto at = [&](std::size_t cx, std::size_t cy)
-				{ return table.onFace(*face, math::Vec3d{table.corners()[cy * row + cx]}); };
+				{ return table.faces()[*face].texel(math::Vec3d{table.corners()[cy * row + cx]}); };
 				const math::Vec2d q00 = at(x, y), q10 = at(x + 1, y), q01 = at(x, y + 1), q11 = at(x + 1, y + 1);
 				const math::Vec2d du = 0.5 * ((q10 - q00) + (q11 - q01)), dv = 0.5 * ((q01 - q00) + (q11 - q10));
 				const double sum = math::dot(du, du) + math::dot(dv, dv);
@@ -351,7 +326,7 @@ TEST_CASE("every sub-sample belongs to exactly one tile of any face it may be gi
 			INFO(camera::displayName(model.distortion()) << ", tiles at most " << side << " a side: " << table.tiles().size()
 														 << " tiles");
 			std::size_t oversized = 0;
-			for (const CaptureTile& tile : table.tiles())
+			for (const RayTable::Tile& tile : table.tiles())
 			{
 				if (std::uint32_t(tile.last.x - tile.first.x + 1) > side || std::uint32_t(tile.last.y - tile.first.y + 1) > side)
 					++oversized;
@@ -402,7 +377,7 @@ TEST_CASE("a ray on a seam between faces, or where three meet, is drawn by each 
 		{
 			for (std::size_t b = a + 1; b < kAxes.size(); ++b)
 			{
-				const math::Vec3d axisA = cameraFromFace(kAxes[a])[2], axisB = cameraFromFace(kAxes[b])[2];
+				const math::Vec3d axisA = camera::cameraFromFace(kAxes[a])[2], axisB = camera::cameraFromFace(kAxes[b])[2];
 				if (math::dot(axisA, axisB) != 0.0)
 					continue; // opposite faces share no seam
 				const math::Vec3d across = math::cross(axisA, axisB);
@@ -454,9 +429,9 @@ TEST_CASE("a ray table is the same however many threads build it", "[render][cap
 	REQUIRE(pooled.faces().size() == serial.faces().size());
 	for (std::size_t f = 0; f < pooled.faces().size(); ++f)
 	{
-		CHECK(pooled.faces()[f].focal == serial.faces()[f].focal);
-		CHECK(pooled.faces()[f].first == serial.faces()[f].first);
-		CHECK(pooled.faces()[f].last == serial.faces()[f].last);
+		CHECK(pooled.faces()[f].focal() == serial.faces()[f].focal());
+		CHECK(pooled.faces()[f].first() == serial.faces()[f].first());
+		CHECK(pooled.faces()[f].last() == serial.faces()[f].last());
 	}
 	REQUIRE(pooled.tiles().size() == serial.tiles().size());
 	for (std::size_t t = 0; t < pooled.tiles().size(); ++t)
@@ -472,7 +447,7 @@ TEST_CASE("a ray table refuses settings it cannot work with, naming them", "[ren
 	const auto refusal = [&](CaptureSettings settings)
 	{
 		const RayTableResult result = RayTable::build(model, settings);
-		CHECK_FALSE(result.table.has_value());
+		CHECK_FALSE(result.table);
 		REQUIRE(result.problems.size() == 1);
 		return result.problems[0];
 	};

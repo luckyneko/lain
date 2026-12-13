@@ -1,6 +1,6 @@
 #pragma once
 
-#include <lain/render/capture.h>
+#include <lain/render/types.h> // CaptureSettings
 #include <lain/rigplan/rigplan.h>
 
 #include <archimedes/acmForward.h>
@@ -50,7 +50,7 @@ namespace lain::rigplan
 		// Both deviation scales, locked together (CONTEXT.md, "Deviation scale"); the rig plan's otherwise.
 		std::optional<double> deviation;
 		std::optional<double> noise; // the noise scale; the rig plan's otherwise
-		// Its maxTileSide is lowered to what the device draws (Renderer::maxTileSide), if more.
+		// How finely each camera is captured; a renderer lowers its maxTileSide to what the device draws.
 		render::CaptureSettings settings;
 		// How many frames may be recorded, encoded and written at once, on the process pool, while the
 		// device renders the next; unset is one a pool worker (at least one), since each frame is one
@@ -103,7 +103,7 @@ namespace lain::rigplan
 	//      their models (M9 pairs a rig's footage and models by sorted position, and "a" and "a-b" sort
 	//      one way as folders and the other as "a.json" and "a-b.json"); no json writer registered;
 	//   2. write the truth and the nominal models (no GPU);
-	//   3. render camera by camera, each frame's scene updated on the device (Renderer::update), its
+	//   3. render camera by camera, each frame's scene drawn with only what changed copied to the device, its
 	//      light handed to the process pool to be recorded (Recorder, keyed by the camera's identity and
 	//      the frame), encoded and written, at most maxInFlight at once;
 	//   4. write capture.json, only when every frame was written.

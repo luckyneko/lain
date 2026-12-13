@@ -6,7 +6,7 @@
 #include <lain/core/uuid.h>
 #include <lain/image/image.h>
 #include <lain/math/rigidtransform.h>
-#include <lain/render/capture.h>
+#include <lain/render/types.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
 #include <lain/rigplan/scene.h>
@@ -74,9 +74,6 @@ namespace rigplan
 	lain::rigplan::SceneResult lookThroughScene(const lain::rigplan::RigPlan& plan, const LookThrough& look,
 												const lain::rigplan::SceneAssets& assets, std::size_t frame);
 
-	// The view a capture of it renders through: its pose, at a capture's depth range.
-	lain::render::CaptureView captureView(const LookThrough& look);
-
 	// The look-through's resolution, a step of 1/1, 1/2, 1/4 or 1/8 of the camera's image: the largest
 	// that fits a pane `width` x `height` pixels, so dragging a dock builds the ray table again only when
 	// a step is crossed. Returned as its divisor, 1, 2, 4 or 8; 8 when even an eighth does not fit.
@@ -87,8 +84,8 @@ namespace rigplan
 	lain::camera::ModelResult modelAtDivisor(const lain::camera::CameraModel& model, std::uint32_t divisor);
 
 	// Whether `a` and `b` are one camera, parameter for parameter: its image, intrinsics, distortion model
-	// and every coefficient, exactly. So a ray table built for one serves the other, and is built again
-	// only when the model changes, not every time the plan does.
+	// and every coefficient, exactly. So the camera view keeps one model while it is unchanged, and its
+	// renderer builds the model's ray table again only when the model changes, not every time the plan does.
 	bool sameModel(const lain::camera::CameraModel& a, const lain::camera::CameraModel& b);
 
 	// A capture's settings at a step of 1/`divisor`: the interpolation tolerance divided by the step,
@@ -99,8 +96,8 @@ namespace rigplan
 
 	// What the look-through shows of `light`, a capture's RGBA32F linear light: the sensor's recording of
 	// it without noise (its gain, ADC and output curve), decoded by the recording's own curve and encoded
-	// for display as opaque 8-bit sRGB RGBA, a Grey sensor's in grey: lain::render::storedTexture of the
-	// recording, so it is decoded in float, and a 16-bit recording is not quantised to 8 bits before its
-	// curve is undone. Invalid when `light` is not valid RGBA32F linear light.
+	// for display as opaque 8-bit sRGB RGBA, a Grey sensor's in grey: the recording converted to both at
+	// once (image::convert), so it is decoded in float, and a 16-bit recording is not quantised to 8 bits
+	// before its curve is undone. Invalid when `light` is not valid RGBA32F linear light.
 	lain::image::Image displayed(const lain::rigplan::Recorder& recorder, const lain::image::Image& light);
 } // namespace rigplan

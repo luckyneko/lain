@@ -9,6 +9,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
 using Catch::Approx;
 using namespace lain::image;
 
@@ -186,3 +190,69 @@ TEST_CASE("convert to Gray on a BT709 image bails (release)", "[convert]")
 	REQUIRE_FALSE(convert(rgb, PixelFormat::Gray8).valid());
 }
 #endif
+
+// An image of `format` whose every sample differs from its neighbours: bytes for the integer formats,
+// and for the float ones values from 0 to a little past 1, so the curve is asked of all of them.
+static Image patterned(PixelFormat format, ColorSpace space)
+{
+	Image img(37, 23, format, space);
+	const PixelFormatDescriptor d = formatDescriptor(format);
+	const std::size_t samples = img.byteSize() / d.bytesPerChannel();
+	for (std::size_t i = 0; i < samples; ++i)
+	{
+		const std::uint32_t v = std::uint32_t(i * 2654435761u);
+		if (d.channelType == ChannelType::F32)
+		{
+			const float f = float(v % 1100u) / 1000.0f;
+			std::memcpy(img.data() + i * 4, &f, 4);
+		}
+		else if (d.bytesPerChannel() == 2)
+		{
+			const std::uint16_t h = std::uint16_t(v >> 7);
+			std::memcpy(img.data() + i * 2, &h, 2);
+		}
+		else
+			img.data()[i] = std::uint8_t(v >> 11);
+	}
+	return img;
+}
+
+TEST_CASE("convert to a format and a space at once is the two, the space's in float", "[convert]")
+{
+	// Its curve is undone in the source's own channels rather than in RGBA32F's, which costs a quarter
+	// of the memory for a grey bake (test_convertmemory.cpp); nothing it makes may move for that.
+	for (const PixelFormat format : {PixelFormat::Gray8, PixelFormat::Gray16, PixelFormat::Gray32F, PixelFormat::GrayAlpha8,
+									 PixelFormat::GrayAlpha16, PixelFormat::GrayAlpha32F, PixelFormat::RGB8, PixelFormat::RGB16,
+									 PixelFormat::RGB32F, PixelFormat::RGBA8, PixelFormat::RGBA16, PixelFormat::RGBA32F})
+	{
+		for (const ColorSpace space : {ColorSpace::Linear, ColorSpace::sRGB, ColorSpace::BT709})
+		{
+			INFO("format " << int(format) << ", space " << int(space));
+			const Image source = patterned(format, space);
+			const Image widened = convert(source, PixelFormat::RGBA32F);
+			const Image before = convert(convert(widened, ColorSpace::sRGB), PixelFormat::RGBA8);
+			const Image now = convert(source, PixelFormat::RGBA8, ColorSpace::sRGB);
+			REQUIRE(now.pixelFormat() == PixelFormat::RGBA8);
+			CHECK(now.colorSpace() == ColorSpace::sRGB);
+			CHECK(now.width() == source.width());
+			REQUIRE(now.byteSize() == before.byteSize());
+			CHECK(std::memcmp(now.data(), before.data(), before.byteSize()) == 0);
+		}
+	}
+}
+
+TEST_CASE("convert to the format and space an image is already in gives it back unchanged", "[convert]")
+{
+	const Image stored = patterned(PixelFormat::RGBA8, ColorSpace::sRGB);
+	const Image again = convert(stored, PixelFormat::RGBA8, ColorSpace::sRGB);
+	REQUIRE(again.byteSize() == stored.byteSize());
+	CHECK(std::memcmp(again.data(), stored.data(), stored.byteSize()) == 0);
+	CHECK(again.colorSpace() == ColorSpace::sRGB);
+
+	// In the space already, only its format changes.
+	const Image grey = patterned(PixelFormat::Gray8, ColorSpace::sRGB);
+	const Image rgba = convert(grey, PixelFormat::RGBA8, ColorSpace::sRGB);
+	const Image byFormat = convert(grey, PixelFormat::RGBA8);
+	REQUIRE(rgba.byteSize() == byFormat.byteSize());
+	CHECK(std::memcmp(rgba.data(), byFormat.data(), byFormat.byteSize()) == 0);
+}

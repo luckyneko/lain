@@ -1,7 +1,10 @@
-// The per-view constants every drawing reads at binding 0, and the display encoding a viewport writes.
-// Must match state.h's FrameConstants.
+// The views every drawing of a scene or an overlay reads at binding 0, and which one this drawing is
+// seen from, pushed with it. A pinhole's drawing has one view; a capture's has one a tile, so all its
+// tiles are drawn from one buffer. Must match blocks.h's FrameConstants and ScenePush.
 
-layout(set = 0, binding = 0) uniform Frame
+#include "encode.glsl"
+
+struct Frame
 {
 	mat4 clipFromWorld;
 	vec4 eye; // the camera's centre, in the world
@@ -9,23 +12,25 @@ layout(set = 0, binding = 0) uniform Frame
 	vec4 cameraAxis; // the camera's +Z in clip space, for offPlane()
 	uint lightCount;
 	uint encode; // 1: write lain's sRGB curve, for a display; 0: linear light
-	uint grid;	 // 1: a viewport's grid, below (grid.glsl); never a capture's
-	vec4 gridOrigin; // w: metres between lines
-	vec4 gridU;		 // a unit axis of the grid's plane; w: the extent along it
-	vec4 gridV;		 // the other; w: the extent along it
-	vec4 gridMinor;	 // linear light; w: every how many lines a major one is, 0 for none
-	vec4 gridMajor;	 // linear light
-}
-frame;
+	vec2 extent; // the target's size in pixels, for what an overlay draws in pixels
+};
 
-// Linear light through the sRGB curve (lain::image's), for an 8-bit UNORM target ImGui composes as
-// sRGB-encoded, or linear light unchanged.
-vec3 forTarget(vec3 linear)
+layout(std430, set = 0, binding = 0) readonly buffer Frames
 {
-	if (frame.encode == 0u)
-		return linear;
-	const vec3 c = clamp(linear, 0.0, 1.0);
-	return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, 12.92 * c, lessThanEqual(c, vec3(0.0031308)));
+	Frame frames[];
+};
+
+layout(push_constant) uniform Push
+{
+	uint view;	 // which of frames this drawing is seen from
+	uint object; // for a surface, which instance it is (scene.vert's objects)
+}
+push;
+
+// Linear light as `frame`'s target holds it: through the sRGB curve for a display, or unchanged.
+vec3 forTarget(Frame frame, vec3 linear)
+{
+	return frame.encode == 0u ? linear : srgbEncoded(linear);
 }
 
 // `clip` moved off the camera's own plane when it lies almost in it. Such a vertex is never seen (the
@@ -35,7 +40,7 @@ vec3 forTarget(vec3 linear)
 // the plane. Moved along the camera's axis to |w| = 1e-4 of that, ten times clear, it draws as every
 // other device draws it. The move is a real one in the world, of at most 2e-4 of the vertex's clip |x|
 // or |y| in metres: a few millimetres for a vertex 10 m from the axis, which the camera cannot see.
-vec4 offPlane(vec4 clip)
+vec4 offPlane(Frame frame, vec4 clip)
 {
 	const float least = 1e-4 * max(abs(clip.x), abs(clip.y));
 	if (abs(clip.w) >= least)

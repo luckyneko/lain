@@ -1,26 +1,23 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// A viewport's grid backdrop (render::Grid): a quad on the grid's plane over the grid's extent, from
-// the frame's constants alone, so it needs no vertex buffer. Pushed back by a hair of the depth buffer,
-// so a surface lying on the plane, which draws the grid's lines itself (scene.frag), always wins the
-// depth test there, while a surface clearly in front of the plane hides it and one behind it does not.
+// An overlay's grids (lain::render::Grid): each a quad on its plane over its extent, six vertices an
+// instance, from the grid's own record alone, so it needs no vertex buffer. Not depth tested: what hides
+// it is the scene's distances (overlay.glsl). Must match blocks.h's GridConstants.
 
 #include "frame.glsl"
+#include "grid.glsl"
 
 layout(location = 0) out vec3 worldPosition;
-
-// How far the quad is pushed back, in the depth buffer's own units: enough that a surface drawn on the
-// same plane by other triangles always wins, as the line pass's pull is enough that a line on a facing
-// surface does (shaders/lines.vert); in metres it grows as Z squared over the near plane.
-const float kPushBack = 1e-4;
+layout(location = 1) flat out uint gridIndex;
 
 void main()
 {
+	const Frame frame = frames[push.view];
 	const vec2 corners[6] = vec2[](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
 	const vec2 corner = corners[gl_VertexIndex];
-	worldPosition = frame.gridOrigin.xyz + corner.x * frame.gridU.w * frame.gridU.xyz + corner.y * frame.gridV.w * frame.gridV.xyz;
-	vec4 clip = offPlane(frame.clipFromWorld * vec4(worldPosition, 1.0));
-	clip.z += kPushBack * clip.w;
-	gl_Position = clip;
+	const Grid grid = grids[gl_InstanceIndex];
+	worldPosition = grid.origin.xyz + corner.x * grid.u.w * grid.u.xyz + corner.y * grid.v.w * grid.v.xyz;
+	gridIndex = uint(gl_InstanceIndex);
+	gl_Position = offPlane(frame, frame.clipFromWorld * vec4(worldPosition, 1.0));
 }

@@ -23,21 +23,17 @@ namespace rigplan
 		return 0.5 * double(image.height) / std::tan(math::radians(orbit.verticalFovDegrees) / 2.0);
 	}
 
-	lain::render::View viewOf(const Orbit& orbit, lain::camera::ImageGeometry image)
+	lain::render::Camera viewOf(const Orbit& orbit, lain::camera::ImageGeometry image)
 	{
 		const math::Quatd turn = turnOf(orbit);
 		const math::Vec3d eye = orbit.target - turn * math::Vec3d{0.0, 0.0, orbit.distance};
 		const double f = focalLength(orbit, image);
 
-		lain::render::View view;
-		view.worldFromCamera = math::RigidTransformd{turn, eye};
-		view.image = image;
-		view.intrinsics = {f, f, (double(image.width) - 1.0) / 2.0, (double(image.height) - 1.0) / 2.0};
-		// In proportion to the distance, so a close look at a camera body and a look at a whole room both
-		// keep the depth buffer's precision where the target is.
-		view.nearPlane = std::max(0.001, orbit.distance / 200.0);
-		view.farPlane = std::max(100.0, orbit.distance * 50.0);
-		return view;
+		// The depth range in proportion to the distance, so a close look at a camera body and a look at a
+		// whole room both keep the depth buffer's precision where the target is.
+		const lain::render::Pinhole lens{image, {f, f, (double(image.width) - 1.0) / 2.0, (double(image.height) - 1.0) / 2.0}};
+		return lain::render::Camera(math::RigidTransformd{turn, eye}, lens,
+									lain::render::DepthRange{std::max(0.001, orbit.distance / 200.0), std::max(100.0, orbit.distance * 50.0)});
 	}
 
 	void orbitBy(Orbit& orbit, double yawDegrees, double pitchDegrees)

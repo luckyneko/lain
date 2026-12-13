@@ -21242,7 +21242,9 @@ validation*, below).
   constants per tile, and scene descriptor sets per tile and material, made again whenever the scene
   is; `rigplan render` updates its scene every frame. One submission's length would then grow with the
   tile count. **Every camera of both example rig plans is one tile** (measured with a temporary
-  printout, reverted), so they have nothing to batch. Indexed with a trigger.
+  printout, reverted), so they have nothing to batch. Indexed with a trigger. *(Gone 2026-12-09: a
+  capture is one submission, each tile's frame constants an entry a push constant picks, so no set is
+  made per tile. §`lain::render`: one camera, one target, one verb.)*
 - `renderer.cpp`, `state.h` and `capture.comp` say so, and so do ADR-0028 (amended) and the camera
   view's comment (`cameraviewpane.h`).
 - **Sabotage:** `sampledBy` left at `Fragment`. Built, its object checked newer than its source, and run
@@ -21570,6 +21572,404 @@ order. All of it is uncommitted.
   (*archimedes at develop's head*), the branch must be pushed before lain's commit is, and merged into
   archimedes' `develop` with a merge commit, not a squash, or the pin is orphaned.
 
+## `lain::render` as classes that answer for themselves (built 2026-12-05, reshaped 2026-12-07)
+
+The repo owner, 2026-12-05: `lain::render` read as *"a bunch of structs"*, scripty rather than a
+library. A scene was aggregates filled field by field, naming its meshes, textures and materials by
+index into lists of its own; a renderer took them all and handed back `Result` structs; and each
+consumer worked out for itself a face's view, a pixel's ray, and whether to upload or update. Five
+options were discussed (a shared draw step, a scene by reference, a shared face, self-describing
+handles, overlays on the viewport), and the repo owner took them as one change, then asked for one
+class a header (CLAUDE.md, *Conventions*).
+
+The repo owner again, 2026-12-07, reading a rundown of what that made: it did not read as a generic
+renderer, too many classes were *"hanging out"*, and it fitted neither lain's style nor archimedes'.
+*"The whole `GpuXXX` class style is part of the problem"*, and the classes about rays were *"guts
+hanging out"*: everything outside the core was loose rather than part of the design. So the device
+handles went, the ray table closed, the face arithmetic went private, and the plain values share one
+header. ADR-0028 is amended (*The library's shape*), and CONTEXT.md's *Render scene* and *Visibility
+map*.
+
+### What it is now
+
+- **Eight public headers**: `types.h`, `instance.h`, `scene.h`, `view.h`, `raytable.h`,
+  `distancecube.h`, `renderer.h`, `viewport.h`.
+- **Plain values share `types.h`**, as archimedes' share `acmTypes.h`: `Material`, `Light`
+  (`Light::point`, `Light::spot`), `DepthRange`, `Ray`, `kNoSurface`, `Shading`, `RenderResult`,
+  `CaptureSettings`, `Segment`, `Grid`. They are structs with public fields and no `problems()`: what
+  takes one checks it (`Scene::problems`, `View::problems`, a viewport's grid), through a private
+  `src/checks.h`. `Material` keeps one constructor, a matte colour under an optional texture, since
+  `Material{colour}` trips clang's `-Wmissing-field-initializers` under `-Wextra`.
+- **Three classes hold what is drawn**: `Instance` (its mesh by `shared_ptr<const>`, its pose, its
+  materials; `hit(ray)`, `place(p)`), `Scene` (instances and lights, ambient and background;
+  `problems()`, and `==`, which is what a renderer compares to know a scene it drew), and `View`
+  (`ray(pixel)`, `clipFromCamera()`, `problems()`).
+- **No device handle.** `Renderer::render(scene, view, shading)` and `capture(scene, table, pose,
+  depth)` take what they draw. The renderer copies a mesh, texture or ray table to the device the
+  first time it draws it, keyed by its source's pointer, and holds it while the source lives (a
+  `weak_ptr`), pruning at the next copy after; it keeps the device state of the last four scenes it
+  drew (`RendererState::kDrawn`), so a scene drawn again writes nothing and a frame of movers writes
+  only its placements. `uploaded()` and `held()` count the copies. A `Viewport` takes its scene by
+  `setScene` (a refused scene leaves the last), and each frame in flight holds what it recorded, so
+  `record(cmd, frame, view)` takes the view alone. `GpuScene`, `GpuRayTable`, `upload` and `update`
+  are gone, and with them the upload-else-update each pane and the capture spelled out.
+- **The ray table is closed.** `RayTable` is a handle over a private `detail::RayTableData`
+  (`src/raytabledata.h`): `build`, and the model, settings and interpolation error it was built to.
+  Its corners, faces, tiles, `direction` and `faceOf` are the library's. The library's own tests
+  (`test_raytable.cpp`, `test_capture.cpp`) look inside through `detail::buildRayTable`, with `../src`
+  on their include path, as the io plugins' tests do.
+- **`DistanceCube`** (new) is a camera's visibility faces: the faces its image reaches, `view(face,
+  pose)` to draw one with `Shading::Distance`, `set` what was drawn (checked: Gray32F, the face's
+  size), and `distance(d)`, the nearest texel along a direction with the angle it was drawn within.
+  It replaces rigplan's `visibilityFaces` and `FaceDistances`, and `seenBy`'s own texel lookup:
+  `seenBy(grid, camera, cube)`. The editor's visibility schedule holds a cube per camera, and a job
+  carries the face's view alone. Rigplan's two cases about faces and the nearest texel moved to
+  `libs/render/test/test_distancecube.cpp`, in terms of the cube's interface.
+- **Private**: `CaptureFace`, `FaceAxis`, `cameraFromFace`, `majorAxis` (`src/face.h`), and the
+  capture's tiles.
+- **Consumers ported**: `rigplan::scene` (its materials set by field), `rigplan::capture` (a table
+  built per camera and dropped with it; `peakRayTables` reads `renderer.held()`), the editor's
+  Viewport, camera view and visibility panes and the schedule (each holds a `Scene` it draws, not a
+  device copy), `floorGrid`, the camera plugin's capture test, and every test.
+- **`held()` counts what is on the device**, including a copy whose source has gone and that the
+  next copy prunes, since that is device memory still held.
+
+### Verified
+
+On the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on, 2026-12-07:
+
+- Every target builds warning-clean, and `format-check` exits 0.
+- `ctest -j8` passes **1735/1735**, 13 of them skipped as before (the gui smokes without
+  `LAIN_GUI_SMOKE`, and the real-camera fixture). Against the 1732 of 2026-12-05: three
+  `DistanceCube` cases and a scene's equality are new, the renderer's three update cases are four
+  about what it copies and holds, and rigplan's two face cases moved into the cube's.
+- **The real binary**: the editor ran 120 frames of `three-poles.json` under a scratch `HOME` and
+  exited 0 with no warning. `rigplan render` of it wrote 144 frames of 6 cameras and exited 0, and a
+  frame looked at by eye shows the room, its procedural walls and the board as before. Rigplan's
+  capture tests hold `peakRayTables` to 1 through `Renderer::held()`.
+- **Not run:** MSVC, GCC, a Debug build, CI, and an eyeball of the editor's gui. The Viewport, the
+  camera view and the visibility pane changed in how they reach the renderer, and their
+  `test-rigplan-app` cases pass, but no one has looked.
+
+*(Reshaped again on 2026-12-08: §`lain::render` reshaped again: values built then drawn, and an
+overlay by one rule.)*
+
+## `lain::render` reshaped again: values built then drawn, and an overlay by one rule (built 2026-12-08)
+
+The repo owner, 2026-12-08, reading the 2026-12-07 shape: `DistanceCube` and `RayTable` did not
+explain why they were public; a `Viewport` did little a `View` did not; `storedTexture` was a loose
+function in `renderer.h` defined in `upload.cpp`; adding to a scene was *"throw and forget"*, neither
+a value nor a handle; an `Instance` class beside `Light` and `Material` structs was strange; and
+`Segment` and `Grid` read as debug drawing, which wants *"a proper design rather than a random Enum that
+does magic"*. Discussed first, then decided: a scene is a rebuilt value; every drawn thing is a plain
+struct, and a struct stays light (fields, defaults, `==`, a constructor only where clang forces one);
+an overlay is one rule for every mark. ADR-0028 is amended (*The library's shape*, and *An overlay is
+drawn by one rule*), and CONTEXT.md gains *Overlay* and updates *Render scene*.
+
+### What changed
+
+- **A scene is a value, built and then drawn.** `Scene` keeps `add(Instance)`, `add(Light)` and its
+  setters; `instance(i)` and `removeInstance(i)` are gone. A renderer still tells a scene it drew by
+  `==`, so building one anew each frame costs what changed.
+- **`Instance`, `Light` and `Material` are plain structs in `types.h`.** `instance.h` is gone, and
+  `Instance` is `{mesh, worldFromMesh, materials}`, one material per material of its mesh (its
+  one-material constructor went; a host writes the vector). `Light` lost `Kind`, `point()` and
+  `spot()` for `std::optional<Light::Cone> cone`, and has a constructor, explicit, for clang's
+  `-Wmissing-field-initializers`, as `Material` has.
+- **What is not drawing moved to what it is about.** `Ray` is `math::Ray3d` (`lain/math/ray.h`);
+  `Instance::hit` is `mesh::hit(mesh, worldFromMesh, ray)`; `place()` went; the cube-face arithmetic
+  is `camera::CubeFace` (`cubeface.h`: `cameraFromFace`, `cubeFaceOf`, `inFace`); `storedTexture`
+  is `image::convert(image, format, space)`, its memory case now `test-image-memory`.
+- **`DistanceCube` moved to `lain::rigplan`** (`rigplan/scene`), since only the visibility map reads
+  one, and draws a face through `pinhole(face, pose)`. Its cases moved with it.
+- **`View` is `Pinhole`, `Viewport` is `Display`.** `Display::record(cmd, frame, scene, pinhole,
+  overlay = {})` uploads the scene as `Renderer::render` does (so `setScene`, `setLines` and `setGrid`
+  went); a refused scene records nothing and the frame keeps its last picture. The shared draw step is
+  `detail::SceneBinding`.
+- **`RayTable` stays public and closed**: `build` alone, documented as a type of the host's because a
+  build is slow and can fail, and the host chooses when to pay.
+- **`Overlay`** (`overlay.h`): `line`, `polyline` and `grid`, with `Stroke {colour, width}` and
+  `Grid`. One rule hides every mark (ADR-0028): the scene's distances are drawn first into a
+  single-sample R32F target, and each mark compares its own distance with them in its fragment shader
+  (`shaders/overlay.glsl`), with a slack of the scene's slope across the pixel; a grid's point is its
+  pixel's own, so it has none. Strokes are screen-aligned quads (`strokes.vert`, `strokes.frag`) with
+  analytic anti-aliasing and round ends, cut at the near plane, comparing the segment's point nearest
+  the pixel, worked out from the ends. The first cut interpolated the point across the quad, which
+  reaches past the ends, and the oblique-floor case kept 0.958 of its coverage on both devices; worked
+  out exactly, it keeps 1. `scene.frag` no longer knows a grid, and `lines.vert` / `lines.frag` are gone.
+- **rigplan keeps each instance's owner beside it**: `SceneResult` is `{instances, lights, problems}`,
+  each a `SceneInstance {owner, instance}`, and `scene()` builds the render scene. The editor's
+  cutaway filters the instances rather than removing by index, picking casts through `mesh::hit`, and
+  the overlays are the app's own `OverlayLine`s, which the Viewport strokes `kStrokeWidth` (1.5 px)
+  wide into its `Overlay` with `floorGrid`. The Viewport's scene, ambient and background are set on the
+  render scene it builds when the cutaway changes.
+
+### Verified
+
+On the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on, 2026-12-08:
+
+- Every target builds warning-clean, and `format-check` exits 0.
+- `ctest -j8` passes **1737/1737**, 13 of them skipped as before (the gui smokes without
+  `LAIN_GUI_SMOKE`, and the real-camera fixture). Against the 1735 of 2026-12-07: the display's cases
+  are the overlay's (a stroke in front of, behind and on a surface, on an obliquely seen floor, its
+  width, cut at the near plane), the instance's hit case is the mesh's, the cube-face case is the
+  camera's, and the stored texture's memory case is `image::convert`'s. With `LAIN_GUI_SMOKE=1` the
+  22 gui cases, the windowed smokes among them, pass too.
+- **The acceptance tests**: 8b's grid cases pass on both devices, the floor's worst pixel 0 against
+  a bound of 0.01 over 620 lined pixels on Metal and 684 on the CPU device; the line on an obliquely
+  seen floor keeps all its coverage (1, against the 0.958 of the first cut).
+- **The real binary**: the editor ran 240 frames of `three-poles.json` under a scratch `HOME` and
+  exited 0 with no warning. `rigplan render` of it wrote 144 frames of 6 cameras and exited 0, and a
+  frame looked at by eye shows the room, its procedural walls and the board as before.
+- **Not run:** MSVC, GCC, a Debug build, CI, and an eyeball of the editor's gui. The Viewport now
+  draws its grid and lines through an `Overlay`, and the camera view and the visibility pane build
+  their render scenes anew; their `test-rigplan-app` cases pass, but no one has looked at the
+  Viewport's marks over a scene.
+
+*(Redesigned on 2026-12-09: §`lain::render`: one camera, one target, one verb.)*
+
+## `lain::render`: one camera, one target, one verb (built 2026-12-09)
+
+The repo owner, 2026-12-09, reading the 2026-12-08 shape: free functions taking `detail::RendererState`,
+and `Display` reaching it as a friend, are holes in the type (§Every pImpl and friend, reviewed), and
+`render`, `capture` and `Display::record` looked like one idea differing only by use. They differed in
+three things: the lens, what a pixel holds, and where the picture goes. The repo owner asked why the
+lens was not the camera's, and the pixel and the destination one render target's, passed in. The
+design that answered was adopted as proposed (*"Yes, adopt it"*), and the repo owner added that
+archimedes, being lain's own, can change for it. ADR-0028 is amended (*The library's shape*, the
+capture's tiles, the distance pass) and CONTEXT.md gains *Render camera* and *Render target*.
+
+### What it is now
+
+- **Seven public headers**: `types.h`, `scene.h`, `overlay.h`, `camera.h`, `raytable.h`, `target.h`,
+  `renderer.h`. `display.h` and `pinhole.h` are gone. *(Six since 2026-12-10, `raytable.h` moved into
+  `src/`: §The ray table built by the renderer.)*
+- **`Camera`** is a value: `worldFromCamera`, a `DepthRange`, and a `Lens`, which is
+  `std::variant<Pinhole, std::shared_ptr<const RayTable>>`. It has `image()`, `ray(pixel)` (through a
+  ray table, the blend of the pixel's corner rays a capture draws) and `problems()`. `Pinhole` is
+  `{image, intrinsics}` with `clipFromCamera(depth)`. *(Since 2026-12-10 the second lens is a
+  `ModelLens`, a camera model and its capture settings, and a ray through it is the model's own.)*
+- **`Target(device, kind, size)`** is a picture on the device, of one `Kind`: `Light` (RGBA32F,
+  linear), `Distance` (R32F, one sample) or `Display` (lain's sRGB curve into RGBA8, 4x multisampled
+  where the device allows, opaque). It owns its picture and has `texture()`, `renderTarget()`,
+  `read()` and `problems()`. It is drawn into once a command buffer, since what a drawing reads is
+  written when it is recorded.
+- **`Renderer::record(cmd, target, scene, camera, overlay = {})`** is the one drawing: validate first
+  and record nothing on a refusal; then copy what is new to the device; then record. Refused: a target,
+  scene, camera or overlay with problems; a target not the camera's image size; a ray table into a
+  distance target, or with an overlay; a distance target with an overlay; a tile larger than the
+  device draws. **`render(scene, camera, kind)`** records into a target of its own, submits, waits
+  and reads back, reusing its last target when kind and size match. *(Since 2026-12-10 a tile is
+  lowered to what the device draws instead, and a model whose ray table is refused is refused.)*
+- **`Scene` and `Overlay` are plain structs**: `Scene {instances, lights, ambient, background}`,
+  `Overlay {strokes, grids}`, and a `Stroke` is `{from, to, colour, width}`.
+- **`RayTable` is public and read-only**, built by `RayTable::build` into a `shared_ptr<const
+  RayTable>`: its model, settings and interpolation error, its faces (`RayTable::Face`: `axis()`,
+  `nearScale()`, `size()`, `texel`, `camera(...)`) and tiles (`RayTable::Tile`, `accepts`),
+  `direction`, `faceOf` and `cube()`. `detail::RayTableData` and `src/face.h` are gone, and the
+  library's tests read a table through its interface, with no `../src` on their include path.
+  *(Undone 2026-12-10: the table is the renderer's own, `detail::RayTable` in `src/raytable.h`, and
+  two of the library's test files read it through `../src`.)*
+- **Its insides are classes that own their state.** `Renderer::State` and `Target::State` are nested
+  and private, and no function outside their class takes one. Behind the renderer are an
+  `AssetCache` (the device copies, and the last four scenes drawn), three programs (`SceneProgram`,
+  `MarkProgram`, `CaptureProgram`: the pipelines and their layouts) and three bindings a target
+  (`SceneBinding`: the cameras' frame constants and the scene's sets; `MarkBinding`: the overlay's
+  distances; `CaptureBinding`: the intermediate image and the sums). The bindings live in a map keyed
+  by the target, each holding a `weak_ptr` to it, and a binding whose target is gone is pruned at the
+  next recording. render has no friend.
+- **The shaders read a view by index.** Frame constants are an array in a storage buffer (`Frames`),
+  objects another (`Objects`), and a push constant `{view, object}` picks one of each a draw, so a
+  scene's descriptor sets are the same for every view and every tile. The remap (`capture.comp`) is
+  pushed its tile and adds into a band's sums; `resolve.vert` / `resolve.frag` draw a band's rows into
+  the target, each pixel its sum over s x s, encoded and opaque for a display.
+- **A capture is one command buffer and one submission**: each tile drawn into the target's
+  intermediate image through its own entry of the frame constants, then remapped band by band; one
+  barrier; then the resolve. The sums are zeroed on the host when they are bound, since a storage
+  buffer is host-visible. *(Until today each tile was its own waited submission, since the next tile
+  rewrote the constants both read: §A capture's tile in one submission.)*
+
+### archimedes: push constants
+
+`PipelineConfig::pushConstantBytes` (the vertex and fragment stages), `ComputePipelineConfig
+{pushConstantBytes}`, `CommandBuffer::pushConstants(pipeline, data, bytes)` and
+`DeviceLimits::maxPushConstantsSize`, with cases in `test_pipeline.cpp`, `test_compute.cpp`,
+`test_recording_errors.cpp` and `test_device.cpp`, and its own WORK.md and docs updated. render pushes
+8 bytes to the scene's and the overlay's pipelines, 4 to the remap and 24 to the resolve, inside the
+128 every device allows. It is uncommitted, on archimedes' `feature/push-constants`, after `17e7492`,
+and lain's pin moves to it when it is committed. As with `17e7492` (§The three archimedes changes
+combined), that branch must reach archimedes' remote before lain's commit does, merged into `develop`
+with a merge commit.
+
+### Consumers ported
+
+- **rigplan**: `DistanceCube::camera(face, pose, depth)` replaces `pinhole()`; a capture draws
+  `render(scene, Camera(pose, table))`; the camera plugin's capture test likewise.
+- **The editor**: the Viewport keeps a display target per frame in flight, made again when its size
+  changes and replacing the frame's last only once recorded into, so a refusal leaves the last
+  picture. The camera view captures through `render(scene, Camera(pose, table))` and keeps its table
+  by `shared_ptr<const>`. The visibility schedule draws each face's camera into a distance target.
+  The gizmo, orbit and picking read the pinhole from the camera's lens.
+- `lain::gui`'s comments name a target per frame in flight rather than a `Display`.
+
+### Decided while building
+
+- **One `Target::Kind` of three values**, rather than a pixel setting and a storage setting: display
+  is the only kind encoded and distance the only one that is not light, so two settings would admit
+  pairs nothing draws.
+- **A target is passed as `shared_ptr<const Target>`**, so the renderer can hold its bindings keyed
+  weakly and let go of them once it is gone.
+- **A capture's intermediate image and sums are the target's**, so two captures in one command buffer
+  keep apart (a case checks they match byte for byte when drawn alone). A target that captures holds a
+  tile's RGBA32F intermediate, up to 256 MiB at the default tile side.
+- **The resolve is a fragment pass**, not a compute one, since a display target is multisampled and
+  every drawing into a target is a render pass.
+
+### Verified
+
+On the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on, 2026-12-09:
+
+- Every target builds warning-clean, and `format-check` exits 0 over 968 files.
+- `ctest -j8` passes **1741/1741**, 13 of them skipped as before (the gui smokes without
+  `LAIN_GUI_SMOKE`, and the real-camera fixture). render's 61 cases include `test_camera.cpp`'s
+  (the pinhole's cases, and a ray table's camera ray), `test_record.cpp`'s (the display's cases, and
+  new ones: several targets in one command buffer, what each kind holds, ten refusals, an overlay only
+  where it is recorded) and two captures in one command buffer. With `LAIN_GUI_SMOKE=1` the app, gui,
+  flowview and rigplan cases, 423 of them, pass, one skipped (the targetless backend this build lacks).
+- **archimedes**, standalone, in a fresh build: warning-clean, `ctest` **106/106** with the three
+  validation cases skipped (no layer installed), `format-check` exits 0.
+- **The real binary**: the editor ran 240 frames of `three-poles.json` under a scratch `HOME` and
+  exited 0 with no warning. `rigplan render` of it wrote 144 frames of 6 cameras and exited 0, 0.7 s of
+  it capturing (1.0 s on 2026-12-05, one run each: a measurement, not a check), and a frame looked at
+  by eye shows the room, its procedural walls and the board as before.
+- **Looked at, in the running editor** (through a scratch app bundle around the binary, so the
+  screen could be read): the Viewport draws the room as a dollhouse, its floor grid on the floor, and
+  the frustums, light marks and the selected camera's gizmo over the scene; the camera view shows
+  `left-high`'s capture at 1/2, the board and the walls; the visibility pane draws its floor map.
+- **Not run:** MSVC, GCC, a Debug build, CI, and lain's suite under the validation layer.
+
+## The ray table built by the renderer (built 2026-12-10)
+
+The repo owner, 2026-12-10, on the 2026-12-09 shape, where a host built a model's `RayTable` and put
+it in a camera's lens: the table is an optimisation of drawing through a camera model, of no use
+outside render, so it belongs with the renderer's device copies, like the asset cache's. Asked to,
+the table moved there (*"Yes, move the ray table into the asset cache"*). ADR-0028 is amended (*The
+ray table is the renderer's*, and the tile side), and CONTEXT.md's *Ray table* and *Render camera*
+say who builds it.
+
+### What it is now
+
+- **`ModelLens {model, settings}`** is a camera's second lens: a `shared_ptr<const
+  camera::CameraModel>` and the `CaptureSettings` it is captured at, with a constructor (clang's
+  `-Wmissing-field-initializers` trips on `{model}`). A model is keyed by its pointer, as a mesh is, so
+  a host keeps one while it is unchanged rather than making an equal one, which would be built again.
+  `CaptureSettings` gains `==`.
+- **`Camera::ray` through a model is `camera::unproject`**, the model's own ray rather than the
+  table's blend of corner rays, and a pixel with no ray points along the camera's axis.
+  `Camera::problems` says a model is missing, and what is wrong with the settings (`captureProblems`
+  in `src/checks.h`, which the table's build shares).
+- **`Renderer::ready(camera)`** answers without waiting: a pinhole always, and a model once its table
+  is built or refused; until then it starts the build on the task pool, if it had not started. For a
+  frame loop, which must not wait on the pool, where a wait can take up a queued bake.
+  **`Renderer::prepare(camera)`** waits, and returns why the camera cannot be drawn: its own
+  problems, or the table refused. `record` and `render` wait for a table themselves, and `render`
+  prepares before it allocates a target, so a refusal allocates none.
+- **`Renderer::maxTileSide()` is gone.** The asset cache lowers a lens's tile side to what the device
+  draws when it builds the table, so nothing refuses a table for its tiles, and no host clamps.
+- **The asset cache keeps a list of entries**, one a model and settings: the model's `weak_ptr` and
+  address, the settings as asked, the build's `task::Handle` while it runs, then the table or its
+  refusal, and the device copy once drawn. A refusal is kept while the model is held, so a model that
+  cannot be drawn is not built again each time it is asked about. An entry whose model is gone goes
+  when the next entry is made or copied, once its build has finished, and the cache's destructor waits
+  for a build still running. `DeviceRayTable` holds its `RayTable`, whose faces and tiles a capture's
+  views are made from. `held().rayTables` counts the device copies.
+- **`RayTable`** is `detail::RayTable` in `src/raytable.h`, unchanged inside.
+
+### Consumers ported
+
+- **rigplan's capture** prepares each camera once before writing anything, its model dropped
+  straight after, so the table goes when the next is built; then renders camera by camera through one
+  `Camera` a camera, whose model it holds while that camera renders. `peakRayTables` stays 1.
+- **The camera view** keeps its model at the step as a `shared_ptr`, replaced only when `sameModel`
+  says it changed, and a `ModelLens` it last asked for, never replaced during a gesture. Each update
+  asks `ready` and captures once it is true; meanwhile the last picture stays and the pane says it is
+  building. `collectTable`, the pane's own build handle and its refused-model bookkeeping are gone: the
+  renderer keeps a refusal while the pane keeps the model, and the refusal is shown as the capture's.
+  `release()` no longer waits; the renderer does when it goes, with the pane.
+- **The look-through's step case** asks a renderer's `prepare` instead of building tables, so it is a
+  `[gpu]` case, and `test-rigplan-app` stages the Vulkan runtime for it.
+- **The camera plugin's capture test** draws through `ModelLens`.
+- **rigplan's capture refusal of a camera whose table cannot be built** leaves the device-free refusal
+  case for a `[gpu]` case of its own, since only a renderer builds a table now; with no device, a
+  capture is refused for that before any camera is asked about.
+
+### Tests
+
+- render's `test_raytable.cpp` and `test_capture.cpp` read the table through `../src`:
+  `test_capture.cpp`'s expected pictures are a table's own rays, built from the model and settings the
+  renderer builds its own from.
+- New: a model's table built once for every camera through it at one setting, another setting another
+  table, and both let go once the model is; a refused model is ready, and says the same reasons from
+  `prepare` and from `render`, copying nothing; the record refusals gain a refused model; a camera's
+  ray through a model lands back on its pixel through `camera::project`; each settings problem said
+  once by `Camera::problems`. The device-limit case now asks the asset cache for a table its settings
+  allow four times the device's tile, and finds it tiled within the device.
+
+### Verified
+
+On the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on, 2026-12-10:
+
+- Every target builds warning-clean, and `format-check` exits 0.
+- `ctest -j8` passes **1744/1744**, 13 of them skipped as before; render's cases are 63. With
+  `LAIN_GUI_SMOKE=1` the app, gui, flowview and rigplan cases pass, one skipped (the targetless
+  backend this build lacks). A sabotage proves the sharing case: with the cache never letting a table
+  go, it held 3, not 1.
+- **The real binary**: `rigplan render` of `three-poles.json` wrote 144 frames of 6 cameras and exited
+  0, 0.7 s of it capturing, and a frame looked at by eye shows the room, its walls and the board as
+  before. The editor ran 240 frames of it and exited 0 with no warning, but with no camera selected
+  (a selection is not saved), so the camera view's new path did not run.
+- **Looked at, in the running editor, 2026-12-14** (through a scratch app bundle around the binary, on
+  a scratch copy of `three-poles.json`, which came out unchanged): selecting `left-high` shows its
+  capture at 1/2, the room's spotted walls and the board, built before the first screenshot so the
+  building note was not seen. Switching it to the realised model, another model, built another table
+  and moved the board a little, as the plan's draws do. `left-low` shows the board in the spot against
+  the dark of the room above the lit wall, as the capture command's own frame of that camera does. No
+  warning in the log.
+- **A lens dragged in the Inspector**, looked at 2026-12-14 with the mouse held: `4mm`'s focal length
+  dragged from 4.00 to 5.01 and then 5.76 mm, and through both the camera view kept `left-high`'s
+  4 mm picture, so nothing was built mid-drag. Released, it showed the 5.76 mm picture, the board
+  clearly larger, already 0.15 s later: one table, built where the drag ended. The edit was not
+  saved, and the log holds no warning.
+- **Not run:** MSVC, GCC, a Debug build, CI.
+
+## Every pImpl and friend, reviewed (owed, raised 2026-12-09)
+
+The repo owner's rule, from the review of the reshape above: **code that passes a pImpl's insides
+around is a hole in its type, and a friend class is the same hole.** A pImpl is a class's own state;
+when free functions in other files take it as a parameter, or another class reaches into it, the class
+has no interface of its own there, only a struct with a privacy flag. A friend is allowed where no
+better path exists, and the review says which path was looked for. It came up because `lain::render`
+had both: `detail::RendererState` taken by free functions in upload.cpp, draw.cpp and display.cpp,
+`Display` reaching it as `Renderer`'s friend, `Renderer` reading a `RayTable` as its friend, and
+`Display` reading an `Overlay` as its friend. Render is being redesigned first; the rest waits on it.
+*(Render done 2026-12-09: its state is `Renderer::State` and `Target::State`, nested and handed to
+nothing, its work is split into classes with interfaces of their own, and it grants no friend.
+§`lain::render`: one camera, one target, one verb.)*
+
+What the review covers, as of 2026-12-09:
+
+- **pImpls:** `app::Application::impl`, `app::Window::impl` and `gui::Context::impl`. *(Render's
+  three, `Renderer`, `Display` and `RayTable`, went on 2026-12-09.)*
+- **Friend classes** (the class that grants ← the classes it lets in): `app::Window` ← `Application`
+  (its parent-factory); `string::Dictionary` ← `Pattern`; `gui::Texture` and `gui::FrameTexture` ←
+  `Context`; in `flow`, `NodeEvaluation` ← `Evaluation`, `Scheduler`; `Evaluation` ←
+  `NodeEvaluation`, `Scheduler`, `PublishedEvaluation`, `StaleClosure`, `NodeRecord`; `NodeRecord` ←
+  `Scheduler`, `PublishedEvaluation`; `Port` and `Param` ← `Node`; `Node` ← `Graph`; `RunControl` ←
+  `Scheduler`. *(Render's three went on 2026-12-09.)*
+- **Hidden-friend operators** (`core::Uuid`, `Uri`, `Sha256Digest`, `flow`'s id types) grant no class
+  access and are a spelling of a comparison, which CLAUDE.md lets stand either way; the review says
+  whether they are in its scope.
+
 ## Outstanding work — one index
 
 Every deferred item, known defect and standing refusal in this file, in one place. It exists because
@@ -21867,22 +22267,17 @@ M12 §Not in this milestone.)*
   sequence), and **keyboard-search add**. *(ADR-0005.)*
 - **The non-encoding swapchain** — designed, dormant on MoltenVK; an archimedes change for when a
   target surface actually forces sRGB. *(ADR-0002.)*
-- **Two archimedes changes the capture pass worked around** (decided 2026-10-24: not in M15 slice 4;
-  **both built 2026-12-05**, and one wait a tile left, which is lain's own):
-  1. **Device-limit queries: built 2026-12-05** (§Capture tiles bounded by the device). archimedes
-     reports `DeviceLimits`, `Renderer::maxTileSide()` is the largest tile the device draws, and
-     `upload` refuses a larger one. A tile stays 4096 a side by default (the repo owner, 2026-12-05),
-     and a host may ask for more, up to what its device draws. A band stays at 2^27 bytes, since a
-     wider one measured no faster, and the per-stage storage-image count is not needed: a capture
-     binds one, of the four every device allows.
-  2. **Built 2026-12-05: a `Sampled` finish and a `transitionImage` that name the shader stages
-     reading them** (`RenderTargetConfig::sampledBy`, and `stages`). A capture finishes its tile's
-     target for compute, samples it, and draws and remaps each tile in one waited submission, where it
-     took two. **Left, and lain's own: one wait a tile**, since the next tile rewrites the frame and
-     tile constants both read. One submission a capture needs those per tile, with scene descriptor
-     sets per tile and material made again whenever the scene is, and grows with the tile count; every
-     camera of the example rig plans is one tile. **Trigger:** a capture of many tiles measurably
-     slowed by its waits. *(§A capture's tile in one submission; M15 §Slice 4 planned; ADR-0028.)*
+- **The editor's panes share no renderer.** The Viewport, the camera view and the visibility pane
+  each own a `Renderer`, which holds its own copies, so a plan's meshes are on the device up to three
+  times and its textures twice (the visibility pane's static scene has none). Since 2026-12-07 one
+  renderer would hold one copy of each for all three, since it keeps a copy while any scene names its
+  source, and its last four scenes cover the three panes'; since 2026-12-09 it keeps what it needs to
+  draw per target, so sharing one is only the app's to arrange. **Trigger:** device memory short with the
+  panes open, or a fourth pane that draws the plan. *(§`lain::render` as classes that answer for
+  themselves.)*
+- **An overlay's hidden marks drawn dimmed**, rather than not at all: a `Stroke` field, discussed on
+  2026-12-08 and not built. **Trigger:** a designer needing to see a frustum or a path behind a wall.
+  *(§`lain::render` reshaped again; ADR-0028, *An overlay is drawn by one rule*.)*
 - **MSAA in a capture's face pass.** Without it a silhouette is placed to ±0.5 / m camera px; a texture
   feature such as a board is not affected. Per-format multisample support needs checking first, since
   archimedes clamps the sample count per device. **Trigger:** a measurement that needs silhouettes
@@ -22030,6 +22425,12 @@ generic `Measurement<T>` without a second caller; runtime-defined distortion-mod
 SuiteSparse-enabled Ceres; capture manifests and capture datasets (which M10 handed to M9, and the M9
 review of 2026-10-20 moved after it), with clock-domain identity and timestamp grouping.
 *(M9 §Not in this milestone; M10 §Not in this milestone.)*
+
+### Owed — design reviews
+
+- **Every pImpl and friend in lain's own code**, against the repo owner's rule that passing a pImpl's
+  insides around, or reaching them as a friend, is a hole in the type. `lain::render` went first,
+  2026-12-09; the rest is owed. *(§Every pImpl and friend, reviewed.)*
 
 ### Known defects, each owed its own commit
 

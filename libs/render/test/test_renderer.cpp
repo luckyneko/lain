@@ -26,28 +26,18 @@ using namespace lain::render;
 	Renderer name(*device);                   \
 	REQUIRE(name.problems().empty())
 
-static image::Image draw(Renderer& renderer, const Scene& scene, const View& view)
+static image::Image draw(Renderer& renderer, const Scene& scene, const Camera& view)
 {
-	UploadResult uploaded = renderer.upload(scene);
-	REQUIRE(uploaded.problems.empty());
-	REQUIRE(uploaded.scene);
-	RenderResult drawn = renderer.render(*uploaded.scene, view);
+	RenderResult drawn = renderer.render(scene, view);
 	REQUIRE(drawn.problems.empty());
 	REQUIRE(drawn.image.valid());
 	return std::move(drawn.image);
 }
 
-static Material plain(image::ColorRGBf diffuse)
-{
-	Material material;
-	material.diffuse = diffuse;
-	return material;
-}
-
 // The point a pixel's centre sees on the plane Z = depth, for a camera at rest.
-static math::Vec3d onPlane(const View& view, int x, int y, double depth)
+static math::Vec3d onPlane(const Camera& view, int x, int y, double depth)
 {
-	const camera::Intrinsics& k = view.intrinsics;
+	const camera::Intrinsics& k = testing::pinholeOf(view).intrinsics;
 	return math::Vec3d{(x - k.cx) / k.fx, (y - k.cy) / k.fy, 1.0} * depth;
 }
 
@@ -62,17 +52,15 @@ TEST_CASE("a surface covers exactly the pixel centres its projected outline encl
 
 	// A tilted, stretched square off the axis, so its outline is a general quadrilateral, seen
 	// through a pinhole whose principal point is not the image's centre.
-	Scene scene;
-	scene.meshes = {testing::square()};
-	scene.materials = {plain({1.0f, 1.0f, 1.0f})};
 	math::Mat4d placement = math::translate(math::Mat4d{1.0}, math::Vec3d{0.1, -0.05, 3.0});
 	placement = math::rotate(placement, 0.4, math::Vec3d{0.0, 1.0, 0.0});
 	placement = math::rotate(placement, -0.3, math::Vec3d{1.0, 0.0, 0.0});
 	placement = math::scale(placement, math::Vec3d{0.8, 0.6, 1.0});
-	scene.instances = {Instance{0, placement, {0}}};
+	Scene scene;
+	scene.instances.push_back(Instance{testing::square(), placement, {Material{{1.0f, 1.0f, 1.0f}}}});
 	scene.ambient = {0.5f, 0.5f, 0.5f};
 	scene.background = {0.1f, 0.2f, 0.3f};
-	const View view = testing::view(96, 72, 80, 47.3, 35.6);
+	const Camera view = testing::pinhole(96, 72, 80, 47.3, 35.6);
 
 	const image::Image picture = draw(renderer, scene, view);
 	REQUIRE(picture.width() == 96);
@@ -81,7 +69,7 @@ TEST_CASE("a surface covers exactly the pixel centres its projected outline encl
 	// The outline lain's projection gives the corners. A pixel's centre is covered when it lies inside;
 	// those within a thousandth of a pixel of an edge are left out, since a rasteriser's tie rule and
 	// float arithmetic decide them.
-	const camera::CameraModel model = testing::pinholeOf(view);
+	const camera::CameraModel model = testing::modelOf(view);
 	std::array<math::Vec2d, 4> outline;
 	const std::array<math::Vec3d, 4> corners = testing::squareCorners();
 	for (std::size_t c = 0; c < 4; ++c)
@@ -132,17 +120,16 @@ TEST_CASE("a nearer surface hides a farther one whichever is drawn first", "[ren
 {
 	REQUIRE_RENDERER(renderer);
 
-	Scene scene;
-	scene.meshes = {testing::square()};
-	scene.materials = {plain({1.0f, 0.0f, 0.0f}), plain({0.0f, 1.0f, 0.0f})};
-	scene.ambient = {1.0f, 1.0f, 1.0f};
-	const Instance nearer{0, math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 2.0}), math::Vec3d{0.5}), {0}};
-	const Instance farther{0, math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 4.0}), math::Vec3d{3.0}), {1}};
-	const View view = testing::view(64, 64, 64, 31.5, 31.5);
+	const Instance nearer{testing::square(), math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 2.0}), math::Vec3d{0.5}), {Material{{1.0f, 0.0f, 0.0f}}}};
+	const Instance farther{testing::square(), math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 4.0}), math::Vec3d{3.0}), {Material{{0.0f, 1.0f, 0.0f}}}};
+	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
 
 	for (const std::vector<Instance>& order : {std::vector<Instance>{nearer, farther}, std::vector<Instance>{farther, nearer}})
 	{
-		scene.instances = order;
+		Scene scene;
+		scene.ambient = {1.0f, 1.0f, 1.0f};
+		for (const Instance& instance : order)
+			scene.instances.push_back(instance);
 		const image::Image picture = draw(renderer, scene, view);
 		const image::ColorRGBAf centre = testing::pixel(picture, 32, 32);
 		CHECK(centre.r == 1.0f);
@@ -161,21 +148,20 @@ TEST_CASE("a surface reaching into the camera's own plane hides nothing in front
 	// for a camera mounted flush on it, and a red square standing on the floor 3 m ahead. The CPU device
 	// drew the floor over the square wherever the edge came within about 1e-5 of the floor's width of
 	// the plane, until offPlane (shaders/frame.glsl) moved such vertices off it.
-	const View view = testing::view(128, 128, 96, 63.5, 63.5);
+	const Camera view = testing::pinhole(128, 128, 96, 63.5, 63.5);
 	for (const double width : {10.0, 40.0})
 	{
 		for (const double edge : {0.0, 1e-6, -1e-6, 1e-4, -1e-4, 3e-4})
 		{
 			INFO("a floor " << 2 * width << " m wide, its near edge " << edge << " m from the camera's plane");
-			Scene scene;
-			scene.meshes = {testing::square()};
-			scene.materials = {plain({0.5f, 0.5f, 0.5f}), plain({1.0f, 0.0f, 0.0f})};
 			const double half = (20.0 - edge) / 2;
 			math::Mat4d floor = math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.55, edge + half});
 			floor = math::rotate(floor, 3.14159265358979323846 / 2, math::Vec3d{1.0, 0.0, 0.0});
 			floor = math::scale(floor, math::Vec3d{width, half, 1.0});
 			const math::Mat4d square = math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.3, 3.0}), math::Vec3d{0.3});
-			scene.instances = {Instance{0, floor, {0}}, Instance{0, square, {1}}};
+			Scene scene;
+			scene.instances.push_back(Instance{testing::square(), floor, {Material{{0.5f, 0.5f, 0.5f}}}});
+			scene.instances.push_back(Instance{testing::square(), square, {Material{{1.0f, 0.0f, 0.0f}}}});
 			scene.ambient = {1.0f, 1.0f, 1.0f};
 			const image::Image picture = draw(renderer, scene, view);
 			const image::ColorRGBAf ahead = testing::pixel(picture, 64, 72); // the square's middle
@@ -192,11 +178,8 @@ TEST_CASE("a surface is lit as the inverse square and the angle of incidence say
 
 	const double depth = 2.0;
 	const image::ColorRGBf albedo{0.6f, 0.5f, 0.4f};
-	Light light;
-	light.position = {0.5, -0.4, 1.0};
-	light.colour = {1.0f, 0.8f, 0.6f};
-	light.intensity = 3;
-	const View view = testing::view(64, 48, 40, 31.5, 23.5);
+	const Light light = Light({0.5, -0.4, 1.0}, {1.0f, 0.8f, 0.6f}, 3);
+	const Camera view = testing::pinhole(64, 48, 40, 31.5, 23.5);
 
 	// The light a pixel's centre should receive from the plane Z = depth facing the camera, from a
 	// light at `at`.
@@ -225,35 +208,31 @@ TEST_CASE("a surface is lit as the inverse square and the angle of incidence say
 		return worst;
 	};
 
-	Scene scene;
-	scene.materials = {plain(albedo)};
-	scene.lights = {light};
+	// The plane, a square of `mesh` filling the view, lit by `by` alone.
 	const math::Mat4d placement = math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, depth}), math::Vec3d{4.0});
+	auto litPlane = [&](std::shared_ptr<const mesh::Mesh> mesh, const Light& by)
+	{
+		Scene scene;
+		scene.instances.push_back(Instance{std::move(mesh), placement, {Material{albedo}}});
+		scene.lights.push_back(by);
+		return draw(renderer, scene, view);
+	};
 
 	SECTION("with the mesh's own normals")
 	{
-		scene.meshes = {testing::square()};
-		scene.instances = {Instance{0, placement, {0}}};
-		CHECK(compare(draw(renderer, scene, view), light.position) < 1e-4);
+		CHECK(compare(litPlane(testing::square(), light), light.position) < 1e-4);
 	}
 	SECTION("by the face's own normal, when the mesh gives none")
 	{
-		scene.meshes = {testing::square(false)};
-		scene.instances = {Instance{0, placement, {0}}};
-		CHECK(compare(draw(renderer, scene, view), light.position) < 1e-4);
+		CHECK(compare(litPlane(testing::square(false), light), light.position) < 1e-4);
 	}
 	SECTION("from the side the camera sees, when its normals face away")
 	{
-		scene.meshes = {testing::square(true, 1, {0.0f, 0.0f, 1.0f})};
-		scene.instances = {Instance{0, placement, {0}}};
-		CHECK(compare(draw(renderer, scene, view), light.position) < 1e-4);
+		CHECK(compare(litPlane(testing::square(true, 1, {0.0f, 0.0f, 1.0f}), light), light.position) < 1e-4);
 	}
 	SECTION("not at all, by a light behind it")
 	{
-		scene.meshes = {testing::square()};
-		scene.instances = {Instance{0, placement, {0}}};
-		scene.lights[0].position = {0.0, 0.0, 3.0};
-		const image::Image picture = draw(renderer, scene, view);
+		const image::Image picture = litPlane(testing::square(), Light({0.0, 0.0, 3.0}, light.colour, light.intensity));
 		for (int y = 0; y < 48; y += 7)
 		{
 			for (int x = 0; x < 64; x += 7)
@@ -267,23 +246,16 @@ TEST_CASE("a spot lights its cone, and its highlight is Blinn-Phong's", "[render
 	REQUIRE_RENDERER(renderer);
 
 	const double depth = 2.0;
-	const View view = testing::view(96, 96, 60, 47.5, 47.5);
-	Light spot;
-	spot.kind = LightKind::Spot;
-	spot.position = {0.0, 0.0, 0.0};
-	spot.direction = {0.0, 0.0, 3.0}; // not unit length: the renderer normalises it
-	spot.intensity = 2;
-	spot.innerConeDegrees = 10;
-	spot.outerConeDegrees = 20;
+	const Camera view = testing::pinhole(96, 96, 60, 47.5, 47.5);
+	// Its direction not unit length: the renderer normalises it.
+	const Light spot = Light({0.0, 0.0, 0.0}, {1.0f, 1.0f, 1.0f}, 2, Light::Cone{{0.0, 0.0, 3.0}, 10, 20});
 
+	Material shiny({0.5f, 0.5f, 0.5f});
+	shiny.specular = {0.25f, 0.25f, 0.25f};
+	shiny.shininess = 20;
 	Scene scene;
-	scene.meshes = {testing::square()};
-	Material material = plain({0.5f, 0.5f, 0.5f});
-	material.specular = {0.25f, 0.25f, 0.25f};
-	material.shininess = 20;
-	scene.materials = {material};
-	scene.instances = {Instance{0, math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, depth}), math::Vec3d{4.0}), {0}}};
-	scene.lights = {spot};
+	scene.instances.push_back(Instance{testing::square(), math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, depth}), math::Vec3d{4.0}), {shiny}});
+	scene.lights.push_back(spot);
 	const image::Image picture = draw(renderer, scene, view);
 
 	const double cosInner = std::cos(10 * 3.14159265358979323846 / 180);
@@ -340,21 +312,20 @@ TEST_CASE("a texture is sampled where the mesh's coordinates say, in linear ligh
 	}
 	const double decoded = 0.2158605;
 
-	Scene scene;
-	scene.textures = {texture};
-	Material material = plain({1.0f, 1.0f, 1.0f});
-	material.texture = 0;
-	scene.materials = {material};
-	scene.ambient = {1.0f, 1.0f, 1.0f};
-	// The square fills the middle of the view: 2 m across at 2 m through f = 32 is 32 px.
-	const math::Mat4d placement = math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 2.0});
-	const View view = testing::view(64, 64, 32, 31.5, 31.5);
+	// A square of `mesh` textured with `picture`, filling the middle of the view: 2 m across at 2 m
+	// through f = 32 is 32 px.
+	const Camera view = testing::pinhole(64, 64, 32, 31.5, 31.5);
+	auto textured = [&](std::shared_ptr<const mesh::Mesh> mesh, std::shared_ptr<const image::Image> picture)
+	{
+		Scene scene;
+		scene.instances.push_back(Instance{std::move(mesh), math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 2.0}), {Material{{1.0f, 1.0f, 1.0f}, std::move(picture)}}});
+		scene.ambient = {1.0f, 1.0f, 1.0f};
+		return draw(renderer, scene, view);
+	};
 
 	SECTION("upright, its top-left block at the top left")
 	{
-		scene.meshes = {testing::square()};
-		scene.instances = {Instance{0, placement, {0}}};
-		const image::Image picture = draw(renderer, scene, view);
+		const image::Image picture = textured(testing::square(), texture);
 		// Each block's middle is 8 px into its quarter of the square, which spans pixels 16 to 47.
 		const image::ColorRGBAf topLeft = testing::pixel(picture, 23, 23);
 		const image::ColorRGBAf topRight = testing::pixel(picture, 40, 23);
@@ -371,9 +342,7 @@ TEST_CASE("a texture is sampled where the mesh's coordinates say, in linear ligh
 	}
 	SECTION("repeated where its coordinates run past 1")
 	{
-		scene.meshes = {testing::square(true, 2)};
-		scene.instances = {Instance{0, placement, {0}}};
-		const image::Image picture = draw(renderer, scene, view);
+		const image::Image picture = textured(testing::square(true, 2), texture);
 		// Twice across, so each block is 4 px: the top-left block of the bottom-right repeat sits at 34.
 		const image::ColorRGBAf first = testing::pixel(picture, 18, 18);
 		const image::ColorRGBAf repeat = testing::pixel(picture, 34, 34);
@@ -386,147 +355,67 @@ TEST_CASE("a texture is sampled where the mesh's coordinates say, in linear ligh
 		auto grey = std::make_shared<image::Image>(4, 4, image::PixelFormat::Gray32F, image::ColorSpace::Linear);
 		float* values = reinterpret_cast<float*>(grey->data());
 		std::fill(values, values + 16, 0.3f);
-		scene.textures = {grey};
-		scene.meshes = {testing::square()};
-		scene.instances = {Instance{0, placement, {0}}};
-		const image::Image picture = draw(renderer, scene, view);
+		const image::Image picture = textured(testing::square(), grey);
 		const image::ColorRGBAf p = testing::pixel(picture, 31, 31);
 		CHECK(std::abs(p.r - 0.3) < 0.004); // half an 8-bit sRGB step near 0.3
 		CHECK(p.r == p.g);
 		CHECK(p.g == p.b);
 	}
-	SECTION("converted ahead (storedTexture), it draws exactly what it draws converted by the upload")
+	SECTION("converted ahead (image::convert), it draws exactly what it draws converted by the upload")
 	{
 		// A ramp, so each block is its own code and a conversion that differed would show somewhere.
 		auto ramp = std::make_shared<image::Image>(4, 4, image::PixelFormat::Gray32F, image::ColorSpace::Linear);
 		float* values = reinterpret_cast<float*>(ramp->data());
 		for (int i = 0; i < 16; ++i)
 			values[i] = float(i) / 15.0f;
-		const auto ahead = std::make_shared<const image::Image>(storedTexture(*ramp));
+		const auto ahead = std::make_shared<const image::Image>(image::convert(*ramp, image::PixelFormat::RGBA8, image::ColorSpace::sRGB));
 		REQUIRE(ahead->pixelFormat() == image::PixelFormat::RGBA8);
 		REQUIRE(ahead->colorSpace() == image::ColorSpace::sRGB);
-		scene.meshes = {testing::square()};
-		scene.instances = {Instance{0, placement, {0}}};
-		scene.textures = {ramp};
-		const image::Image byUpload = draw(renderer, scene, view);
-		scene.textures = {ahead};
-		const image::Image converted = draw(renderer, scene, view);
+		const image::Image byUpload = textured(testing::square(), ramp);
+		const image::Image converted = textured(testing::square(), ahead);
 		REQUIRE(converted.byteSize() == byUpload.byteSize());
 		CHECK(std::memcmp(converted.data(), byUpload.data(), byUpload.byteSize()) == 0);
-	}
-}
-
-TEST_CASE("a stored texture is 8-bit sRGB, and one that states no colour space has none", "[render]")
-{
-	image::Image linear(2, 2, image::PixelFormat::RGB16, image::ColorSpace::Linear);
-	const image::Image stored = storedTexture(linear);
-	CHECK(stored.pixelFormat() == image::PixelFormat::RGBA8);
-	CHECK(stored.colorSpace() == image::ColorSpace::sRGB);
-	CHECK(stored.width() == 2);
-	// Already stored, it comes back as it is.
-	const image::Image again = storedTexture(stored);
-	REQUIRE(again.byteSize() == stored.byteSize());
-	CHECK(std::memcmp(again.data(), stored.data(), stored.byteSize()) == 0);
-
-	const image::Image untagged(2, 2, image::PixelFormat::Gray8, image::ColorSpace::Unspecified);
-	CHECK_FALSE(storedTexture(untagged).valid());
-}
-
-// An image of `format` whose every sample differs from its neighbours: bytes for the integer formats,
-// and for the float ones values from 0 to a little past 1, so the curve is asked of all of them.
-static image::Image patterned(image::PixelFormat format, image::ColorSpace space)
-{
-	image::Image img(37, 23, format, space);
-	const image::PixelFormatDescriptor d = image::formatDescriptor(format);
-	const std::size_t samples = img.byteSize() / d.bytesPerChannel();
-	for (std::size_t i = 0; i < samples; ++i)
-	{
-		const std::uint32_t v = std::uint32_t(i * 2654435761u);
-		if (d.channelType == image::ChannelType::F32)
-		{
-			const float f = float(v % 1100u) / 1000.0f;
-			std::memcpy(img.data() + i * 4, &f, 4);
-		}
-		else if (d.bytesPerChannel() == 2)
-		{
-			const std::uint16_t h = std::uint16_t(v >> 7);
-			std::memcpy(img.data() + i * 2, &h, 2);
-		}
-		else
-			img.data()[i] = std::uint8_t(v >> 11);
-	}
-	return img;
-}
-
-TEST_CASE("a texture is stored texel for texel as when it was widened to RGBA first", "[render]")
-{
-	// Its curve is now undone in its own channels rather than in RGBA32F's, which costs a quarter of the
-	// memory for a grey bake; nothing it stores may move.
-	using image::PixelFormat;
-	for (const PixelFormat format : {PixelFormat::Gray8, PixelFormat::Gray16, PixelFormat::Gray32F, PixelFormat::GrayAlpha8,
-									 PixelFormat::GrayAlpha16, PixelFormat::GrayAlpha32F, PixelFormat::RGB8, PixelFormat::RGB16,
-									 PixelFormat::RGB32F, PixelFormat::RGBA8, PixelFormat::RGBA16, PixelFormat::RGBA32F})
-	{
-		for (const image::ColorSpace space : {image::ColorSpace::Linear, image::ColorSpace::sRGB, image::ColorSpace::BT709})
-		{
-			if (format == PixelFormat::RGBA8 && space == image::ColorSpace::sRGB)
-				continue; // already stored: it comes back as it is (above)
-			INFO("format " << int(format) << ", space " << int(space));
-			const image::Image source = patterned(format, space);
-			const image::Image widened = image::convert(source, PixelFormat::RGBA32F);
-			const image::Image before = image::convert(image::convert(widened, image::ColorSpace::sRGB), PixelFormat::RGBA8);
-			const image::Image now = storedTexture(source);
-			REQUIRE(now.pixelFormat() == PixelFormat::RGBA8);
-			CHECK(now.colorSpace() == image::ColorSpace::sRGB);
-			REQUIRE(now.byteSize() == before.byteSize());
-			CHECK(std::memcmp(now.data(), before.data(), before.byteSize()) == 0);
-		}
 	}
 }
 
 TEST_CASE("the renderer refuses what it cannot draw, and says why", "[render][gpu]")
 {
 	REQUIRE_RENDERER(renderer);
+	const Camera sighted = testing::pinhole(64, 48, 40, 31.5, 23.5);
 
 	Scene broken;
-	broken.instances = {Instance{0, math::Mat4d{1.0}, {}}};
-	const UploadResult refused = renderer.upload(broken);
-	CHECK_FALSE(refused.scene);
-	CHECK(refused.problems.size() == 1);
+	broken.instances.push_back(Instance{nullptr, math::Mat4d{1.0}, {}});
+	const RenderResult undrawn = renderer.render(broken, sighted);
+	CHECK_FALSE(undrawn.image.valid());
+	CHECK(undrawn.problems.size() == 1);
 
-	Scene empty;
-	UploadResult uploaded = renderer.upload(empty);
-	REQUIRE(uploaded.scene);
-	View blind = testing::view(64, 48, 40, 31.5, 23.5);
-	blind.intrinsics.fx = -1;
-	const RenderResult unseen = renderer.render(*uploaded.scene, blind);
+	camera::Intrinsics backwards = testing::pinholeOf(sighted).intrinsics;
+	backwards.fx = -1;
+	const RenderResult unseen = renderer.render(Scene{}, Camera(sighted.worldFromCamera(), Pinhole{sighted.image(), backwards}, sighted.depth()));
 	CHECK_FALSE(unseen.image.valid());
 	CHECK(unseen.problems.size() == 1);
 
-	Renderer other(*device);
-	const RenderResult stranger = other.render(*uploaded.scene, testing::view(64, 48, 40, 31.5, 23.5));
-	CHECK_FALSE(stranger.image.valid());
-	CHECK(stranger.problems.size() == 1);
-
 	// Nothing in it draws the background, with no coverage.
-	const RenderResult nothing = renderer.render(*uploaded.scene, testing::view(8, 8, 8, 3.5, 3.5));
+	const RenderResult nothing = renderer.render(Scene{}, testing::pinhole(8, 8, 8, 3.5, 3.5));
 	REQUIRE(nothing.image.valid());
 	CHECK(testing::pixel(nothing.image, 3, 3).a == 0.0f);
 }
 
-// Two squares side by side 3 m ahead, one plain and one textured with a 2 x 2 picture of `code`, under
-// ambient light: what update() is asked to follow.
-static Scene twoSquares(const std::shared_ptr<const image::Image>& texture, double shift)
+// Where a square of the two below sits: `x` metres across, 3 m ahead.
+static math::Mat4d squareAt(double x)
+{
+	return math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{x, 0.0, 3.0}), math::Vec3d{0.5});
+}
+
+// Two squares side by side under ambient light, `left` plain and `right` textured with `texture`: what
+// a renderer is asked to follow from one drawing to the next.
+// Two squares side by side, the left one at `leftAt` across.
+static Scene twoSquares(std::shared_ptr<const mesh::Mesh> left, std::shared_ptr<const mesh::Mesh> right,
+						std::shared_ptr<const image::Image> texture, double leftAt = -0.8)
 {
 	Scene scene;
-	scene.meshes = {testing::square(), testing::square()};
-	scene.textures = {texture};
-	Material textured = plain({1.0f, 1.0f, 1.0f});
-	textured.texture = 0;
-	scene.materials = {plain({0.2f, 0.4f, 0.8f}), textured};
-	const auto at = [](double x)
-	{ return math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{x, 0.0, 3.0}), math::Vec3d{0.5}); };
-	scene.instances = {Instance{0, at(-0.8 + shift), {0}}, Instance{1, at(0.8), {1}}};
+	scene.instances.push_back(Instance{std::move(left), squareAt(leftAt), {Material{{0.2f, 0.4f, 0.8f}}}});
+	scene.instances.push_back(Instance{std::move(right), squareAt(0.8), {Material{{1.0f, 1.0f, 1.0f}, std::move(texture)}}});
 	scene.ambient = {1.0f, 1.0f, 1.0f};
 	return scene;
 }
@@ -548,75 +437,90 @@ static bool samePicture(const image::Image& a, const image::Image& b)
 	return a.byteSize() == b.byteSize() && std::memcmp(a.data(), b.data(), a.byteSize()) == 0;
 }
 
-TEST_CASE("an update that only moves an instance uploads nothing, and draws what a fresh upload draws", "[render][gpu]")
+TEST_CASE("a scene drawn again copies nothing, and one that only moves an instance copies no asset", "[render][gpu]")
 {
 	REQUIRE_RENDERER(renderer);
-	const View view = testing::view(96, 48, 48, 47.5, 23.5);
-	const auto texture = flatTexture(200);
-	Scene first = twoSquares(texture, 0.0);
-	UploadResult uploaded = renderer.upload(first);
-	REQUIRE(uploaded.scene);
+	const Camera view = testing::pinhole(96, 48, 48, 47.5, 23.5);
+	const std::shared_ptr<const mesh::Mesh> left = testing::square();
+	const std::shared_ptr<const mesh::Mesh> right = testing::square();
+	const std::shared_ptr<const image::Image> texture = flatTexture(200);
+	const Scene first = twoSquares(left, right, texture);
+	const image::Image firstPicture = draw(renderer, first, view);
+	CHECK(renderer.uploaded().meshes == 2);
+	CHECK(renderer.uploaded().textures == 1);
 
-	// The same meshes and texture, the plain square moved: a frame in which a mover moved.
-	Scene moved = first;
-	moved.instances[0].worldFromMesh = twoSquares(texture, 0.3).instances[0].worldFromMesh;
-	const UpdateResult updated = renderer.update(*uploaded.scene, moved);
-	REQUIRE(updated.problems.empty());
-	CHECK(updated.meshesUploaded == 0);
-	CHECK(updated.texturesUploaded == 0);
+	// The same scene again, and then a frame in which a mover moved, built anew from the same meshes
+	// and texture.
+	CHECK(samePicture(draw(renderer, first, view), firstPicture));
+	const Scene moved = twoSquares(left, right, texture, -0.5);
+	const image::Image movedPicture = draw(renderer, moved, view);
+	CHECK(renderer.uploaded().meshes == 2);
+	CHECK(renderer.uploaded().textures == 1);
 
-	const RenderResult afterUpdate = renderer.render(*uploaded.scene, view);
-	REQUIRE(afterUpdate.problems.empty());
-	CHECK(samePicture(afterUpdate.image, draw(renderer, moved, view)));
-	CHECK_FALSE(samePicture(afterUpdate.image, draw(renderer, first, view))); // and it did move
+	// What a renderer that never drew `first` draws of it, and it did move.
+	Renderer fresh(*device);
+	CHECK(samePicture(movedPicture, draw(fresh, moved, view)));
+	CHECK_FALSE(samePicture(movedPicture, firstPicture));
 }
 
-TEST_CASE("an update uploads what it does not already hold", "[render][gpu]")
+TEST_CASE("a renderer copies what it does not already hold, once however often it is named", "[render][gpu]")
 {
 	REQUIRE_RENDERER(renderer);
-	const View view = testing::view(96, 48, 48, 47.5, 23.5);
-	Scene first = twoSquares(flatTexture(200), 0.0);
-	UploadResult uploaded = renderer.upload(first);
-	REQUIRE(uploaded.scene);
+	const Camera view = testing::pinhole(96, 48, 48, 47.5, 23.5);
+	const std::shared_ptr<const mesh::Mesh> left = testing::square();
+	const std::shared_ptr<const mesh::Mesh> right = testing::square();
+	draw(renderer, twoSquares(left, right, flatTexture(200)), view);
+	CHECK(renderer.uploaded().meshes == 2);
+	CHECK(renderer.uploaded().textures == 1);
 
 	// Another texture, of other codes, under its own pointer; and a mesh the scene did not have.
-	Scene next = twoSquares(flatTexture(40), 0.0);
-	next.meshes[0] = first.meshes[0];
-	next.meshes[1] = first.meshes[1];
-	next.meshes.push_back(testing::square(false));
-	next.instances.push_back(Instance{2, math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 6.0}), {0}});
-	const UpdateResult updated = renderer.update(*uploaded.scene, next);
-	REQUIRE(updated.problems.empty());
-	CHECK(updated.meshesUploaded == 1);
-	CHECK(updated.texturesUploaded == 1);
-	const RenderResult afterUpdate = renderer.render(*uploaded.scene, view);
-	REQUIRE(afterUpdate.problems.empty());
-	CHECK(samePicture(afterUpdate.image, draw(renderer, next, view)));
+	Scene next = twoSquares(left, right, flatTexture(40));
+	next.instances.push_back(Instance{testing::square(false), math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 6.0}), {Material{{0.2f, 0.4f, 0.8f}}}});
+	const image::Image nextPicture = draw(renderer, next, view);
+	CHECK(renderer.uploaded().meshes == 3);
+	CHECK(renderer.uploaded().textures == 2);
+	Renderer fresh(*device);
+	CHECK(samePicture(nextPicture, draw(fresh, next, view)));
 
-	// A mesh named twice by one scene is one upload.
-	Scene twice = first;
-	twice.meshes[1] = twice.meshes[0];
-	UploadResult fresh = renderer.upload(Scene{});
-	REQUIRE(fresh.scene);
-	CHECK(renderer.update(*fresh.scene, twice).meshesUploaded == 1);
+	// A mesh named twice by one scene is one copy.
+	Renderer once(*device);
+	draw(once, twoSquares(left, left, flatTexture(200)), view);
+	CHECK(once.uploaded().meshes == 1);
 }
 
-TEST_CASE("an update the renderer refuses leaves the scene as it was", "[render][gpu]")
+TEST_CASE("a renderer lets go of a copy once nothing holds its source", "[render][gpu]")
 {
 	REQUIRE_RENDERER(renderer);
-	const View view = testing::view(96, 48, 48, 47.5, 23.5);
-	const Scene first = twoSquares(flatTexture(200), 0.0);
-	UploadResult uploaded = renderer.upload(first);
-	REQUIRE(uploaded.scene);
-	const RenderResult before = renderer.render(*uploaded.scene, view);
+	const Camera view = testing::pinhole(96, 48, 48, 47.5, 23.5);
+	{
+		const Scene gone = twoSquares(testing::square(), testing::square(), flatTexture(200));
+		draw(renderer, gone, view);
+	}
+	// Still held: the renderer keeps the few scenes it drew last, each holding its assets.
+	CHECK(renderer.held().meshes == 2);
+	CHECK(renderer.held().textures == 1);
+
+	// Enough other scenes later, nothing holds them.
+	for (int i = 0; i < 8; ++i)
+	{
+		Scene other;
+		other.background = {0.1f * float(i), 0.0f, 0.0f};
+		draw(renderer, other, view);
+	}
+	CHECK(renderer.held().meshes == 0);
+	CHECK(renderer.held().textures == 0);
+	CHECK(renderer.uploaded().meshes == 2);
+}
+
+TEST_CASE("a scene the renderer refuses leaves what it draws as it was", "[render][gpu]")
+{
+	REQUIRE_RENDERER(renderer);
+	const Camera view = testing::pinhole(96, 48, 48, 47.5, 23.5);
+	const Scene first = twoSquares(testing::square(), testing::square(), flatTexture(200));
+	const image::Image before = draw(renderer, first, view);
 
 	Scene broken = first;
-	broken.instances.push_back(Instance{7, math::Mat4d{1.0}, {0}}); // no mesh 7
-	CHECK(renderer.update(*uploaded.scene, broken).problems.size() == 1);
-	Renderer other(*device);
-	CHECK(other.update(*uploaded.scene, first).problems.size() == 1);
-
-	const RenderResult after = renderer.render(*uploaded.scene, view);
-	REQUIRE(after.problems.empty());
-	CHECK(samePicture(after.image, before.image));
+	broken.instances.push_back(Instance{nullptr, math::Mat4d{1.0}, {}}); // no mesh
+	CHECK(renderer.render(broken, view).problems.size() == 1);
+	CHECK(samePicture(draw(renderer, first, view), before));
 }

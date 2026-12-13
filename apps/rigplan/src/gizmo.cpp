@@ -373,11 +373,11 @@ namespace rigplan
 		return false;
 	}
 
-	GizmoMatrices gizmoMatrices(const lain::render::View& view)
+	GizmoMatrices gizmoMatrices(const lain::render::Camera& view)
 	{
 		// lain's camera frame (x right, y down, z forward) into OpenGL's (x right, y up, looking down -z).
 		const math::Mat4d glFromCamera{1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
-		const math::Mat4d viewMatrix = glFromCamera * view.worldFromCamera.inverse().matrix();
+		const math::Mat4d viewMatrix = glFromCamera * view.worldFromCamera().inverse().matrix();
 
 		// Into OpenGL's clip space so that, after ImGuizmo's ndc to pane mapping (x from -1 at the left edge,
 		// y from +1 at the top), a camera-frame point lain projects to (u, v) lands at (u + 0.5, v + 0.5) of
@@ -385,11 +385,11 @@ namespace rigplan
 		//   ndc.x = 2 (u + 0.5) / w - 1, so clip.x = (2 fx / w) xgl + (1 - 2 (cx + 0.5) / w) zgl;
 		//   ndc.y = 1 - 2 (v + 0.5) / h, so clip.y = (2 fy / h) ygl + (2 (cy + 0.5) / h - 1) zgl;
 		// and the depth is OpenGL's own, -1 at the near plane and 1 at the far.
-		const lain::camera::Intrinsics& k = view.intrinsics;
-		const double w = double(view.image.width);
-		const double h = double(view.image.height);
-		const double n = view.nearPlane;
-		const double f = view.farPlane;
+		const lain::camera::Intrinsics& k = std::get<lain::render::Pinhole>(view.lens()).intrinsics;
+		const double w = double(view.image().width);
+		const double h = double(view.image().height);
+		const double n = view.depth().nearPlane;
+		const double f = view.depth().farPlane;
 		math::Mat4d projection{0.0}; // GLM: projection[column][row]
 		projection[0][0] = 2.0 * k.fx / w;
 		projection[2][0] = 1.0 - 2.0 * (k.cx + 0.5) / w;

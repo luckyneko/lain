@@ -6,16 +6,22 @@
 
 #include <lain/gui/context.h>
 #include <lain/gui/frametexture.h>
+#include <lain/render/camera.h>
+#include <lain/render/overlay.h>
 #include <lain/render/renderer.h>
-#include <lain/render/viewport.h>
+#include <lain/render/scene.h>
+#include <lain/render/target.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/scene.h>
 
 #include <archimedes/acmCommandBuffer.h>
 #include <archimedes/acmDevice.h>
+#include <archimedes/acmRenderer.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -30,8 +36,9 @@ namespace rigplan
 	// keys it there (gizmo.h), and a drag pauses playback.
 	//
 	// A room is drawn as a dollhouse: each of its surfaces the eye is outside of is left out (cutaway()),
-	// so the rig inside is seen from any side. It owns the renderer, the plan's scene on the device and
-	// the lain::render::Viewport, and releases them in release(), before the device goes. It reads the
+	// so the rig inside is seen from any side. It owns the renderer, which holds the plan's scene on the
+	// device, and a display target for each frame in flight, and releases the targets in release(), before
+	// the device goes. It reads the
 	// plan's assets from the one set every pane shares (PlanAssets, in the AppContext), which never waits
 	// on asset work (ADR-0025's rule, carried to rigplan): until a bake, a board drawn or a mesh read
 	// lands, the Viewport draws what it had, or a surface a flat mid grey.
@@ -61,9 +68,12 @@ namespace rigplan
 		void frameView(const AppContext& ctx, bool selected); // Frame All, or Frame Selected
 		void navigate(const lain::math::Vec2d& sizePixels);
 
+		acm::Device& m_device;
 		lain::render::Renderer m_renderer;
-		std::optional<lain::render::GpuScene> m_gpu;
-		std::optional<lain::render::Viewport> m_viewport;
+		// A display for each frame in flight, by acm::Renderer's frame index, since a frame may still be
+		// showing its picture while the next is drawn. A frame's is replaced only by one recorded into, so
+		// a frame shows the last picture it drew until it draws another.
+		std::array<std::shared_ptr<const lain::render::Target>, acm::Renderer::MaxFramesInFlight> m_targets;
 		lain::gui::FrameTexture m_texture;
 		std::vector<std::string> m_problems; // why the Viewport cannot draw at all
 
@@ -75,19 +85,21 @@ namespace rigplan
 		bool m_builtPreviewLight = false;
 		lain::rigplan::NominalLayout m_layout;
 		// The plan's whole scene, which framing and the selection's outline read, and the cutaway of it from
-		// the eye, which is drawn and picked: built again only when a wall goes or comes back.
+		// the eye, which is picked, and drawn as m_drawn with the Viewport's background and Preview Light:
+		// built again only when a wall goes or comes back.
 		lain::rigplan::SceneResult m_fullScene;
 		lain::rigplan::SceneResult m_scene;
+		lain::render::Scene m_drawn;
 		std::vector<bool> m_cut;
-		std::vector<std::string> m_deviceProblems; // why the scene did not reach the device
-		std::vector<std::string> m_recordProblems; // why the last frame recorded nothing
+		// Why the last frame recorded nothing (the scene refused, say), its texture still showing the
+		// picture before.
+		std::vector<std::string> m_recordProblems;
 
-		// The view, and what it draws over the scene this frame.
+		// The view, and what it draws over the scene: the overlays and the floor grid.
+		lain::render::Overlay m_overlay;
 		Orbit m_orbit;
-		lain::render::View m_view;
+		lain::render::Camera m_view;
 		bool m_viewValid = false;
-		std::vector<lain::render::Segment> m_lines;
-		lain::render::Grid m_grid;
 		std::uint64_t m_framedFor = ~std::uint64_t(0); // the AppContext::opened it framed all of
 
 		GizmoMode m_mode = GizmoMode::Translate;

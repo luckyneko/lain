@@ -48,15 +48,10 @@ TEST_CASE("a camera at rest in a room sees its north wall ahead and its floor be
 	REQUIRE(assets.problems.empty());
 	const SceneResult scene = renderScene(plan, *realised.realisation, assets.assets, 0);
 	REQUIRE(scene.problems.empty());
-	render::UploadResult uploaded = renderer.upload(scene.scene);
-	REQUIRE(uploaded.problems.empty());
 
 	// A camera at rest on the same hook, as a rig plan places one: looking north, image down along -Z.
-	render::View view;
-	view.worldFromCamera = mountFromPlacement({0.0, 0.0, 1.5}, {});
-	view.image = {64, 64};
-	view.intrinsics = {32.0, 32.0, 31.5, 31.5}; // 90 degrees across
-	const render::RenderResult drawn = renderer.render(*uploaded.scene, view);
+	const render::Camera view(mountFromPlacement({0.0, 0.0, 1.5}, {}), render::Pinhole{{64, 64}, {32.0, 32.0, 31.5, 31.5}}); // 90 degrees across
+	const render::RenderResult drawn = renderer.render(scene.scene(), view);
 	REQUIRE(drawn.problems.empty());
 	auto at = [&](int x, int y)
 	{
@@ -111,14 +106,10 @@ TEST_CASE("a pole hides what is behind it", "[rigplan][scene][gpu]")
 	const AssetsResult assets = loadSceneAssets(plan);
 	const SceneResult scene = renderScene(plan, *realised.realisation, assets.assets, 0);
 	REQUIRE(scene.problems.empty());
-	render::UploadResult uploaded = renderer.upload(scene.scene);
-	REQUIRE(uploaded.problems.empty());
 
-	render::View view;
-	view.worldFromCamera = mountFromPlacement({0.0, 0.0, 1.5}, {});
-	view.image = {64, 64};
-	view.intrinsics = {32.0, 32.0, 32.0, 32.0}; // pixel (32, 32) looks straight along the axis
-	const render::RenderResult drawn = renderer.render(*uploaded.scene, view);
+	// Pixel (32, 32) looks straight along the axis.
+	const render::Camera view(mountFromPlacement({0.0, 0.0, 1.5}, {}), render::Pinhole{{64, 64}, {32.0, 32.0, 32.0, 32.0}});
+	const render::RenderResult drawn = renderer.render(scene.scene(), view);
 	REQUIRE(drawn.problems.empty());
 	auto at = [&](int x, int y)
 	{

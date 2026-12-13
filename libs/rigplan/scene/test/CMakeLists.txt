@@ -1,8 +1,9 @@
 # lain::rigplan::scene tests (Catch2). test_scene.cpp checks the scene on the CPU, writing a picture
 # and a mesh clip to scratch paths where an asset must load; test_scenerender.cpp draws one on the first
 # device archimedes ranks, and SKIPs where there is none. test_scenecast.cpp asks the still scene what
-# a camera's ray met, on the CPU. test_visibility.cpp counts the visibility map over distances it casts
-# on the CPU, and once over what renderDistance draws.
+# a camera's ray met, on the CPU. test_distancecube.cpp fills a camera's distance cube by hand, and
+# test_visibility.cpp counts the visibility map over distances it casts on the CPU, and once over what a
+# distance render (render::Target::Kind::Distance) draws.
 
 add_executable(test-rigplan-scene
 	test_scene.cpp
@@ -10,6 +11,7 @@ add_executable(test-rigplan-scene
 	test_scenerender.cpp
 	test_scenecast.cpp
 	test_visibility.cpp
+	test_distancecube.cpp
 )
 
 target_compile_features(test-rigplan-scene PRIVATE cxx_std_17)

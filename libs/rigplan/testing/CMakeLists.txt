@@ -24,6 +24,7 @@ target_link_libraries(rigplan-testing
 	INTERFACE lain::rigplan::scene	   # what a capture draws, and the still scene behind its movers
 	INTERFACE lain::rigplan::serialize # the example rig plans as documents
 	INTERFACE lain::io::data		   # read through the io seam
-	INTERFACE lain::render lain::camera # the ray cast, a camera's ray through its model, the board seam
+	INTERFACE lain::mesh lain::math	   # the ray cast: where a ray meets an instance's mesh
+	INTERFACE lain::render lain::camera # what a scene places, a camera's ray through its model, the board seam
 	INTERFACE Catch2::Catch2
 )

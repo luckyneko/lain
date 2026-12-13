@@ -1,7 +1,8 @@
-#include "lain/render/capture.h"
+#include "raytable.h"
+
+#include "checks.h"
 
 #include <lain/camera/projection.h>
-#include <lain/math/finite.h>
 #include <lain/string/format.h>
 #include <lain/task/task.h>
 
@@ -12,7 +13,7 @@
 #include <limits>
 #include <utility>
 
-namespace lain::render
+namespace lain::render::detail
 {
 	// Texels drawn beyond the sub-samples a face serves, on every side. A remap's float arithmetic may
 	// land a sub-sample a little off where the CPU's double put it, and it must still find all four
@@ -27,103 +28,28 @@ namespace lain::render
 	// The front face alone serves no ray more than 80 degrees off its axis: past that, its plane is so
 	// stretched that the cube's faces are always smaller.
 	static const double kFrontOnlyCosine = std::cos(80.0 * 3.14159265358979323846 / 180.0);
-	// The least a tile's side may be, so it holds the guard bands and something between them.
-	static constexpr std::uint32_t kMinTileSide = 8;
 	// A storage buffer's least guaranteed range (maxStorageBufferRange), and what one corner or one
 	// pixel's result takes of it.
 	static constexpr std::size_t kBufferBytes = std::size_t{1} << 27;
 	static constexpr std::size_t kEntryBytes = 16;
 
-	static constexpr std::array<FaceAxis, 5> kAxes = {FaceAxis::Front, FaceAxis::Right, FaceAxis::Left, FaceAxis::Down, FaceAxis::Up};
-
-	math::Mat3d cameraFromFace(FaceAxis axis)
-	{
-		// GLM's constructor takes the columns in order: the face's X, then Y, then Z.
-		switch (axis)
-		{
-			case FaceAxis::Front:
-				return math::Mat3d{1, 0, 0, 0, 1, 0, 0, 0, 1};
-			case FaceAxis::Right: // right is the camera's back, down is down
-				return math::Mat3d{0, 0, -1, 0, 1, 0, 1, 0, 0};
-			case FaceAxis::Left: // right is the camera's forward, down is down
-				return math::Mat3d{0, 0, 1, 0, 1, 0, -1, 0, 0};
-			case FaceAxis::Down: // right is right, down is the camera's back
-				return math::Mat3d{1, 0, 0, 0, 0, -1, 0, 1, 0};
-			case FaceAxis::Up: // right is right, down is the camera's forward
-				return math::Mat3d{1, 0, 0, 0, 0, 1, 0, -1, 0};
-		}
-		return math::Mat3d{1.0};
-	}
-
-	// `d` in the frame of the face along `axis`: transpose(cameraFromFace(axis)) * d, which for a
-	// signed permutation is only choosing and negating components. The shader does the same.
-	static math::Vec3d inFace(FaceAxis axis, const math::Vec3d& d)
-	{
-		switch (axis)
-		{
-			case FaceAxis::Front:
-				return d;
-			case FaceAxis::Right:
-				return {-d.z, d.y, d.x};
-			case FaceAxis::Left:
-				return {d.z, d.y, -d.x};
-			case FaceAxis::Down:
-				return {d.x, -d.z, d.y};
-			case FaceAxis::Up:
-				return {d.x, d.z, -d.y};
-		}
-		return d;
-	}
-
-	FaceAxis majorAxis(const math::Vec3d& d)
-	{
-		FaceAxis axis = FaceAxis::Front;
-		double best = d.z;
-		if (d.x > best)
-		{
-			axis = FaceAxis::Right;
-			best = d.x;
-		}
-		if (-d.x > best)
-		{
-			axis = FaceAxis::Left;
-			best = -d.x;
-		}
-		if (d.y > best)
-		{
-			axis = FaceAxis::Down;
-			best = d.y;
-		}
-		if (-d.y > best)
-			axis = FaceAxis::Up;
-		return axis;
-	}
+	static constexpr std::array<camera::CubeFace, 5> kAxes = {camera::CubeFace::Front, camera::CubeFace::Right, camera::CubeFace::Left, camera::CubeFace::Down, camera::CubeFace::Up};
 
 	// How far `d` is inside the region of the face along `axis`: its component along that axis less
 	// the largest along any other. Positive inside, negative outside.
-	static double margin(FaceAxis axis, const math::Vec3d& d)
+	static double margin(camera::CubeFace axis, const math::Vec3d& d)
 	{
-		const double own = inFace(axis, d).z;
+		const double own = camera::inFace(axis, d).z;
 		double other = -std::numeric_limits<double>::infinity();
-		for (FaceAxis a : kAxes)
+		for (camera::CubeFace a : kAxes)
 		{
 			if (a != axis)
-				other = std::max(other, inFace(a, d).z);
+				other = std::max(other, camera::inFace(a, d).z);
 		}
 		return own - other;
 	}
 
-	std::vector<std::string> validate(const CaptureView& view)
-	{
-		std::vector<std::string> problems;
-		if (!math::isFinite(view.worldFromCamera))
-			problems.push_back("the capture's pose is not finite");
-		if (!(std::isfinite(view.nearPlane) && std::isfinite(view.farPlane) && view.nearPlane > 0 && view.nearPlane < view.farPlane))
-			problems.push_back("the capture's depth range is not 0 < near < far");
-		return problems;
-	}
-
-	bool CaptureTile::accepts(const math::Vec2d& texel) const
+	bool RayTable::Tile::accepts(const math::Vec2d& texel) const
 	{
 		const double u = std::floor(texel.x);
 		const double v = std::floor(texel.y);
@@ -160,19 +86,13 @@ namespace lain::render
 	{
 		if (!m_cube)
 			return std::size_t{0};
-		const FaceAxis axis = majorAxis(d);
+		const camera::CubeFace axis = camera::cubeFaceOf(d);
 		for (std::size_t f = 0; f < m_faces.size(); ++f)
 		{
-			if (m_faces[f].axis == axis)
+			if (m_faces[f].axis() == axis)
 				return f;
 		}
 		return std::nullopt;
-	}
-
-	math::Vec2d onFace(const CaptureFace& face, const math::Vec3d& d)
-	{
-		const math::Vec3d p = inFace(face.axis, d);
-		return face.focal * math::Vec2d{p.x / p.z, p.y / p.z} + face.principalPoint;
 	}
 
 	std::uint32_t RayTable::bandRowsFor(std::uint32_t width)
@@ -205,7 +125,7 @@ namespace lain::render
 	// Whether any ray in `cell` may be given to the face along `axis`. A ray inside the cell is within
 	// `spread` of some corner, and a margin moves by at most twice the distance a direction does, so a
 	// cell none of whose corners is within twice its spread (and kWiden) of the face holds no ray of it.
-	static bool member(FaceAxis axis, const Cell& cell)
+	static bool member(camera::CubeFace axis, const Cell& cell)
 	{
 		const double reach = -(2 * cell.spread + kWiden);
 		for (const math::Vec3d& c : cell.corners)
@@ -250,12 +170,12 @@ namespace lain::render
 
 	// Adds `cell`, seen from the face along `axis`, to `stats`. `minCosine` is the narrowest a corner's
 	// angle to the axis may be before the face cannot serve it.
-	static void addCell(FaceStats& stats, FaceAxis axis, const Cell& cell, double minCosine)
+	static void addCell(FaceStats& stats, camera::CubeFace axis, const Cell& cell, double minCosine)
 	{
 		std::array<math::Vec2d, 4> p;
 		for (std::size_t k = 0; k < 4; ++k)
 		{
-			const math::Vec3d f = inFace(axis, cell.corners[k]);
+			const math::Vec3d f = camera::inFace(axis, cell.corners[k]);
 			const double cosine = f.z / math::length(f);
 			if (!(cosine > minCosine))
 			{
@@ -275,23 +195,18 @@ namespace lain::render
 
 	// A face's texels at focal length `focal`: centred on its cells, so the shader's float coordinates
 	// stay small, and wide enough that every ray's bilinear footprint, plus the guard, is drawn.
-	static CaptureFace faceOver(FaceAxis axis, const FaceStats& stats, double focal)
+	static RayTable::Face faceOver(camera::CubeFace axis, const FaceStats& stats, double focal)
 	{
-		CaptureFace face;
-		face.axis = axis;
-		face.focal = focal;
-		face.principalPoint = -focal * 0.5 * (stats.min + stats.max);
-		const math::Vec2d low = focal * stats.min + face.principalPoint;
-		const math::Vec2d high = focal * stats.max + face.principalPoint;
-		face.first = math::Vec2i{int(std::floor(low.x)) - kGuard, int(std::floor(low.y)) - kGuard};
-		face.last = math::Vec2i{int(std::floor(high.x)) + 1 + kGuard, int(std::floor(high.y)) + 1 + kGuard};
-		face.nearScale = stats.cosine;
-		return face;
+		const math::Vec2d principalPoint = -focal * 0.5 * (stats.min + stats.max);
+		const math::Vec2d low = focal * stats.min + principalPoint;
+		const math::Vec2d high = focal * stats.max + principalPoint;
+		return RayTable::Face(axis, focal, principalPoint, math::Vec2i{int(std::floor(low.x)) - kGuard, int(std::floor(low.y)) - kGuard},
+							  math::Vec2i{int(std::floor(high.x)) + 1 + kGuard, int(std::floor(high.y)) + 1 + kGuard}, stats.cosine);
 	}
 
-	static double texelCount(const CaptureFace& face)
+	static double texelCount(const RayTable::Face& face)
 	{
-		return double(face.last.x - face.first.x + 1) * double(face.last.y - face.first.y + 1);
+		return double(face.size().width) * double(face.size().height);
 	}
 
 	// [first, last] cut into pieces at most `side` drawn texels across, each drawing one texel past its
@@ -327,28 +242,21 @@ namespace lain::render
 
 	RayTableResult RayTable::build(const camera::CameraModel& model, const CaptureSettings& settings)
 	{
-		std::vector<std::string> problems;
-		if (settings.samples == 0)
-			problems.push_back("a capture needs at least one ray a pixel");
-		if (!(std::isfinite(settings.oversampling) && settings.oversampling >= 1))
-			problems.push_back("a capture's intermediate image must be at least as fine as its camera (oversampling of 1 or more)");
-		if (!(std::isfinite(settings.interpolationTolerance) && settings.interpolationTolerance > 0))
-			problems.push_back("a capture's interpolation tolerance must be positive and finite");
-		if (settings.maxTileSide < kMinTileSide)
-			problems.push_back(string::format("a capture's tiles must be at least {} texels a side", kMinTileSide));
+		std::vector<std::string> problems = captureProblems(settings);
 		const std::uint32_t width = model.image().width;
 		const std::uint32_t height = model.image().height;
 		if (2 * (std::size_t(width) + 1) * kEntryBytes > kBufferBytes)
 			problems.push_back(string::format("a capture cannot remap an image {} pixels wide: two rows exceed a storage buffer", width));
 		if (!problems.empty())
-			return {std::nullopt, std::move(problems)};
+			return {nullptr, std::move(problems)};
 
-		RayTable table(model, settings);
+		// Not make_shared: the constructor is private, and only build fills a table in.
+		std::shared_ptr<RayTable> table(new RayTable(model, settings));
 		const std::size_t row = std::size_t(width) + 1;
 		const std::size_t rows = std::size_t(height) + 1;
 
 		// lain's own unprojection at every pixel corner. A row records its first corner without a ray.
-		table.m_corners.assign(row * rows, math::Vec3f{0.0f});
+		table->m_corners.assign(row * rows, math::Vec3f{0.0f});
 		std::vector<std::size_t> missing(rows, 0);
 		std::vector<std::pair<std::size_t, camera::ProjectionStatus>> firstMissing(rows);
 		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(rows),
@@ -363,7 +271,7 @@ namespace lain::render
 									firstMissing[std::size_t(y)] = {x, ray.status};
 								continue;
 							}
-							table.m_corners[std::size_t(y) * row + x] = math::Vec3f{float(ray.x), float(ray.y), float(ray.z)};
+							table->m_corners[std::size_t(y) * row + x] = math::Vec3f{float(ray.x), float(ray.y), float(ray.z)};
 						}
 					});
 		std::size_t missingCount = 0;
@@ -379,7 +287,7 @@ namespace lain::render
 		if (missingCount > 1)
 			problems.back() += string::format(", and {} other corners have none", missingCount - 1);
 		if (!problems.empty())
-			return {std::nullopt, std::move(problems)};
+			return {nullptr, std::move(problems)};
 
 		// How well the lattice stands for the model: each pixel centre's interpolated ray, projected back.
 		std::vector<double> rowError(height, 0);
@@ -389,7 +297,7 @@ namespace lain::render
 					{
 						for (std::uint32_t x = 0; x < width; ++x)
 						{
-							const math::Vec3d d = table.direction(double(x), double(y));
+							const math::Vec3d d = table->direction(double(x), double(y));
 							const camera::Projection<double> p = camera::project(model, d.x, d.y, d.z);
 							const double error = p.ok() ? std::hypot(p.u - double(x), p.v - double(y)) : std::numeric_limits<double>::infinity();
 							if (!(error <= rowError[std::size_t(y)]))
@@ -405,13 +313,13 @@ namespace lain::render
 			if (!(rowError[y] <= rowError[worstRow]))
 				worstRow = y;
 		}
-		table.m_interpolationError = rowError[worstRow];
-		if (!(table.m_interpolationError <= settings.interpolationTolerance))
+		table->m_interpolationError = rowError[worstRow];
+		if (!(table->m_interpolationError <= settings.interpolationTolerance))
 		{
 			problems.push_back(string::format("the pixel-corner rays interpolate this model {:.3g} px from where they should be, at pixel "
 											  "({}, {}), above the tolerance of {} px",
-											  table.m_interpolationError, rowWorst[worstRow], worstRow, settings.interpolationTolerance));
-			return {std::nullopt, std::move(problems)};
+											  table->m_interpolationError, rowWorst[worstRow], worstRow, settings.interpolationTolerance));
+			return {nullptr, std::move(problems)};
 		}
 
 		// Two candidate intermediate images: the cube's faces (indices 0 to 4, in kAxes' order), each
@@ -425,13 +333,13 @@ namespace lain::render
 						std::array<FaceStats, kAxes.size() + 1>& stats = rowStats[std::size_t(y)];
 						for (std::size_t x = 0; x < width; ++x)
 						{
-							const Cell cell = cellAt(table.m_corners, row, x, std::size_t(y));
+							const Cell cell = cellAt(table->m_corners, row, x, std::size_t(y));
 							for (std::size_t a = 0; a < kAxes.size(); ++a)
 							{
 								if (member(kAxes[a], cell))
 									addCell(stats[a], kAxes[a], cell, 0.0);
 							}
-							addCell(stats[kFrontOnly], FaceAxis::Front, cell, kFrontOnlyCosine);
+							addCell(stats[kFrontOnly], camera::CubeFace::Front, cell, kFrontOnlyCosine);
 						}
 					});
 		std::array<FaceStats, kAxes.size() + 1> stats;
@@ -442,14 +350,14 @@ namespace lain::render
 		}
 
 		const double m = settings.oversampling;
-		std::vector<CaptureFace> cubeFaces;
+		std::vector<RayTable::Face> cubeFaces;
 		double cubeStretch = std::numeric_limits<double>::infinity();
 		for (std::size_t a = 0; a < kAxes.size(); ++a)
 		{
 			if (stats[a].tooWide)
 			{
 				problems.push_back("a pixel spans too wide an angle for the capture's faces");
-				return {std::nullopt, std::move(problems)};
+				return {nullptr, std::move(problems)};
 			}
 			if (stats[a].any)
 				cubeStretch = std::min(cubeStretch, stats[a].stretch);
@@ -457,7 +365,7 @@ namespace lain::render
 		if (!(cubeStretch > 0 && std::isfinite(cubeStretch)))
 		{
 			problems.push_back("the camera's pixels do not span an area on the capture's faces");
-			return {std::nullopt, std::move(problems)};
+			return {nullptr, std::move(problems)};
 		}
 		// One focal length for every face, so the texel density and the mip level a texture is sampled
 		// at do not step where two faces meet.
@@ -471,33 +379,33 @@ namespace lain::render
 		}
 		const FaceStats& front = stats[kFrontOnly];
 		const bool frontUsable = front.any && !front.tooWide && front.stretch > 0 && std::isfinite(front.stretch);
-		const CaptureFace frontFace = frontUsable ? faceOver(FaceAxis::Front, front, m / front.stretch) : CaptureFace{};
-		table.m_cube = !(frontUsable && texelCount(frontFace) <= cubeTexels);
-		table.m_faces = table.m_cube ? std::move(cubeFaces) : std::vector<CaptureFace>{frontFace};
-		for (const CaptureFace& face : table.m_faces)
+		const RayTable::Face frontFace = frontUsable ? faceOver(camera::CubeFace::Front, front, m / front.stretch) : RayTable::Face{};
+		table->m_cube = !(frontUsable && texelCount(frontFace) <= cubeTexels);
+		table->m_faces = table->m_cube ? std::move(cubeFaces) : std::vector<RayTable::Face>{frontFace};
+		for (const RayTable::Face& face : table->m_faces)
 		{
 			const double limit = double(1 << 30);
-			if (!(std::abs(double(face.first.x)) < limit && std::abs(double(face.first.y)) < limit &&
-				  std::abs(double(face.last.x)) < limit && std::abs(double(face.last.y)) < limit))
+			if (!(std::abs(double(face.first().x)) < limit && std::abs(double(face.first().y)) < limit &&
+				  std::abs(double(face.last().x)) < limit && std::abs(double(face.last().y)) < limit))
 			{
 				problems.push_back("the capture's intermediate image would be too large");
-				return {std::nullopt, std::move(problems)};
+				return {nullptr, std::move(problems)};
 			}
 		}
 
 		// Each face cut into tiles, in rows of tiles, a face after another.
 		std::vector<std::pair<std::size_t, std::size_t>> faceTiles; // per face: its first tile and how many
-		for (std::size_t f = 0; f < table.m_faces.size(); ++f)
+		for (std::size_t f = 0; f < table->m_faces.size(); ++f)
 		{
-			const CaptureFace& face = table.m_faces[f];
-			const std::vector<int> across = cuts(face.first.x, face.last.x, settings.maxTileSide);
-			const std::vector<int> down = cuts(face.first.y, face.last.y, settings.maxTileSide);
-			faceTiles.push_back({table.m_tiles.size(), (across.size() - 1) * (down.size() - 1)});
+			const RayTable::Face& face = table->m_faces[f];
+			const std::vector<int> across = cuts(face.first().x, face.last().x, settings.maxTileSide);
+			const std::vector<int> down = cuts(face.first().y, face.last().y, settings.maxTileSide);
+			faceTiles.push_back({table->m_tiles.size(), (across.size() - 1) * (down.size() - 1)});
 			for (std::size_t j = 0; j + 1 < down.size(); ++j)
 			{
 				for (std::size_t i = 0; i + 1 < across.size(); ++i)
 				{
-					CaptureTile tile;
+					RayTable::Tile tile;
 					tile.face = f;
 					tile.first = math::Vec2i{across[i], down[j]};
 					tile.last = math::Vec2i{across[i + 1], down[j + 1]};
@@ -505,7 +413,7 @@ namespace lain::render
 					tile.openRight = i + 2 == across.size();
 					tile.openTop = j == 0;
 					tile.openBottom = j + 2 == down.size();
-					table.m_tiles.push_back(tile);
+					table->m_tiles.push_back(tile);
 				}
 			}
 		}
@@ -517,29 +425,29 @@ namespace lain::render
 			math::Vec2i first{std::numeric_limits<int>::max()};
 			math::Vec2i end{std::numeric_limits<int>::min()};
 		};
-		std::vector<std::vector<PixelRect>> rowRects(height, std::vector<PixelRect>(table.m_tiles.size()));
+		std::vector<std::vector<PixelRect>> rowRects(height, std::vector<PixelRect>(table->m_tiles.size()));
 		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(height),
 					[&](std::ptrdiff_t y)
 					{
 						std::vector<PixelRect>& rects = rowRects[std::size_t(y)];
 						for (std::size_t x = 0; x < width; ++x)
 						{
-							const Cell cell = cellAt(table.m_corners, row, x, std::size_t(y));
-							for (std::size_t f = 0; f < table.m_faces.size(); ++f)
+							const Cell cell = cellAt(table->m_corners, row, x, std::size_t(y));
+							for (std::size_t f = 0; f < table->m_faces.size(); ++f)
 							{
-								if (table.m_cube && !member(table.m_faces[f].axis, cell))
+								if (table->m_cube && !member(table->m_faces[f].axis(), cell))
 									continue;
 								math::Vec2d low{std::numeric_limits<double>::infinity()};
 								math::Vec2d high{-std::numeric_limits<double>::infinity()};
 								for (const math::Vec3d& c : cell.corners)
 								{
-									const math::Vec2d t = table.onFace(f, c);
+									const math::Vec2d t = table->m_faces[f].texel(c);
 									low = math::min(low, t);
 									high = math::max(high, t);
 								}
 								for (std::size_t t = faceTiles[f].first; t < faceTiles[f].first + faceTiles[f].second; ++t)
 								{
-									const CaptureTile& tile = table.m_tiles[t];
+									const RayTable::Tile& tile = table->m_tiles[t];
 									const bool across = (tile.openLeft || high.x + 1 >= tile.first.x) && (tile.openRight || low.x - 1 < tile.last.x);
 									const bool down = (tile.openTop || high.y + 1 >= tile.first.y) && (tile.openBottom || low.y - 1 < tile.last.y);
 									if (across && down)
@@ -551,7 +459,7 @@ namespace lain::render
 							}
 						}
 					});
-		for (std::size_t t = 0; t < table.m_tiles.size(); ++t)
+		for (std::size_t t = 0; t < table->m_tiles.size(); ++t)
 		{
 			PixelRect rect;
 			for (const std::vector<PixelRect>& rects : rowRects)
@@ -561,11 +469,27 @@ namespace lain::render
 			}
 			if (rect.first.x < rect.end.x && rect.first.y < rect.end.y)
 			{
-				table.m_tiles[t].pixelFirst = rect.first;
-				table.m_tiles[t].pixelEnd = rect.end;
+				table->m_tiles[t].pixelFirst = rect.first;
+				table->m_tiles[t].pixelEnd = rect.end;
 			}
 		}
 
 		return {std::move(table), {}};
 	}
-} // namespace lain::render
+
+	math::Vec2d RayTable::Face::texel(const math::Vec3d& d) const
+	{
+		const math::Vec3d p = camera::inFace(m_axis, d);
+		return m_focal * math::Vec2d{p.x / p.z, p.y / p.z} + m_principalPoint;
+	}
+
+	Camera RayTable::Face::camera(const math::RigidTransformd& worldFromCamera, const DepthRange& depth, const math::Vec2i& first,
+								  const math::Vec2i& last) const
+	{
+		const math::RigidTransformd worldFromFace =
+			worldFromCamera * math::RigidTransformd{math::quat_cast(camera::cameraFromFace(m_axis)), math::Vec3d{0.0}};
+		const camera::ImageGeometry image{std::uint32_t(last.x - first.x + 1), std::uint32_t(last.y - first.y + 1)};
+		const camera::Intrinsics intrinsics{m_focal, m_focal, m_principalPoint.x - first.x, m_principalPoint.y - first.y};
+		return Camera(worldFromFace, Pinhole{image, intrinsics}, DepthRange{depth.nearPlane * m_nearScale, depth.farPlane});
+	}
+} // namespace lain::render::detail

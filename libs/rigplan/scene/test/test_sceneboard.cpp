@@ -2,7 +2,8 @@
 // since a renderer registry only grows and test_scene.cpp's must have none. The sheet's geometry is held
 // to the board frame on the CPU, and its plain back on the device (SKIPs where there is none). A ray
 // through the board meets it at its frame and the room behind it in the still scene. And a moving
-// board's frames share every other mesh and texture, so an update between them uploads none.
+// board's frames share every other mesh and texture, so a renderer drawing one after the other copies
+// none of them again.
 
 #include <lain/camera/board/rendering.h>
 #include <lain/camera/projection.h>
@@ -96,12 +97,12 @@ TEST_CASE("a board follows its path through the frames of a scene", "[rigplan][s
 		const BoardSheet& sheet = assets.assets.boards.at(testplan::boardId);
 		const render::Instance* printed = nullptr;
 		const render::Instance* backed = nullptr;
-		for (const render::Instance& instance : scene.scene.instances)
+		for (const SceneInstance& drawn : scene.instances)
 		{
-			if (scene.scene.meshes[instance.mesh] == sheet.print)
-				printed = &instance;
-			if (scene.scene.meshes[instance.mesh] == sheet.back)
-				backed = &instance;
+			if (drawn.instance.mesh == sheet.print)
+				printed = &drawn.instance;
+			if (drawn.instance.mesh == sheet.back)
+				backed = &drawn.instance;
 		}
 		REQUIRE(printed);
 		REQUIRE(backed);
@@ -109,12 +110,11 @@ TEST_CASE("a board follows its path through the frames of a scene", "[rigplan][s
 		CHECK(printed->worldFromMesh == expected);
 		CHECK(backed->worldFromMesh == expected);
 		// The print shows the raster on white; the back is plain white.
-		const render::Material& print = scene.scene.materials[printed->materials[0]];
-		const render::Material& back = scene.scene.materials[backed->materials[0]];
-		REQUIRE(print.texture.has_value());
-		CHECK(scene.scene.textures[*print.texture] == sheet.raster);
+		const render::Material& print = printed->materials[0];
+		const render::Material& back = backed->materials[0];
+		CHECK(print.texture == sheet.raster);
 		CHECK(print.diffuse == image::ColorRGBf{1.0f, 1.0f, 1.0f});
-		CHECK_FALSE(back.texture.has_value());
+		CHECK_FALSE(back.texture);
 		CHECK(back.diffuse == image::ColorRGBf{1.0f, 1.0f, 1.0f});
 	}
 }
@@ -202,18 +202,12 @@ TEST_CASE("a camera behind a board sees its plain back, not its pattern", "[rigp
 	REQUIRE(assets.problems.empty());
 	const SceneResult scene = renderScene(plan, *realised.realisation, assets.assets, 0);
 	REQUIRE(scene.problems.empty());
-	render::UploadResult uploaded = renderer.upload(scene.scene);
-	REQUIRE(uploaded.problems.empty());
-
 	// The squares' centre, seen from a metre in front (a camera at rest) and from a metre behind (turned
 	// round). The renderer lights both sides of a surface, so only the back keeps the print out of view.
 	const auto centreFrom = [&](double y, double pan)
 	{
-		render::View view;
-		view.worldFromCamera = mountFromPlacement({0.0, y, 1.5}, Aim{pan, 0.0, 0.0});
-		view.image = {33, 33};
-		view.intrinsics = {200.0, 200.0, 16.0, 16.0};
-		const render::RenderResult drawn = renderer.render(*uploaded.scene, view);
+		const render::Camera view(mountFromPlacement({0.0, y, 1.5}, Aim{pan, 0.0, 0.0}), render::Pinhole{{33, 33}, {200.0, 200.0, 16.0, 16.0}});
+		const render::RenderResult drawn = renderer.render(scene.scene(), view);
 		REQUIRE(drawn.problems.empty());
 		const float* p = reinterpret_cast<const float*>(drawn.image.data()) + 4 * (16 * 33 + 16);
 		return p[0];
@@ -253,19 +247,21 @@ TEST_CASE("two frames of a rig plan's scene share every mesh and texture", "[rig
 	const SceneResult later = renderScene(plan, *realised.realisation, assets.assets, 6);
 	REQUIRE(first.problems.empty());
 	REQUIRE(later.problems.empty());
-	REQUIRE(later.scene.meshes == first.scene.meshes);
-	REQUIRE(later.scene.textures == first.scene.textures);
-	// And what moved is only the board.
+	REQUIRE(later.instances.size() == first.instances.size());
+	// The same meshes and textures, by pointer, and what moved is only the board.
 	const BoardSheet& sheet = assets.assets.boards.at(testplan::boardId);
-	for (std::size_t i = 0; i < first.scene.instances.size(); ++i)
+	for (std::size_t i = 0; i < first.instances.size(); ++i)
 	{
-		const std::shared_ptr<const mesh::Mesh>& mesh = first.scene.meshes[first.scene.instances[i].mesh];
-		const bool board = mesh == sheet.print || mesh == sheet.back;
-		CHECK((first.scene.instances[i].worldFromMesh == later.scene.instances[i].worldFromMesh) != board);
+		const render::Instance& was = first.instances[i].instance;
+		const render::Instance& now = later.instances[i].instance;
+		CHECK(now.mesh == was.mesh);
+		CHECK(now.materials == was.materials); // a material's texture compared by its pointer
+		const bool board = was.mesh == sheet.print || was.mesh == sheet.back;
+		CHECK((was.worldFromMesh == now.worldFromMesh) != board);
 	}
 }
 
-TEST_CASE("an update from one frame to the next uploads nothing but what moved", "[rigplan][scene][mover][gpu]")
+TEST_CASE("drawing one frame after another copies nothing but what moved", "[rigplan][scene][mover][gpu]")
 {
 	registerStandIn();
 	render::Renderer renderer(render::testing::device());
@@ -276,26 +272,21 @@ TEST_CASE("an update from one frame to the next uploads nothing but what moved",
 	const AssetsResult assets = loadSceneAssets(plan);
 	REQUIRE(assets.problems.empty());
 
-	render::UploadResult uploaded = renderer.upload(renderScene(plan, *realised.realisation, assets.assets, 0).scene);
-	REQUIRE(uploaded.problems.empty());
-	const render::Scene later = renderScene(plan, *realised.realisation, assets.assets, 6).scene;
-	const render::UpdateResult updated = renderer.update(*uploaded.scene, later);
-	REQUIRE(updated.problems.empty());
-	CHECK(updated.meshesUploaded == 0);
-	CHECK(updated.texturesUploaded == 0);
+	// cam0 sees frame 0, then frame 6: no mesh or texture copied for the second.
+	const render::Camera view(realised.realisation->cameras[0].planFromCamera, render::Pinhole{{64, 36}, {50.0, 50.0, 31.5, 17.5}});
+	REQUIRE(renderer.render(renderScene(plan, *realised.realisation, assets.assets, 0).scene(), view).problems.empty());
+	const render::Renderer::DeviceCopies first = renderer.uploaded();
+	const render::Scene later = renderScene(plan, *realised.realisation, assets.assets, 6).scene();
+	const render::RenderResult followed = renderer.render(later, view);
+	CHECK(renderer.uploaded().meshes == first.meshes);
+	CHECK(renderer.uploaded().textures == first.textures);
 
-	// cam0 sees what a fresh upload of frame 6 shows it.
-	render::View view;
-	view.worldFromCamera = realised.realisation->cameras[0].planFromCamera;
-	view.image = {64, 36};
-	view.intrinsics = {50.0, 50.0, 31.5, 17.5};
-	const render::RenderResult viaUpdate = renderer.render(*uploaded.scene, view);
-	render::UploadResult fresh = renderer.upload(later);
-	REQUIRE(fresh.problems.empty());
-	const render::RenderResult viaUpload = renderer.render(*fresh.scene, view);
-	REQUIRE(viaUpdate.problems.empty());
-	REQUIRE(viaUpload.problems.empty());
-	CHECK(std::memcmp(viaUpdate.image.data(), viaUpload.image.data(), viaUpload.image.byteSize()) == 0);
+	// And it shows what a renderer that drew frame 6 alone shows.
+	render::Renderer fresh(render::testing::device());
+	const render::RenderResult alone = fresh.render(later, view);
+	REQUIRE(followed.problems.empty());
+	REQUIRE(alone.problems.empty());
+	CHECK(std::memcmp(followed.image.data(), alone.image.data(), alone.image.byteSize()) == 0);
 }
 
 TEST_CASE("a board whose drawing changed is drawn again, and one that only moved is not", "[rigplan][scene][mover]")

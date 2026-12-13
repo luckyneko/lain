@@ -17,7 +17,6 @@
 #include <lain/image/convert.h>
 #include <lain/image/procedural.h>
 #include <lain/image/transfercurve.h>
-#include <lain/render/capture.h>
 #include <lain/render/renderer.h>
 #include <lain/render/testing/gpu.h>
 #include <lain/render/testing/testcameras.h>
@@ -102,20 +101,10 @@ static render::Scene boardScene(const board::Rendering& rendering, const board::
 	boardFromMesh[3][1] = (y0 + y1) / 2;
 
 	render::Scene scene;
-	scene.meshes = {render::testing::square()};
-	scene.textures = {std::make_shared<const image::Image>(rendering.raster)};
-	render::Material material;
-	material.diffuse = image::ColorRGBf{1.0f, 1.0f, 1.0f};
-	material.texture = 0;
-	scene.materials = {material};
-	render::Instance instance;
-	instance.mesh = 0;
-	instance.materials = {0};
-	instance.worldFromMesh = cameraFromBoard.matrix() * boardFromMesh;
-	scene.instances = {instance};
-	scene.ambient = image::ColorRGBf{1.0f, 1.0f, 1.0f};
+	scene.instances.push_back(render::Instance{render::testing::square(), cameraFromBoard.matrix() * boardFromMesh, {render::Material({1.0f, 1.0f, 1.0f}, std::make_shared<const image::Image>(rendering.raster))}});
+	scene.ambient = {1.0f, 1.0f, 1.0f};
 	const float grey = image::transferCurve(image::ColorSpace::sRGB).toLinear(128.0f / 255.0f);
-	scene.background = image::ColorRGBf{grey, grey, grey};
+	scene.background = {grey, grey, grey};
 	return scene;
 }
 
@@ -124,13 +113,9 @@ static render::Scene boardScene(const board::Rendering& rendering, const board::
 static image::Image captured(render::Renderer& renderer, const render::Scene& scene, const CameraModel& model,
 							 const render::CaptureSettings& settings = {})
 {
-	render::RayTableResult table = render::RayTable::build(model, settings);
-	REQUIRE(table.table.has_value());
-	render::UploadResult uploaded = renderer.upload(scene);
-	REQUIRE(uploaded.problems.empty());
-	render::GpuRayTableResult rays = renderer.upload(*table.table);
-	REQUIRE(rays.problems.empty());
-	render::RenderResult picture = renderer.capture(*uploaded.scene, *rays.table, {});
+	render::RenderResult picture = renderer.render(scene, render::Camera(math::RigidTransformd{}, render::ModelLens(std::make_shared<const CameraModel>(model), settings)));
+	for (const std::string& problem : picture.problems)
+		UNSCOPED_INFO(problem);
 	REQUIRE(picture.problems.empty());
 	const image::Image grey = image::convert(picture.image, image::PixelFormat::Gray32F);
 	return image::convert(image::convert(grey, image::ColorSpace::sRGB), image::PixelFormat::Gray8);
@@ -336,20 +321,11 @@ static render::Scene proceduralScene(const image::ProceduralTexture& texture, do
 	planeFromMesh[3][0] = width / 2;
 	planeFromMesh[3][1] = height / 2;
 
+	const auto baked = std::make_shared<const image::Image>(image::bakeProceduralTexture(texture, texelsAcross, texelsDown, texelsPerMetre));
 	render::Scene scene;
-	scene.meshes = {render::testing::square()};
-	scene.textures = {std::make_shared<const image::Image>(image::bakeProceduralTexture(texture, texelsAcross, texelsDown, texelsPerMetre))};
-	render::Material material;
-	material.diffuse = image::ColorRGBf{1.0f, 1.0f, 1.0f};
-	material.texture = 0;
-	scene.materials = {material};
-	render::Instance instance;
-	instance.mesh = 0;
-	instance.materials = {0};
-	instance.worldFromMesh = cameraFromPlane.matrix() * planeFromMesh;
-	scene.instances = {instance};
-	scene.ambient = image::ColorRGBf{1.0f, 1.0f, 1.0f};
-	scene.background = image::ColorRGBf{128.0f / 255, 128.0f / 255, 128.0f / 255}; // texturedscene.h's, as a grey level
+	scene.instances.push_back(render::Instance{render::testing::square(), cameraFromPlane.matrix() * planeFromMesh, {render::Material({1.0f, 1.0f, 1.0f}, baked)}});
+	scene.ambient = {1.0f, 1.0f, 1.0f};
+	scene.background = {128.0f / 255, 128.0f / 255, 128.0f / 255}; // texturedscene.h's, as a grey level
 	return scene;
 }
 
@@ -357,13 +333,9 @@ static render::Scene proceduralScene(const image::ProceduralTexture& texture, do
 // treats the procedural texture's grey as the value a pixel records.
 static image::Image greyLevels(render::Renderer& renderer, const render::Scene& scene, const CameraModel& model)
 {
-	render::RayTableResult table = render::RayTable::build(model);
-	REQUIRE(table.table.has_value());
-	render::UploadResult uploaded = renderer.upload(scene);
-	REQUIRE(uploaded.problems.empty());
-	render::GpuRayTableResult rays = renderer.upload(*table.table);
-	REQUIRE(rays.problems.empty());
-	const render::RenderResult picture = renderer.capture(*uploaded.scene, *rays.table, {});
+	const render::RenderResult picture = renderer.render(scene, render::Camera(math::RigidTransformd{}, render::ModelLens(std::make_shared<const CameraModel>(model))));
+	for (const std::string& problem : picture.problems)
+		UNSCOPED_INFO(problem);
 	REQUIRE(picture.problems.empty());
 	image::Image grey(picture.image.width(), picture.image.height(), image::PixelFormat::Gray8, image::ColorSpace::sRGB);
 	const float* light = reinterpret_cast<const float*>(picture.image.data());
@@ -585,8 +557,6 @@ TEST_CASE("a rig plan's board, captured through its realised cameras, is detecte
 	{
 		const rigplan::SceneResult scene = rigplan::renderScene(plan, realisation, assets.assets, frame);
 		REQUIRE(scene.problems.empty());
-		render::UploadResult uploaded = renderer.upload(scene.scene);
-		REQUIRE(uploaded.problems.empty());
 		const std::vector<rigplan::BoardTruth> truth = rigplan::boardTruth(plan, realisation, frame);
 		REQUIRE(truth.size() == 1);
 
@@ -596,11 +566,10 @@ TEST_CASE("a rig plan's board, captured through its realised cameras, is detecte
 			// capture's world is the plan frame, and planFromCamera is lain's camera frame already), then
 			// the camera's own sensor, without noise.
 			const rigplan::RealisedCamera& camera = realisation.cameras[c];
-			render::RayTableResult table = render::RayTable::build(camera.model);
-			REQUIRE(table.table.has_value());
-			render::GpuRayTableResult rays = renderer.upload(*table.table);
-			REQUIRE(rays.problems.empty());
-			const render::RenderResult light = renderer.capture(*uploaded.scene, *rays.table, {camera.planFromCamera});
+			const render::RenderResult light =
+				renderer.render(scene.scene(), render::Camera(camera.planFromCamera, render::ModelLens(std::make_shared<const CameraModel>(camera.model))));
+			for (const std::string& problem : light.problems)
+				UNSCOPED_INFO(problem);
 			REQUIRE(light.problems.empty());
 			const rigplan::SensorSpecification& sensor = plan.specifications.sensors[0];
 			const rigplan::Recorder recorder = *rigplan::Recorder::create(sensor.sensorModel);

@@ -144,7 +144,8 @@ namespace rigplan
 		m_ctx.rememberSession();
 		// The plan's asset jobs are waited for first: quitting while a bake runs costs that bake, never a
 		// crash. Then the visibility map's, the camera view's and the Viewport's GPU state (the map waits for
-		// its counts and the camera view for its ray table first), and the backend, before the device goes.
+		// its counts and the camera view's renderer for a ray table it is building), and the backend, before
+		// the device goes.
 		m_ctx.assets.wait();
 		m_visibility->release();
 		m_visibility.reset();

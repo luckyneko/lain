@@ -8,6 +8,7 @@
 add_executable(test-camera
 	test_distortion.cpp
 	test_projection.cpp
+	test_cubeface.cpp
 	test_cameramodel.cpp
 	test_boardpattern.cpp
 	test_boardseams.cpp

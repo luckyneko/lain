@@ -2,11 +2,11 @@
 
 #include <lain/camera/board/rendering.h>
 #include <lain/core/random.h>
+#include <lain/image/convert.h>
 #include <lain/image/procedural.h>
 #include <lain/io/image/load.h>
 #include <lain/io/mesh/load.h>
 #include <lain/log/log.h>
-#include <lain/render/renderer.h> // storedTexture: each texture made in the form the device keeps
 #include <lain/string/format.h>
 
 #include <algorithm>
@@ -236,7 +236,7 @@ namespace lain::rigplan
 		image::Image raster = std::move(rendered.rendering->raster);
 		if (raster.colorSpace() == image::ColorSpace::Unspecified)
 			raster.setColorSpace(image::ColorSpace::sRGB); // codes as printed
-		raster = render::storedTexture(raster);
+		raster = image::convert(raster, image::PixelFormat::RGBA8, image::ColorSpace::sRGB);
 		const double x0 = -double(margin) / perMetre, x1 = (raster.width() - double(margin)) / perMetre;
 		const double y0 = -double(margin) / perMetre, y1 = (raster.height() - double(margin)) / perMetre;
 		return BoardSheet{std::make_shared<const image::Image>(std::move(raster)), sheet(x0, y0, x1, y1, 0.0, -1.0f, true),
@@ -286,7 +286,7 @@ namespace lain::rigplan
 			log::warn("rigplan: the picture {} states no colour space, so it is taken as sRGB", uri);
 			loaded->setColorSpace(image::ColorSpace::sRGB);
 		}
-		auto picture = std::make_shared<const image::Image>(render::storedTexture(*loaded));
+		auto picture = std::make_shared<const image::Image>(image::convert(*loaded, image::PixelFormat::RGBA8, image::ColorSpace::sRGB));
 		outcome.keep = [uri, picture](SceneAssets& assets)
 		{ assets.pictures[uri] = picture; };
 		return outcome;
@@ -382,7 +382,8 @@ namespace lain::rigplan
 							{
 								const image::ProceduralTexture mixed{key.seed, key.cell};
 								auto baked = std::make_shared<const image::Image>(
-									render::storedTexture(image::bakeProceduralTexture(mixed, key.width, key.height, key.texelsPerMetre)));
+									image::convert(image::bakeProceduralTexture(mixed, key.width, key.height, key.texelsPerMetre), image::PixelFormat::RGBA8,
+												   image::ColorSpace::sRGB));
 								return AssetOutcome{bakeKey(key), [key, baked](SceneAssets& kept)
 													{ kept.baked[key] = baked; },
 													{}};
@@ -524,50 +525,33 @@ namespace lain::rigplan
 		Static,
 	};
 
+	// `material` for every material `mesh` names: a surface drawn plain, or in one colour throughout.
+	static std::vector<render::Material> throughout(const mesh::Mesh& mesh, const render::Material& material)
+	{
+		return std::vector<render::Material>(mesh.materials.size(), material);
+	}
+
 	static SceneResult buildScene(const RigPlan& plan, const Poses& poses, const SceneAssets& assets, std::size_t frame, Drawn drawn)
 	{
 		SceneResult result;
-		render::Scene& scene = result.scene;
 		const bool still = drawn == Drawn::Static;
 
-		// Every surface of a static scene shares one plain material: a distance pass reads none.
-		std::optional<std::size_t> plainMaterial;
-		auto plain = [&]
-		{
-			if (!plainMaterial)
-			{
-				plainMaterial = scene.materials.size();
-				scene.materials.push_back(render::Material{});
-			}
-			return *plainMaterial;
-		};
+		// Every surface of a static scene is drawn plain: a distance pass reads no material.
+		const render::Material plain;
+		const image::ColorRGBf white{1.0f, 1.0f, 1.0f};
 
-		// A picture several surfaces show is one texture of the scene.
-		std::map<const image::Image*, std::size_t> textureIndex;
-		auto texture = [&](const std::shared_ptr<const image::Image>& image)
-		{
-			const auto [at, added] = textureIndex.emplace(image.get(), scene.textures.size());
-			if (added)
-				scene.textures.push_back(image);
-			return at->second;
-		};
-		auto picture = [&](const core::Uri& uri, const std::string& owner) -> std::optional<std::size_t>
+		auto picture = [&](const core::Uri& uri, const std::string& owner) -> std::shared_ptr<const image::Image>
 		{
 			const auto found = assets.pictures.find(uri);
 			if (found == assets.pictures.end())
 			{
 				result.problems.push_back(string::format("{}: the assets hold no picture {}", owner, uri));
-				return std::nullopt;
+				return nullptr;
 			}
-			return texture(found->second);
+			return found->second;
 		};
-		auto place = [&](std::shared_ptr<const mesh::Mesh> mesh, const math::Mat4d& planFromMesh, std::vector<std::size_t> materials,
-						 SceneOwner owner)
-		{
-			scene.instances.push_back({scene.meshes.size(), planFromMesh, std::move(materials)});
-			scene.meshes.push_back(std::move(mesh));
-			result.owners.push_back(owner);
-		};
+		auto place = [&](render::Instance instance, SceneOwner owner)
+		{ result.instances.push_back({owner, std::move(instance)}); };
 
 		const std::vector<Surface> surfaces = surfacesOf(plan);
 		for (std::size_t i = 0; i < surfaces.size(); ++i)
@@ -580,31 +564,34 @@ namespace lain::rigplan
 			}
 			if (still)
 			{
-				place(assets.surfaces[i], math::Mat4d{1.0}, {plain()}, surface.object);
+				place(render::Instance{assets.surfaces[i], math::Mat4d{1.0}, throughout(*assets.surfaces[i], plain)}, surface.object);
 				continue;
 			}
 			render::Material material;
-			material.specular = surface.material->specular;
-			material.shininess = float(surface.material->shininess);
 			if (const auto* colour = std::get_if<SolidColour>(&surface.material->surface))
-				material.diffuse = colour->colour;
-			else if (const auto* image = std::get_if<ImageTexture>(&surface.material->surface))
 			{
-				material.texture = picture(image->image, surface.owner);
-				material.diffuse = material.texture ? image::ColorRGBf{1.0f, 1.0f, 1.0f} : kAwaited;
+				material = render::Material(colour->colour);
 			}
 			else
 			{
-				const BakeKey key = bakeOf(std::get<image::ProceduralTexture>(surface.material->surface), surface);
-				const auto found = assets.baked.find(key);
-				if (found == assets.baked.end())
-					result.problems.push_back(string::format("{}: the assets hold no bake of its procedural texture", surface.owner));
+				std::shared_ptr<const image::Image> texture;
+				if (const auto* image = std::get_if<ImageTexture>(&surface.material->surface))
+				{
+					texture = picture(image->image, surface.owner);
+				}
 				else
-					material.texture = texture(found->second);
-				material.diffuse = material.texture ? image::ColorRGBf{1.0f, 1.0f, 1.0f} : kAwaited;
+				{
+					const auto found = assets.baked.find(bakeOf(std::get<image::ProceduralTexture>(surface.material->surface), surface));
+					if (found != assets.baked.end())
+						texture = found->second;
+					else
+						result.problems.push_back(string::format("{}: the assets hold no bake of its procedural texture", surface.owner));
+				}
+				material = texture ? render::Material(white, texture) : render::Material(kAwaited);
 			}
-			scene.materials.push_back(material);
-			place(assets.surfaces[i], math::Mat4d{1.0}, {scene.materials.size() - 1}, surface.object);
+			material.specular = surface.material->specular;
+			material.shininess = float(surface.material->shininess);
+			place(render::Instance{assets.surfaces[i], math::Mat4d{1.0}, throughout(*assets.surfaces[i], material)}, surface.object);
 		}
 
 		for (const Prop& prop : plan.props)
@@ -623,27 +610,22 @@ namespace lain::rigplan
 			std::shared_ptr<const mesh::Mesh> mesh(clip, &clip->frames[shown]); // shares the clip's lifetime, copies nothing
 			if (still)
 			{
-				const std::vector<std::size_t> materials(mesh->materials.size(), plain());
-				place(std::move(mesh), planFromProp(prop, frame), materials, {SceneObject::Prop, prop.id});
+				std::vector<render::Material> materials = throughout(*mesh, plain);
+				place(render::Instance{std::move(mesh), planFromProp(prop, frame), std::move(materials)}, {SceneObject::Prop, prop.id});
 				continue;
 			}
-			std::vector<std::size_t> materials;
+			std::vector<render::Material> materials;
 			for (const mesh::Material& own : mesh->materials)
 			{
-				render::Material material;
-				material.diffuse = own.diffuse; // MTL multiplies Kd by map_Kd, as the renderer does
-				if (own.diffuseTexture)
-				{
-					material.texture = picture(*own.diffuseTexture, owner);
-					if (!material.texture)
-						material.diffuse = kAwaited;
-				}
+				// MTL multiplies Kd by map_Kd, as the renderer does.
+				std::shared_ptr<const image::Image> texture = own.diffuseTexture ? picture(*own.diffuseTexture, owner) : nullptr;
+				const bool awaited = own.diffuseTexture && !texture;
+				render::Material material(awaited ? kAwaited : own.diffuse, std::move(texture));
 				material.specular = own.specular;
 				material.shininess = own.shininess;
-				materials.push_back(scene.materials.size());
-				scene.materials.push_back(material);
+				materials.push_back(std::move(material));
 			}
-			place(std::move(mesh), planFromProp(prop, frame), std::move(materials), {SceneObject::Prop, prop.id});
+			place(render::Instance{std::move(mesh), planFromProp(prop, frame), std::move(materials)}, {SceneObject::Prop, prop.id});
 		}
 
 		for (const BoardMover& board : plan.boards)
@@ -658,15 +640,9 @@ namespace lain::rigplan
 			}
 			const BoardSheet& drawing = found->second;
 			const math::Mat4d planFromSheet = planFromBoard(board, frame).matrix();
-			render::Material print;
-			print.diffuse = {1.0f, 1.0f, 1.0f};
-			print.texture = texture(drawing.raster);
-			scene.materials.push_back(print);
-			place(drawing.print, planFromSheet, {scene.materials.size() - 1}, {SceneObject::Board, board.id});
-			render::Material back;
-			back.diffuse = {1.0f, 1.0f, 1.0f};
-			scene.materials.push_back(back);
-			place(drawing.back, planFromSheet, {scene.materials.size() - 1}, {SceneObject::Board, board.id});
+			place(render::Instance{drawing.print, planFromSheet, throughout(*drawing.print, render::Material(white, drawing.raster))},
+				  {SceneObject::Board, board.id});
+			place(render::Instance{drawing.back, planFromSheet, throughout(*drawing.back, render::Material(white))}, {SceneObject::Board, board.id});
 		}
 
 		// Each pole, floor to top at its mount (CONTEXT.md, "Mount"): real geometry, occluding what is
@@ -684,15 +660,8 @@ namespace lain::rigplan
 				result.problems.push_back(string::format("pole '{}': the assets hold no mesh for it", plan.mounts[i].name));
 				continue;
 			}
-			if (still)
-			{
-				place(found->second, planFromMount->matrix(), {plain()}, {SceneObject::Pole, plan.mounts[i].id});
-				continue;
-			}
-			render::Material grey;
-			grey.diffuse = {0.5f, 0.5f, 0.5f};
-			scene.materials.push_back(grey);
-			place(found->second, planFromMount->matrix(), {scene.materials.size() - 1}, {SceneObject::Pole, plan.mounts[i].id});
+			const render::Material grey = still ? plain : render::Material({0.5f, 0.5f, 0.5f});
+			place(render::Instance{found->second, planFromMount->matrix(), throughout(*found->second, grey)}, {SceneObject::Pole, plan.mounts[i].id});
 		}
 
 		for (std::size_t i = 0; i < plan.lights.size() && !still; ++i)
@@ -706,15 +675,17 @@ namespace lain::rigplan
 				result.problems.push_back(string::format("light '{}': no specification '{}'", plan.lights[i].name, plan.lights[i].light));
 				continue;
 			}
-			render::Light light;
-			light.kind = specification->kind == LightKind::Spot ? render::LightKind::Spot : render::LightKind::Point;
-			light.position = planFromLight->translation();
-			light.direction = planFromLight->rotate({0.0, 0.0, 1.0}); // camera-frame axes: it shines along +Z
-			light.colour = specification->colour;
-			light.intensity = specification->intensity;
-			light.innerConeDegrees = specification->innerConeDegrees;
-			light.outerConeDegrees = specification->outerConeDegrees;
-			scene.lights.push_back(light);
+			const math::Vec3d position = planFromLight->translation();
+			if (specification->kind == LightKind::Spot)
+			{
+				const math::Vec3d direction = planFromLight->rotate({0.0, 0.0, 1.0}); // camera-frame axes: it shines along +Z
+				result.lights.emplace_back(position, specification->colour, specification->intensity,
+										   render::Light::Cone{direction, specification->innerConeDegrees, specification->outerConeDegrees});
+			}
+			else
+			{
+				result.lights.emplace_back(position, specification->colour, specification->intensity);
+			}
 		}
 		return result;
 	}
@@ -744,6 +715,15 @@ namespace lain::rigplan
 		if (!lightsMatch)
 			result.problems.push_back("the realisation is not of this rig plan: its lights differ");
 		return result;
+	}
+
+	render::Scene SceneResult::scene() const
+	{
+		render::Scene drawn;
+		for (const SceneInstance& placed : instances)
+			drawn.instances.push_back(placed.instance);
+		drawn.lights = lights;
+		return drawn;
 	}
 
 	SceneResult renderScene(const RigPlan& plan, const Realisation& realisation, const SceneAssets& assets, std::size_t frame)

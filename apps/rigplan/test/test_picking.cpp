@@ -19,6 +19,7 @@
 
 #include <filesystem>
 #include <string>
+#include <variant>
 
 namespace fs = std::filesystem;
 namespace math = lain::math;
@@ -55,10 +56,11 @@ static rp::RigPlan editorPlan()
 }
 
 // Where `view` puts plan point `p`, in pixels.
-static math::Vec2d project(const lain::render::View& view, const math::Vec3d& p)
+static math::Vec2d project(const lain::render::Camera& view, const math::Vec3d& p)
 {
-	const math::Vec3d c = view.worldFromCamera.inverse().apply(p);
-	return {view.intrinsics.fx * c.x / c.z + view.intrinsics.cx, view.intrinsics.fy * c.y / c.z + view.intrinsics.cy};
+	const math::Vec3d c = view.worldFromCamera().inverse().apply(p);
+	const lain::camera::Intrinsics& k = std::get<lain::render::Pinhole>(view.lens()).intrinsics;
+	return {k.fx * c.x / c.z + k.cx, k.fy * c.y / c.z + k.cy};
 }
 
 TEST_CASE("a click on each object's projected centre picks it", "[rigplan][picking]")
@@ -69,7 +71,7 @@ TEST_CASE("a click on each object's projected centre picks it", "[rigplan][picki
 	orbit.target = {0.0, 0.0, 1.0};
 	orbit.distance = 9.0;
 	orbit.pitchDegrees = 35.0;
-	const lain::render::View view = rigplan::viewOf(orbit, kPane);
+	const lain::render::Camera view = rigplan::viewOf(orbit, kPane);
 
 	struct Case
 	{
@@ -94,13 +96,13 @@ TEST_CASE("a click on each object's projected centre picks it", "[rigplan][picki
 	};
 	for (const Case& c : cases)
 	{
-		const Selection picked = rigplan::pick(d.plan, d.layout, d.scene, rigplan::rayThrough(view, project(view, c.centre)));
+		const Selection picked = rigplan::pick(d.plan, d.layout, d.scene, view.ray(project(view, c.centre)));
 		INFO(c.what << ": picked kind " << int(picked.kind) << " " << picked.id.toString());
 		CHECK(picked == c.expected);
 	}
 
 	// Looking away from the room, there is nothing to pick.
-	CHECK(rigplan::pick(d.plan, d.layout, d.scene, rigplan::Ray{view.worldFromCamera.translation(), {0.0, -1.0, 0.0}}) == Selection::nothing());
+	CHECK(rigplan::pick(d.plan, d.layout, d.scene, lain::math::Ray3d{view.worldFromCamera().translation(), {0.0, -1.0, 0.0}}) == Selection::nothing());
 }
 
 TEST_CASE("a camera in front of a wall wins over the wall", "[rigplan][picking]")
@@ -117,7 +119,7 @@ TEST_CASE("a camera in front of a wall wins over the wall", "[rigplan][picking]"
 	wall.centre = cam1.translation() - forward * 0.07; // its body reaches 0.05 behind its optical centre
 	wall.aim = rp::aimOf(cam1.rotation());
 	plan.planes.push_back(wall);
-	const rigplan::Ray look{cam1.translation() + forward * 2.0, -forward};
+	const lain::math::Ray3d look{cam1.translation() + forward * 2.0, -forward};
 
 	const Drawn d = drawn(plan);
 	CHECK(rigplan::pick(d.plan, d.layout, d.scene, look) == Selection::object(Selected::Camera, editorplan::cam1Id));
@@ -133,9 +135,9 @@ TEST_CASE("the ray through a pixel is the pinhole's", "[rigplan][picking]")
 {
 	rigplan::Orbit orbit;
 	orbit.yawDegrees = 60;
-	const lain::render::View view = rigplan::viewOf(orbit, kPane);
+	const lain::render::Camera view = rigplan::viewOf(orbit, kPane);
 	const math::Vec3d point{1.5, -0.5, 2.0};
-	const rigplan::Ray ray = rigplan::rayThrough(view, project(view, point));
+	const lain::math::Ray3d ray = view.ray(project(view, point));
 	CHECK(math::length(ray.direction) == Catch::Approx(1.0));
 	const math::Vec3d toPoint = point - ray.origin;
 	CHECK(math::length(toPoint - ray.direction * math::dot(toPoint, ray.direction)) < 1e-9);

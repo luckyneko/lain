@@ -2,6 +2,7 @@
 
 #include <lain/core/uri.h>
 #include <lain/image/color.h>
+#include <lain/math/ray.h>
 #include <lain/math/types.h>
 #include <lain/media/framespec.h> // FrameRate
 
@@ -50,6 +51,14 @@ namespace lain::mesh
 	// not cover the indices in order or name a material it lacks, or a position that is not finite.
 	// Empty when it is usable. What a reader produced is checked against this before anyone draws it.
 	std::vector<std::string> validate(const Mesh& mesh);
+
+	// The distance along `ray` to the nearest of `mesh`'s triangles placed by `worldFromMesh` (a point
+	// (x, y, z, 1) of the mesh into the frame `ray` is in, which need not be rigid), or none. A triangle
+	// is met from either side, never behind the ray's origin or edge on, with a hair of slack on its
+	// edges so a ray along an edge two triangles share cannot fall between them by rounding. Brute force
+	// over every triangle, which a room, a few boxes and a few props cost nothing to ask; a scene of
+	// large meshes would want a bounding volume hierarchy first.
+	std::optional<double> hit(const Mesh& mesh, const math::Mat4d& worldFromMesh, const math::Ray3d& ray);
 
 	// A finite run of meshes at a frame rate (CONTEXT.md, "Mesh clip"): an animation a prop may play on
 	// a loop while its path moves it. A static mesh is a clip of one.

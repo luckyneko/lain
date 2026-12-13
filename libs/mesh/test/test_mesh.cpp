@@ -1,11 +1,13 @@
 // Meshes: what makes one usable, and which clip frame a capture frame shows.
 
+#include <lain/math/types.h>
 #include <lain/mesh/mesh.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -106,6 +108,29 @@ TEST_CASE("a mesh with a broken part is not usable", "[mesh]")
 		m.parts[1].material = 2;
 		REQUIRE(refused(m));
 	}
+}
+
+TEST_CASE("a mesh is hit where its placed triangles are", "[mesh][hit]")
+{
+	// The quad, 1 m across, doubled and moved 3 m ahead: a ray along +Z through its centre meets it at 3 m,
+	// along the diagonal its two triangles share; one 1.5 m across still does, as it would not unscaled.
+	using lain::math::Ray3d;
+	using lain::math::Vec3d;
+	const lain::math::Mat4d placement =
+		lain::math::scale(lain::math::translate(lain::math::Mat4d{1.0}, Vec3d{0.0, 0.0, 3.0}), Vec3d{2.0});
+	const Mesh m = quad();
+	const std::optional<double> centre = lain::mesh::hit(m, placement, Ray3d{{1.0, 1.0, 0.0}, {0.0, 0.0, 1.0}});
+	REQUIRE(centre);
+	CHECK(std::abs(*centre - 3.0) < 1e-12);
+	CHECK(lain::mesh::hit(m, placement, Ray3d{{1.5, 1.8, 0.0}, {0.0, 0.0, 1.0}}));
+	CHECK_FALSE(lain::mesh::hit(m, placement, Ray3d{{2.5, 1.0, 0.0}, {0.0, 0.0, 1.0}}));
+	CHECK_FALSE(lain::mesh::hit(m, placement, Ray3d{{1.0, 1.0, 0.0}, {0.0, 0.0, -1.0}})); // behind the ray's origin
+	CHECK_FALSE(lain::mesh::hit(m, placement, Ray3d{{1.0, 1.0, 3.0}, {1.0, 0.0, 0.0}}));  // edge on
+
+	// From behind, it is met all the same: a surface is seen from both sides.
+	const std::optional<double> back = lain::mesh::hit(m, placement, Ray3d{{1.0, 1.0, 5.0}, {0.0, 0.0, -1.0}});
+	REQUIRE(back);
+	CHECK(std::abs(*back - 2.0) < 1e-12);
 }
 
 static MeshClip clipOf(std::size_t frames, lain::media::FrameRate rate)

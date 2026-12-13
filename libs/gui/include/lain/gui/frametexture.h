@@ -14,7 +14,7 @@ namespace lain::gui
 	// What a frame-resolved texture is drawn from: the texture for one frame in flight, by the index
 	// acm::Renderer::render hands that frame's callbacks (below acm::Renderer::MaxFramesInFlight). It
 	// answers a texture a fragment shader can sample, in shader-read layout by the time the frame's
-	// draw pass runs (a render::Viewport's is, once its record() has run in that frame's pre-pass), or
+	// draw pass runs (a render::Target's is, once Renderer::record has run in that frame's pre-pass), or
 	// an invalid texture for "nothing to show", which draws transparent.
 	using FrameTextureProvider = std::function<acm::Texture(std::uint32_t frame)>;
 
@@ -24,7 +24,7 @@ namespace lain::gui
 	} // namespace detail
 
 	// A texture a pane shows but did not upload, which can differ from one frame in flight to the
-	// next: a render::Viewport's picture is drawn into a texture per frame, and only once the frame's
+	// next: a pane's picture is drawn into a render::Target per frame in flight, and only once the frame's
 	// pre-pass records it, after the UI was built. So what a pane draws is a STAND-IN, and
 	// Context::render(cmd, frameIndex) asks the provider for that frame's texture and puts its
 	// descriptor where the stand-in was, just before ImGui records the frame. A texture replaced in

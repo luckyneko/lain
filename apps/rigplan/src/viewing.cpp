@@ -8,6 +8,12 @@ namespace rigplan
 	namespace math = lain::math;
 	namespace rp = lain::rigplan;
 
+	// Where `instance` places its mesh's point `p`.
+	static math::Vec3d placed(const lain::render::Instance& instance, const math::Vec3f& p)
+	{
+		return math::Vec3d(instance.worldFromMesh * math::Vec4d(math::Vec3d(p), 1.0));
+	}
+
 	// A box growing to hold what it is given.
 	struct GrowingBounds
 	{
@@ -21,12 +27,12 @@ namespace rigplan
 			bounds->upper = math::max(bounds->upper, point);
 		}
 
-		void add(const lain::render::Scene& scene, const lain::render::Instance& instance)
+		void add(const lain::render::Instance& instance)
 		{
-			if (instance.mesh >= scene.meshes.size() || !scene.meshes[instance.mesh])
+			if (!instance.mesh)
 				return;
-			for (const math::Vec3f& p : scene.meshes[instance.mesh]->positions)
-				add(math::Vec3d(instance.worldFromMesh * math::Vec4d(math::Vec3d(p), 1.0)));
+			for (const math::Vec3f& p : instance.mesh->positions)
+				add(placed(instance, p));
 		}
 
 		void addPath(const rp::Path& path)
@@ -39,8 +45,8 @@ namespace rigplan
 	std::optional<Bounds> boundsOfEverything(const rp::RigPlan& plan, const rp::NominalLayout& layout, const rp::SceneResult& scene)
 	{
 		GrowingBounds grow;
-		for (const lain::render::Instance& instance : scene.scene.instances)
-			grow.add(scene.scene, instance);
+		for (const rp::SceneInstance& drawn : scene.instances)
+			grow.add(drawn.instance);
 		for (const rp::NominalLayout::Camera& camera : layout.cameras)
 		{
 			if (camera.planFromCamera)
@@ -94,10 +100,10 @@ namespace rigplan
 			return boundsOfEverything(plan, layout, scene);
 
 		GrowingBounds grow;
-		for (std::size_t i = 0; i < scene.scene.instances.size() && i < scene.owners.size(); ++i)
+		for (const rp::SceneInstance& drawn : scene.instances)
 		{
-			if (owns(selection, scene.owners[i]))
-				grow.add(scene.scene, scene.scene.instances[i]);
+			if (owns(selection, drawn.owner))
+				grow.add(drawn.instance);
 		}
 		// What has no instance of its own: a camera, a light, a fixed point, a key, and what a mount carries.
 		for (std::size_t i = 0; i < plan.cameras.size() && i < layout.cameras.size(); ++i)
@@ -142,24 +148,24 @@ namespace rigplan
 
 	std::vector<bool> cutawayMask(const rp::RigPlan& plan, const rp::SceneResult& scene, const math::Vec3d& eye)
 	{
-		std::vector<bool> hidden(scene.scene.instances.size(), false);
+		std::vector<bool> hidden(scene.instances.size(), false);
 		if (!plan.room)
 			return hidden;
 		const math::Vec3d inside{plan.room->centre.x, plan.room->centre.y, plan.room->size.z / 2.0};
-		for (std::size_t i = 0; i < scene.scene.instances.size() && i < scene.owners.size(); ++i)
+		for (std::size_t i = 0; i < scene.instances.size(); ++i)
 		{
-			if (scene.owners[i].object != rp::SceneObject::Room)
+			if (scene.instances[i].owner.object != rp::SceneObject::Room)
 				continue;
-			const lain::render::Instance& instance = scene.scene.instances[i];
-			if (instance.mesh >= scene.scene.meshes.size() || !scene.scene.meshes[instance.mesh])
+			const lain::render::Instance& instance = scene.instances[i].instance;
+			if (!instance.mesh)
 				continue;
-			const lain::mesh::Mesh& mesh = *scene.scene.meshes[instance.mesh];
+			const lain::mesh::Mesh& mesh = *instance.mesh;
 			if (mesh.indices.size() < 3)
 				continue;
 			// The surface's plane, from its first triangle; whichever way it winds, the room's inside and the
 			// eye on opposite sides of it is the eye outside the surface.
 			const auto at = [&](std::uint32_t index)
-			{ return math::Vec3d(instance.worldFromMesh * math::Vec4d(math::Vec3d(mesh.positions[index]), 1.0)); };
+			{ return placed(instance, mesh.positions[index]); };
 			const math::Vec3d a = at(mesh.indices[0]);
 			const math::Vec3d n = math::cross(at(mesh.indices[1]) - a, at(mesh.indices[2]) - a);
 			hidden[i] = math::dot(eye - a, n) * math::dot(inside - a, n) < 0.0;
@@ -170,32 +176,31 @@ namespace rigplan
 	rp::SceneResult cutaway(const rp::RigPlan& plan, const rp::SceneResult& scene, const math::Vec3d& eye)
 	{
 		const std::vector<bool> hidden = cutawayMask(plan, scene, eye);
-		rp::SceneResult shown = scene;
-		shown.scene.instances.clear();
-		shown.owners.clear();
-		for (std::size_t i = 0; i < scene.scene.instances.size(); ++i)
+		rp::SceneResult shown;
+		for (std::size_t i = 0; i < scene.instances.size(); ++i)
 		{
-			if (hidden[i])
-				continue;
-			shown.scene.instances.push_back(scene.scene.instances[i]);
-			if (i < scene.owners.size())
-				shown.owners.push_back(scene.owners[i]);
+			if (!hidden[i])
+				shown.instances.push_back(scene.instances[i]);
 		}
+		shown.lights = scene.lights;
+		shown.problems = scene.problems;
 		return shown;
 	}
 
 	lain::render::Grid floorGrid(const rp::RigPlan& plan)
 	{
-		lain::render::Grid grid;
-		grid.spacing = 0.1;
-		grid.majorEvery = 10;
+		math::Vec3d origin{0.0};
+		math::Vec2d extent{20.0};
 		if (plan.room && plan.room->size.x > 0.0 && plan.room->size.y > 0.0) // a room of no floor is check()'s to report
 		{
-			grid.origin = {plan.room->centre.x, plan.room->centre.y, 0.0};
-			grid.extent = {plan.room->size.x / 2.0, plan.room->size.y / 2.0};
+			origin = {plan.room->centre.x, plan.room->centre.y, 0.0};
+			extent = {plan.room->size.x / 2.0, plan.room->size.y / 2.0};
 		}
-		else
-			grid.extent = {20.0, 20.0};
+		lain::render::Grid grid;
+		grid.origin = origin;
+		grid.extent = extent;
+		grid.spacing = 0.1;
+		grid.majorEvery = 10;
 		return grid;
 	}
 } // namespace rigplan

@@ -4,7 +4,7 @@
 
 #include <lain/gui/gizmo.h>
 #include <lain/math/types.h>
-#include <lain/render/view.h>
+#include <lain/render/camera.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
 
@@ -78,7 +78,7 @@ namespace rigplan
 	bool apply(lain::rigplan::RigPlan& plan, const lain::rigplan::NominalLayout& layout, const Selection& selection, std::size_t frame,
 			   GizmoMode mode, const lain::math::Mat4d& manipulated);
 
-	// The view and projection ImGuizmo expects for `view`'s pinhole: column-major float[16], OpenGL's
+	// The view and projection ImGuizmo expects for `view`, a pinhole camera: column-major float[16], OpenGL's
 	// camera axes (x right, y up, looking down -z) and clip space (y up, depth -1 at the near plane and 1
 	// at the far one). So a point lain's projection puts at pixel (u, v) of `view` is where ImGuizmo puts
 	// it on a pane showing the view: (u + 0.5, v + 0.5) of the image's width and height, from its
@@ -88,5 +88,5 @@ namespace rigplan
 		std::array<float, 16> view;
 		std::array<float, 16> projection;
 	};
-	GizmoMatrices gizmoMatrices(const lain::render::View& view);
+	GizmoMatrices gizmoMatrices(const lain::render::Camera& view);
 } // namespace rigplan

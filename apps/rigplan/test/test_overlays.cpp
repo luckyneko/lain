@@ -71,13 +71,13 @@ TEST_CASE("a camera's frustum is drawn from its optical centre to where its mode
 {
 	const rp::RigPlan plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
 	const rp::NominalLayout layout = rp::nominalLayout(plan);
-	const std::vector<lain::render::Segment> lines = rigplan::overlays(plan, layout, rp::SceneResult{}, {});
+	const std::vector<rigplan::OverlayLine> lines = rigplan::overlays(plan, layout, rp::SceneResult{}, {});
 	const math::RigidTransformd& pose = *layout.cameras[0].planFromCamera;
 	const std::vector<math::Vec3d> outline = rigplan::frustumOutline(*layout.cameras[0].model, 1.0);
 	for (int c = 0; c < 4; ++c)
 	{
 		const math::Vec3d corner = pose.apply(outline[std::size_t(c * rigplan::kFrustumSamples)]);
-		const bool drawn = std::any_of(lines.begin(), lines.end(), [&](const lain::render::Segment& s)
+		const bool drawn = std::any_of(lines.begin(), lines.end(), [&](const rigplan::OverlayLine& s)
 									   { return math::length(s.from - pose.translation()) < 1e-12 && math::length(s.to - corner) < 1e-12; });
 		CHECK(drawn);
 	}
@@ -92,7 +92,7 @@ TEST_CASE("what is selected is drawn in the highlight colour, and nothing else i
 		rigplan::OverlayOptions options;
 		options.selection = selection;
 		std::size_t n = 0;
-		for (const lain::render::Segment& s : rigplan::overlays(plan, layout, rp::SceneResult{}, options))
+		for (const rigplan::OverlayLine& s : rigplan::overlays(plan, layout, rp::SceneResult{}, options))
 			n += s.colour == rigplan::kSelectedColour ? 1 : 0;
 		return n;
 	};
