@@ -61,7 +61,7 @@ namespace lain::render::testing
 	// A pixel of a display: its 8-bit sRGB codes.
 	inline std::array<int, 4> codes(const image::Image& picture, int x, int y)
 	{
-		const image::ColorRGBA8& p = picture.as<image::ColorRGBA8>()(x, y);
+		const image::ColorRGBA8 p = picture.as<image::ColorRGBA8>()(x, y);
 		return {p.r, p.g, p.b, p.a};
 	}
 
