@@ -47,9 +47,11 @@ namespace lain::rigplan
 	};
 
 	// One physical build of a rig plan (CONTEXT.md, "Realisation"), in the order the rig plan lists
-	// its mounts, cameras and lights.
+	// its mounts, cameras and lights. It holds that rig plan, as realise() read it, so whatever draws or
+	// measures a build reads the plan it is a build of and no other.
 	struct Realisation
 	{
+		RigPlan plan;
 		std::vector<RealisedMount> mounts;
 		std::vector<RealisedCamera> cameras;
 		std::vector<RealisedLight> lights;

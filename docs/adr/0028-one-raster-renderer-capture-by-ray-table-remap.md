@@ -210,7 +210,8 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
   is private to the library. Since 2026-12-08 the cube is `rigplan::DistanceCube`, which draws a face
   through `pinhole(face, pose)`, and the face arithmetic is `camera::CubeFace`'s. Since 2026-12-09 a
   distance render is a pinhole `Camera` drawn into a `Target` of kind `Distance`, and the cube's
-  `camera(face, pose, depth)` is that face's camera.)*
+  `camera(face, pose, depth)` is that face's camera. Since 2026-12-22 the cube holds the camera it is
+  the cube of, model and pose, so `camera(face)` is.)*
   *(Built 2026-11-02, M15 sub-slice 9g: of the five faces, a camera draws only those its image
   reaches, so a narrow lens draws one. A cell's distance is read at the nearest texel, never blended.)*
   It has no cube or array-layer texture, so an intermediate image past 180° is six 2D textures in

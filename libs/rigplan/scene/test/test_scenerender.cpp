@@ -5,7 +5,7 @@
 #include <lain/render/testing/gpu.h>
 #include <lain/render/testing/rendered.h>
 #include <lain/render/testing/testscene.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -44,9 +44,9 @@ TEST_CASE("a camera at rest in a room sees its north wall ahead and its floor be
 
 	const RealisationResult realised = realise(plan);
 	REQUIRE(realised.realisation);
-	const AssetsResult assets = loadSceneAssets(plan);
-	REQUIRE(assets.problems.empty());
-	const SceneResult scene = renderScene(plan, *realised.realisation, assets.assets, 0);
+	const SceneAssets assets = SceneAssets::load(plan);
+	REQUIRE(assets.problems().empty());
+	const SceneResult scene = assets.renderScene(*realised.realisation, 0);
 	REQUIRE(scene.problems.empty());
 
 	// A camera at rest on the same hook, as a rig plan places one: looking north, image down along -Z.
@@ -100,8 +100,8 @@ TEST_CASE("a pole hides what is behind it", "[rigplan][scene][gpu]")
 
 	const RealisationResult realised = realise(plan);
 	REQUIRE(realised.realisation);
-	const AssetsResult assets = loadSceneAssets(plan);
-	const SceneResult scene = renderScene(plan, *realised.realisation, assets.assets, 0);
+	const SceneAssets assets = SceneAssets::load(plan);
+	const SceneResult scene = assets.renderScene(*realised.realisation, 0);
 	REQUIRE(scene.problems.empty());
 
 	// Pixel (32, 32) looks straight along the axis.

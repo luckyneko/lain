@@ -29,9 +29,13 @@ namespace lain::rigplan
 	class DistanceCube
 	{
 	public:
-		// A cube of no faces, which sees nothing.
-		DistanceCube() = default;
-		DistanceCube(const camera::CameraModel& model, std::uint32_t size);
+		// The cube of a camera of `model` at `worldFromCamera` (camera-frame coordinates, X right, Y down, Z
+		// forward), its faces `size` texels a side and none of them drawn yet.
+		DistanceCube(const camera::CameraModel& model, const math::RigidTransformd& worldFromCamera, std::uint32_t size);
+
+		// The camera it is the cube of.
+		const camera::CameraModel& model() const { return m_model; }
+		const math::RigidTransformd& worldFromCamera() const { return m_worldFromCamera; }
 
 		std::size_t faces() const { return m_faces.size(); }
 
@@ -39,11 +43,11 @@ namespace lain::rigplan
 		static constexpr double kNearest = 0.05;
 		static constexpr double kFarthest = 100;
 
-		// Face `face`, the 90-degree pinhole that sees it from a camera at `worldFromCamera`: draw it through
+		// Face `face`, the 90-degree pinhole that sees it from the cube's camera's optical centre: draw it through
 		// render::Renderer::render into a Distance target, and set() what it drew. Its near plane is
 		// kNearest times the cosine of a face's widest angle, since a camera's near plane is measured along
 		// its axis. None for a face the cube has not.
-		std::optional<render::Camera> camera(std::size_t face, const math::RigidTransformd& worldFromCamera) const;
+		std::optional<render::Camera> camera(std::size_t face) const;
 
 		// Holds `distances` as face `face`'s: render::Renderer::render of camera(face) into
 		// Target::Kind::Distance, so Gray32F at the face's size. Returns why it was refused, or empty.
@@ -72,7 +76,9 @@ namespace lain::rigplan
 			camera::CubeFace axis = camera::CubeFace::Front;
 			image::Image distances;
 		};
-		std::uint32_t m_size = 0;
+		camera::CameraModel m_model;
+		math::RigidTransformd m_worldFromCamera;
+		std::uint32_t m_size;
 		std::vector<Face> m_faces;
 	};
 } // namespace lain::rigplan

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "lain/rigplan/realisation.h"
-#include "lain/rigplan/rigplan.h"
 
 #include <lain/camera/registration/report.h>
 #include <lain/core/uuid.h>
@@ -59,13 +58,13 @@ namespace lain::rigplan
 		std::vector<CameraCorners> cameras;	 // every camera, in the rig plan's order
 	};
 
-	// Every board of `plan` at capture frame `frame`, in the rig plan's order. `realisation` must be
-	// `plan`'s and `plan` must pass check(): a board whose pattern makes no board is skipped.
-	std::vector<BoardTruth> boardTruth(const RigPlan& plan, const Realisation& realisation, std::size_t frame);
+	// Every board of the realisation's rig plan at capture frame `frame`, in the rig plan's order. A board
+	// whose pattern makes no board, which check() refuses, is skipped.
+	std::vector<BoardTruth> boardTruth(const Realisation& realisation, std::size_t frame);
 
 	// The camera the truth's rig is relative to: the rig plan's reference, or its first camera when it
 	// names none. Null when there is no camera.
-	const RealisedCamera* referenceCamera(const RigPlan& plan, const Realisation& realisation);
+	const RealisedCamera* referenceCamera(const Realisation& realisation);
 
 	// `poses` as a registered rig (CONTEXT.md, "Registered rig") relative to the camera named
 	// `reference`: every camera's transform from that one's, metric, each named by its name, which is
@@ -75,7 +74,7 @@ namespace lain::rigplan
 	// `reference` must be one of `poses`.
 	camera::registration::RegisteredRig rigRelativeTo(const std::vector<CameraPose>& poses, const std::string& reference);
 
-	// The realisation's rig relative to referenceCamera(): what truth/rig.json holds. `plan` must have a
+	// The realisation's rig relative to referenceCamera(): what truth/rig.json holds. It must have a
 	// camera.
-	camera::registration::RegisteredRig truthRig(const RigPlan& plan, const Realisation& realisation);
+	camera::registration::RegisteredRig truthRig(const Realisation& realisation);
 } // namespace lain::rigplan

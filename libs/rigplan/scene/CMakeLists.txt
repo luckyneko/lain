@@ -6,6 +6,13 @@
 # Its namespace is lain::rigplan, as lain::rigplan::serialize's is.
 
 add_library(rigplan-scene STATIC
+	src/sceneassets.cpp
+	src/surfaces.cpp
+	src/assetkeys.cpp
+	src/planmeshes.cpp
+	src/boardsheet.cpp
+	src/heldassets.cpp
+	src/scenebuild.cpp
 	src/scene.cpp
 	src/distancecube.cpp
 	src/visibility.cpp

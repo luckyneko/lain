@@ -8,14 +8,13 @@
 #include <lain/math/rigidtransform.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 #include <lain/rigplan/sensor.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace rigplan
@@ -46,16 +45,15 @@ namespace rigplan
 	void follow(LookChoice& choice, const lain::rigplan::RigPlan& plan, const Selection& selection);
 
 	// One camera as it is looked through: its name, its model at full size and its pose, how its sensor
-	// records, and what places the rest of the plan around it (the nominal layout, or the realisation),
-	// or why it cannot be looked through.
+	// records, and the build it is a camera of, or why it cannot be looked through.
 	struct LookThrough
 	{
 		std::string name;
 		std::optional<lain::camera::CameraModel> model;
 		lain::math::RigidTransformd planFromCamera; // camera-frame coordinates into the plan frame
 		std::optional<lain::rigplan::Recorder> recorder;
-		std::variant<lain::rigplan::NominalLayout, lain::rigplan::Realisation> layout;
-		std::vector<std::string> problems; // empty exactly when it can be looked through
+		std::optional<lain::rigplan::Realisation> realisation; // Realised's build; none when Nominal, or refused
+		std::vector<std::string> problems;					   // empty exactly when it can be looked through
 
 		bool ready() const { return problems.empty(); }
 	};
@@ -67,9 +65,10 @@ namespace rigplan
 	// picture the capture would not hold.
 	LookThrough lookThrough(const lain::rigplan::RigPlan& plan, const lain::core::Uuid& camera, LookModel model);
 
-	// The scene looked through at `frame`, as writeCapture renders it: everything where `look`'s layout
-	// places it, uncut, lit by the plan's own lights alone (no preview ambient), since it shows what a
-	// capture holds. So a plan with no lights reads black.
+	// The scene looked through at `frame`, as writeCapture renders it: everything where `look`'s build has
+	// it, or where `plan` means it when looked through as Nominal, uncut, lit by the plan's own lights alone
+	// (no preview ambient), since it shows what a capture holds. So a plan with no lights reads black.
+	// `look` must be ready() and of `plan`: a refused build has no scene.
 	lain::rigplan::SceneResult lookThroughScene(const lain::rigplan::RigPlan& plan, const LookThrough& look,
 												const lain::rigplan::SceneAssets& assets, std::size_t frame);
 

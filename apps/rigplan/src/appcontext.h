@@ -61,7 +61,8 @@ namespace rigplan
 	struct ViewOptions
 	{
 		// An ambient light of 0.15 added to the plan's own, so a plan with no lights is not black. The
-		// Viewport's alone: a rig plan states no ambient (renderScene), so a capture never sees it.
+		// Viewport's alone: a rig plan states no ambient (SceneAssets::renderScene), so a capture never
+		// sees it.
 		bool previewLight = true;
 		double frustumDepth = 1.0; // metres a camera's frustum and a spot's cone reach
 		// Asked for by Frame All (Home) and Frame Selected (F), and done by the Viewport.

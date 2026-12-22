@@ -91,7 +91,7 @@ TEST_CASE("the truth's board corners read back as they were written", "[rigplan]
 	std::vector<lain::rigplan::BoardTruth> truth;
 	for (std::size_t f : {std::size_t{12}, std::size_t{0}}) // written frames ascending, whatever order given
 	{
-		const auto atFrame = lain::rigplan::boardTruth(plan, realisation, f);
+		const auto atFrame = lain::rigplan::boardTruth(realisation, f);
 		truth.insert(truth.end(), atFrame.begin(), atFrame.end());
 	}
 	Value document = lain::rigplan::boardTruthToValue(truth);

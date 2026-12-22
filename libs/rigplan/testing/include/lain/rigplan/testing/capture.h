@@ -3,12 +3,14 @@
 #include <lain/rigplan/capture.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace lain::rigplan::testing
 {
@@ -23,13 +25,12 @@ namespace lain::rigplan::testing
 		REQUIRE(std::filesystem::exists(options.out / "capture.json"));
 	}
 
-	// What a capture of a rig plan was rendered from: the plan as captured (capturedPlan: its seed and
-	// scales the options'), the one build of it the capture shows (realise() is deterministic in the
-	// plan), and its assets, exactly as writeCapture makes them. So a test asks what a pixel of the
+	// What a capture of a rig plan was rendered from: the one build the capture shows, which holds the
+	// plan as captured (capturedPlan: its seed and scales the options'; realise() is deterministic in the
+	// plan), and that plan's assets, exactly as writeCapture makes them. So a test asks what a pixel of the
 	// capture shows (scenecast.h) without a device.
 	struct CaptureScene
 	{
-		RigPlan plan;
 		Realisation realisation;
 		SceneAssets assets;
 	};
@@ -38,15 +39,14 @@ namespace lain::rigplan::testing
 	inline CaptureScene captureScene(const RigPlan& plan, const CaptureOptions& options = {})
 	{
 		CaptureScene out;
-		out.plan = capturedPlan(plan, options);
-		RealisationResult drawn = realise(out.plan);
+		RealisationResult drawn = realise(capturedPlan(plan, options));
 		INFO("realisation problems: " << drawn.diagnostics.size() << (drawn.diagnostics.empty() ? "" : ", the first " + drawn.diagnostics.front().detail));
 		REQUIRE(drawn.realisation.has_value());
 		out.realisation = std::move(*drawn.realisation);
-		AssetsResult assets = loadSceneAssets(out.plan);
-		INFO("asset problems: " << assets.problems.size() << (assets.problems.empty() ? "" : ", the first " + assets.problems.front()));
-		REQUIRE(assets.problems.empty());
-		out.assets = std::move(assets.assets);
+		out.assets = SceneAssets::load(out.realisation.plan);
+		const std::vector<std::string> problems = out.assets.problems();
+		INFO("asset problems: " << problems.size() << (problems.empty() ? "" : ", the first " + problems.front()));
+		REQUIRE(problems.empty());
 		return out;
 	}
 } // namespace lain::rigplan::testing

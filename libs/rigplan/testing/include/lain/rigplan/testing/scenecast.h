@@ -1,9 +1,9 @@
 #pragma once
 
 // A rig plan's render scene asked on the CPU what a camera's ray met: the still scene behind its movers
-// (staticScene), which says whether a feature track is a point of the room or something a mover carried,
-// or the whole scene at a frame (renderScene), which says what a mover hid. The geometry is the scene's
-// own triangles, the ones the rasteriser drew, cast through mesh::hit.
+// (SceneAssets::staticScene), which says whether a feature track is a point of the room or something a
+// mover carried, or the whole scene at a frame (SceneAssets::renderScene), which says what a mover hid. The
+// geometry is the scene's own triangles, the ones the rasteriser drew, cast through mesh::hit.
 
 #include <lain/camera/projection.h>
 #include <lain/math/ray.h>

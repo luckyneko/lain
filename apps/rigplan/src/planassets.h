@@ -4,7 +4,7 @@
 
 #include <lain/data/value.h>
 #include <lain/rigplan/rigplan.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -29,9 +29,10 @@ namespace rigplan
 		void poll();
 
 		// Once a frame, after every pane has had its say. When `plan`'s snapshot differs from the last one
-		// seen, the plan revision moves on, the surfaces' and poles' meshes are made again and what the
-		// plan no longer draws is pruned. Then what it needs and lacks is posted, unless a `gesture` is
-		// under way (AssetJobs). The revision moves on during a gesture too: only the jobs wait for it.
+		// seen, the plan revision moves on, the surfaces' and poles' meshes it changed are made again and
+		// what the plan no longer draws is dropped (SceneAssets::update). Then what it needs and lacks is
+		// posted, unless a `gesture` is under way (AssetJobs). The revision moves on during a gesture too:
+		// only the jobs wait for it.
 		void update(const lain::rigplan::RigPlan& plan, bool gesture);
 
 		const lain::rigplan::SceneAssets& assets() const { return m_assets; }
@@ -44,7 +45,7 @@ namespace rigplan
 		// Jobs posted and not yet kept, and why those that failed made nothing, each naming its owner and
 		// file.
 		std::size_t pending() const { return m_jobs.pending(); }
-		std::vector<std::string> problems() const;
+		std::vector<std::string> problems() const { return m_assets.problems(); }
 		// Every job that reached the pool, for a test: one asked for again while it runs is not posted again.
 		std::size_t posted() const { return m_jobs.posted(); }
 

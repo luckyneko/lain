@@ -170,7 +170,7 @@ namespace rigplan
 		const bool plane = m_atHeight != m_atHeightFor || (m_atHeight && m_height != m_heightFor);
 		if (m_revision == 0 || shared.planRevision() != m_planFor || shared.assetsRevision() != m_assetsFor || plane)
 		{
-			rp::SceneResult scene = rp::staticScene(plan, rp::nominalLayout(plan), shared.assets());
+			rp::SceneResult scene = shared.assets().staticScene(plan);
 			Fingerprint fingerprint;
 			for (const rp::SceneInstance& drawn : scene.instances)
 			{

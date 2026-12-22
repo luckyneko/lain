@@ -22,7 +22,7 @@ namespace rigplan
 		std::uint64_t revision = 0; // which map it is for: a face of an abandoned one is not kept
 		std::size_t camera = 0;		// into the map's cameras
 		std::size_t face = 0;		// into that camera's cube
-		lain::render::Camera view;	// the face's (DistanceCube::camera) from the camera's nominal pose
+		lain::render::Camera view;	// the face's (DistanceCube::camera)
 	};
 
 	// How the visibility pane makes its map, without a device (CONTEXT.md, "Visibility map"). The pane
@@ -113,7 +113,7 @@ namespace rigplan
 		struct Camera
 		{
 			Stage stage = Stage::Waiting;
-			lain::rigplan::DistanceCube cube;
+			std::optional<lain::rigplan::DistanceCube> cube; // while Drawing; its count's from then on
 			std::size_t handedOut = 0;
 			std::vector<bool> delivered;
 			std::optional<lain::task::Handle<std::vector<bool>>> count;

@@ -23,8 +23,8 @@ namespace rigplan
 {
 	// The visibility map (CONTEXT.md, "Visibility map"): a top-down picture of how many cameras see each
 	// cell of the floor, or of a plane at a chosen height, from the plan's nominal poses, over what never
-	// moves (lain::rigplan::staticScene). A legend says what each colour counts, and the cell under the
-	// pointer says its count and names its cameras.
+	// moves (lain::rigplan::SceneAssets::staticScene). A legend says what each colour counts, and the
+	// cell under the pointer says its count and names its cameras.
 	//
 	// It draws each camera's cube faces on the frame loop, a few milliseconds a frame and only while the
 	// pane is on screen, and counts each camera on the process pool (VisibilitySchedule). A map is made

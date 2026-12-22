@@ -11,7 +11,7 @@
 #include <lain/core/uri.h>
 #include <lain/io/mesh/codecs.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 #include <lain/testing/scratch.h>
 
 #include <catch2/catch_approx.hpp>
@@ -42,8 +42,8 @@ static Drawn drawn(rp::RigPlan plan)
 	lain::io::mesh::registerMeshCodecs();
 	Drawn d{std::move(plan), {}, {}};
 	d.layout = rp::nominalLayout(d.plan);
-	const rp::AssetsResult assets = rp::loadSceneAssets(d.plan);
-	d.scene = rp::renderScene(d.plan, d.layout, assets.assets, 0);
+	const rp::SceneAssets assets = rp::SceneAssets::load(d.plan);
+	d.scene = assets.renderScene(d.plan, 0);
 	return d;
 }
 

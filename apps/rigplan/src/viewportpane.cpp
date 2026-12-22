@@ -113,7 +113,8 @@ namespace rigplan
 			m_view = viewOf(m_orbit, camera::ImageGeometry{std::uint32_t(pixels.x), std::uint32_t(pixels.y)});
 			gui::GetWindowDrawList()->AddImage(m_texture, origin, ImVec2(origin.x + size.x, origin.y + size.y));
 
-			// The gizmo, on what is selected, over the picture. Not while Alt is held: Alt is the view's.
+			// The gizmo, on what is selected, over the picture. Not while Alt is held: Alt is the view's. It is
+			// placed by the plan as it stands, which another pane may have edited since the scene was built.
 			rp::RigPlan& plan = ctx.document.plan;
 			const rp::NominalLayout layout = rp::nominalLayout(plan);
 			gui::gizmo::SetDrawlist();
@@ -183,7 +184,7 @@ namespace rigplan
 			m_builtPreviewLight != ctx.view.previewLight)
 		{
 			m_layout = rp::nominalLayout(plan);
-			m_fullScene = rp::renderScene(plan, m_layout, shared.assets(), frame);
+			m_fullScene = shared.assets().renderScene(plan, frame);
 
 			m_builtPlan = shared.planRevision();
 			m_builtAssets = shared.assetsRevision();

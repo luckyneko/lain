@@ -949,7 +949,8 @@ recorded: camera geometry's methods run on it unchanged, and its ground truth sc
   observation's true value, not a part's variation).
 - **Realisation** — one draw of every tolerance in a rig plan, standing for one physical build of
   it: each placed camera's realised camera model, which its capture renders use and its ground truth
-  records. The rig plan itself stays nominal. Each parameter's draw is a fixed unit deviation chosen
+  records. It holds the rig plan it is a build of, so the two are never paired by hand; the rig plan
+  itself stays nominal. Each parameter's draw is a fixed unit deviation chosen
   by the rig plan's seed, the stable identity of what it belongs to (a placed camera's, a mount's, a
   placed light's) and the parameter's key, so an edit to one camera never re-rolls another, a rename
   re-rolls nothing, and two captures of one rig plan and seed agree. A duplicate is a new unit, with

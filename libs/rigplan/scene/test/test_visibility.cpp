@@ -5,21 +5,27 @@
 // holds, and that a direction reads its nearest texel alone, are render's (test_distancecube.cpp).
 
 #include <lain/camera/projection.h>
+#include <lain/io/mesh/codecs.h>
+#include <lain/io/mesh/load.h>
 #include <lain/render/renderer.h>
 #include <lain/render/testing/gpu.h>
 #include <lain/render/testing/rendered.h>
 #include <lain/render/testing/testcameras.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 #include <lain/rigplan/testing/testplan.h>
 #include <lain/rigplan/visibility.h>
+#include <lain/testing/scratch.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <optional>
+#include <string>
 #include <vector>
 
 using namespace lain;
@@ -88,10 +94,10 @@ static double cast(const std::vector<Rect>& rects, const math::Vec3d& origin, co
 // `camera`'s distance cube, each face's distances cast through each texel's centre.
 static DistanceCube castCube(const VisibilityCamera& camera, const std::vector<Rect>& rects, std::uint32_t size)
 {
-	DistanceCube cube(camera.model, size);
+	DistanceCube cube(camera.model, camera.planFromCamera, size);
 	for (std::size_t f = 0; f < cube.faces(); ++f)
 	{
-		const render::Camera view = *cube.camera(f, camera.planFromCamera);
+		const render::Camera view = *cube.camera(f);
 		image::Image distances(int(size), int(size), image::PixelFormat::Gray32F);
 		float* out = reinterpret_cast<float*>(distances.data());
 		for (std::uint32_t j = 0; j < size; ++j)
@@ -187,33 +193,48 @@ TEST_CASE("the static scene keeps what never moves, and drops boards, path props
 	Prop statue;
 	statue.id = core::Uuid::generate();
 	statue.name = "statue";
-	statue.mesh = core::Uri{"statue.obj"};
 	statue.position = {1.0, 1.0, 0.0};
 	Prop cart = statue;
 	cart.id = core::Uuid::generate();
 	cart.name = "cart";
 	cart.path = Path{{{0, {1.0, 0.0, 0.0}, {}}}}; // one key: still a mover
+
+	// Every prop's mesh, the movers' too, in files whose two materials each name a picture.
+	io::mesh::registerMeshCodecs();
+	if (!io::mesh::readerRegistry().contains("obj"))
+		SKIP("this build has no OBJ codec");
+	const std::filesystem::path folder = testing::scratchPath("static-scene");
+	std::filesystem::create_directories(folder);
+	std::ofstream(folder / "prop.mtl") << "newmtl a\nmap_Kd a.png\nnewmtl b\nmap_Kd b.png\n";
+	for (const char* name : {"statue.obj", "cart.obj", "walk.0001.obj", "walk.0002.obj"})
+		std::ofstream(folder / name) << "mtllib prop.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nf 1 2 3\nusemtl b\nf 1 3 2\n";
+	statue.mesh = core::Uri::fromPath(folder / "statue.obj");
+	cart.mesh = core::Uri::fromPath(folder / "cart.obj");
+	plan.props[0].mesh = core::Uri::fromPath(folder / "walk.<frame:04>.obj");
 	plan.props.push_back(statue);
 	plan.props.push_back(cart);
 
-	// Meshes only: no picture, no bake, no board drawing, which a static scene must not ask for.
+	// Meshes only: no picture, no bake, no board drawing, which a static scene must not ask for. One set of
+	// assets holds every prop's mesh, and the other all but the statue's.
 	SceneAssets assets;
-	sceneGeometry(plan, assets);
-	auto clipOfOne = [&]
+	SceneAssets without;
+	assets.update(plan);
+	without.update(plan);
+	std::size_t read = 0;
+	for (const AssetJob& job : assets.missing(plan))
 	{
-		mesh::Mesh square;
-		square.positions = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
-		square.indices = {0, 1, 2};
-		square.parts = {{0, 0, 3}};
-		square.materials = {mesh::Material{}, mesh::Material{}};
-		auto clip = std::make_shared<mesh::MeshClip>();
-		clip->frames = {square};
-		return PropMesh{clip, ""};
-	};
-	for (const Prop& prop : plan.props)
-		assets.props[prop.id] = clipOfOne();
+		const std::string& what = job.what;
+		if (what.size() < 4 || what.compare(what.size() - 4, 4, ".obj") != 0)
+			continue;
+		assets.keep(job.run());
+		++read;
+		if (what.find("statue") == std::string::npos)
+			without.keep(job.run());
+	}
+	REQUIRE(read == 3);
+	REQUIRE(assets.problems().empty());
 
-	const SceneResult scene = staticScene(plan, nominalLayout(plan), assets);
+	const SceneResult scene = assets.staticScene(plan);
 	CHECK(scene.problems.empty());
 	std::size_t room = 0, planes = 0, boxes = 0, poles = 0;
 	for (const SceneInstance& drawn : scene.instances)
@@ -225,7 +246,10 @@ TEST_CASE("the static scene keeps what never moves, and drops boards, path props
 		poles += owner.object == SceneObject::Pole ? 1 : 0;
 		CHECK(owner.object != SceneObject::Board);
 		if (owner.object == SceneObject::Prop)
+		{
 			CHECK(owner.id == statue.id);
+			CHECK(drawn.instance.materials.size() == 2);
+		}
 	}
 	CHECK(room == 5);	// no ceiling
 	CHECK(planes == 1); // one rectangle, drawn from both sides
@@ -241,8 +265,7 @@ TEST_CASE("the static scene keeps what never moves, and drops boards, path props
 	}
 
 	// A static prop whose mesh is not loaded yet is named: the map waits for it.
-	assets.props.erase(statue.id);
-	const SceneResult waiting = staticScene(plan, nominalLayout(plan), assets);
+	const SceneResult waiting = without.staticScene(plan);
 	REQUIRE(waiting.problems.size() == 1);
 	CHECK(waiting.problems[0].find("statue") != std::string::npos);
 }
@@ -254,7 +277,7 @@ TEST_CASE("a bare floor under one camera counts 1 exactly where project() lands 
 	const VisibilityCamera camera = looking(render::testing::strongCamera(0), {0.0, 0.0, 1.2}, {0.0, std::cos(0.35), -std::sin(0.35)});
 	const VisibilityGrid g = grid({-20.0, -2.0}, 0.2, 200, 210);
 	const DistanceCube cube = castCube(camera, {floorRect()}, 512);
-	const std::vector<bool> seen = seenBy(g, camera, cube);
+	const std::vector<bool> seen = seenBy(g, cube);
 
 	int counted = 0, grazed = 0, wrong = 0;
 	for (int row = 0; row < g.rows; ++row)
@@ -288,7 +311,7 @@ TEST_CASE("a box's shadow counts 0", "[rigplan][visibility]")
 	std::vector<Rect> rects = facesOf(box);
 	rects.push_back(floorRect());
 	const VisibilityGrid g = grid({-3.0, -2.0}, 0.05, 120, 140);
-	const std::vector<bool> seen = seenBy(g, camera, castCube(camera, rects, 512));
+	const std::vector<bool> seen = seenBy(g, castCube(camera, rects, 512));
 
 	// A cell within 3 cm of the box's outline, as the camera sees it, is left to the rasteriser.
 	int shadow = 0, lit = 0, wrong = 0;
@@ -320,7 +343,7 @@ TEST_CASE("a fisheye counts nothing outside its own image", "[rigplan][visibilit
 	const VisibilityGrid g = grid({-12.0, -12.0}, 0.1, 240, 240);
 	const DistanceCube cube = castCube(camera, {floorRect()}, 256);
 	REQUIRE(cube.faces() == 5);
-	const std::vector<bool> seen = seenBy(g, camera, cube);
+	const std::vector<bool> seen = seenBy(g, cube);
 
 	int inside = 0, outside = 0, wrong = 0;
 	for (int row = 0; row < g.rows; ++row)
@@ -345,8 +368,8 @@ TEST_CASE("two cameras count 2 where they overlap, and each cell names its camer
 	const VisibilityCamera right = looking(render::testing::strongCamera(1), {0.8, 0.0, 2.0}, {-0.3, 0.0, -1.0});
 	const VisibilityGrid g = grid({-4.0, -3.0}, 0.1, 80, 60);
 	VisibilityMap map(g);
-	map.add(left.id, seenBy(g, left, castCube(left, {floorRect()}, 256)));
-	map.add(right.id, seenBy(g, right, castCube(right, {floorRect()}, 256)));
+	map.add(left.id, seenBy(g, castCube(left, {floorRect()}, 256)));
+	map.add(right.id, seenBy(g, castCube(right, {floorRect()}, 256)));
 	REQUIRE(map.cameras() == std::vector<core::Uuid>{left.id, right.id});
 
 	int both = 0, one = 0, wrong = 0;
@@ -432,23 +455,22 @@ TEST_CASE("a rig plan's map counts what a distance render draws of its static sc
 	plan.mounts.push_back(above);
 	plan.cameras.push_back(testplan::camera(core::Uuid::generate(), "down", above.id, {0.0, 0.0, 0.0}, {0.0, -90.0, 0.0}));
 
-	const NominalLayout layout = nominalLayout(plan);
-	const std::vector<VisibilityCamera> cameras = visibilityCameras(layout);
+	const std::vector<VisibilityCamera> cameras = visibilityCameras(nominalLayout(plan));
 	REQUIRE(cameras.size() == 1);
 	SceneAssets assets;
-	sceneGeometry(plan, assets);
-	const SceneResult scene = staticScene(plan, layout, assets);
+	assets.update(plan);
+	const SceneResult scene = assets.staticScene(plan);
 	REQUIRE(scene.problems.empty());
 
-	DistanceCube cube(cameras[0].model, kVisibilityFaceSize);
+	DistanceCube cube(cameras[0].model, cameras[0].planFromCamera, kVisibilityFaceSize);
 	REQUIRE(cube.faces() == 1);
 	for (std::size_t f = 0; f < cube.faces(); ++f)
 	{
-		REQUIRE(cube.set(f, render::testing::rendered(device, renderer, scene.scene(), *cube.camera(f, cameras[0].planFromCamera), render::Target::Kind::Distance)).empty());
+		REQUIRE(cube.set(f, render::testing::rendered(device, renderer, scene.scene(), *cube.camera(f), render::Target::Kind::Distance)).empty());
 	}
 	const VisibilityGrid g = visibilityGrid(plan);
 	VisibilityMap map(g);
-	map.add(cameras[0].id, seenBy(g, cameras[0], cube));
+	map.add(cameras[0].id, seenBy(g, cube));
 
 	const Block box{crate.centre - crate.size / 2.0, crate.centre + crate.size / 2.0};
 	int shadow = 0, lit = 0, wrong = 0;

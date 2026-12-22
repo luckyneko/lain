@@ -98,10 +98,10 @@ TEST_CASE("every face a map needs is handed out once, and every camera is counte
 
 	std::size_t faces = 0;
 	for (const rp::VisibilityCamera& camera : cameras)
-		faces += rp::DistanceCube(camera.model, kFace).faces();
+		faces += rp::DistanceCube(camera.model, camera.planFromCamera, kFace).faces();
 	// A pinhole's front, the fisheye's five, and the strong barrel lens's three: its corners reach past
 	// 45 degrees, onto the side faces.
-	CHECK(rp::DistanceCube(cameras[2].model, kFace).faces() == 3);
+	CHECK(rp::DistanceCube(cameras[2].model, cameras[2].planFromCamera, kFace).faces() == 3);
 	CHECK(faces == 9);
 	CHECK(handed.size() == faces);
 	CHECK(std::set<std::pair<std::size_t, std::size_t>>(handed.begin(), handed.end()).size() == faces);
@@ -113,10 +113,10 @@ TEST_CASE("every face a map needs is handed out once, and every camera is counte
 	rp::VisibilityMap expected(floorGrid());
 	for (const rp::VisibilityCamera& camera : cameras)
 	{
-		rp::DistanceCube drawn(camera.model, kFace);
+		rp::DistanceCube drawn(camera.model, camera.planFromCamera, kFace);
 		for (std::size_t f = 0; f < drawn.faces(); ++f)
 			REQUIRE(drawn.set(f, filled(render::kNoSurface)).empty());
-		expected.add(camera.id, rp::seenBy(floorGrid(), camera, drawn));
+		expected.add(camera.id, rp::seenBy(floorGrid(), drawn));
 	}
 	int differ = 0, seen = 0;
 	for (int row = 0; row < 16; ++row)

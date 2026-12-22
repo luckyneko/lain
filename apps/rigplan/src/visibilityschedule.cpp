@@ -118,8 +118,9 @@ namespace rigplan
 	{
 		Camera& camera = made.cameras[c];
 		camera.stage = Stage::Drawing;
-		camera.cube = rp::DistanceCube(made.request.cameras[c].model, m_faceSize);
-		camera.delivered.assign(camera.cube.faces(), false);
+		const rp::VisibilityCamera& counted = made.request.cameras[c];
+		camera.cube.emplace(counted.model, counted.planFromCamera, m_faceSize);
+		camera.delivered.assign(camera.cube->faces(), false);
 	}
 
 	std::optional<VisibilityFaceJob> VisibilitySchedule::next()
@@ -141,10 +142,10 @@ namespace rigplan
 				startCamera(made, c);
 				++held;
 			}
-			if (camera.stage != Stage::Drawing || camera.handedOut == camera.cube.faces())
+			if (camera.stage != Stage::Drawing || camera.handedOut == camera.cube->faces())
 				continue;
 			const std::size_t face = camera.handedOut++;
-			return VisibilityFaceJob{made.revision, c, face, *camera.cube.camera(face, made.request.cameras[c].planFromCamera)};
+			return VisibilityFaceJob{made.revision, c, face, *camera.cube->camera(face)};
 		}
 		return std::nullopt;
 	}
@@ -159,7 +160,7 @@ namespace rigplan
 			return;
 		camera.delivered[job.face] = true;
 		++made.facesDrawn;
-		for (const std::string& problem : camera.cube.set(job.face, std::move(distances)))
+		for (const std::string& problem : camera.cube->set(job.face, std::move(distances)))
 			made.problems.push_back(string::format("camera '{}': a face of its map could not be drawn: {}", made.request.cameras[job.camera].name, problem));
 		if (!std::all_of(camera.delivered.begin(), camera.delivered.end(), [](bool d)
 						 { return d; }))
@@ -167,9 +168,9 @@ namespace rigplan
 
 		// Every face back: counted on the pool. The cube goes with the count, so it is let go of with it.
 		camera.stage = Stage::Counting;
-		camera.count.emplace(task::async([grid = made.request.grid, counted = made.request.cameras[job.camera], cube = std::move(camera.cube)]()
-										 { return rp::seenBy(grid, counted, cube); }));
-		camera.cube = rp::DistanceCube{};
+		camera.count.emplace(task::async([grid = made.request.grid, cube = std::move(*camera.cube)]()
+										 { return rp::seenBy(grid, cube); }));
+		camera.cube.reset();
 	}
 
 	void VisibilitySchedule::poll()

@@ -116,6 +116,7 @@ namespace lain::rigplan
 		const double installation = plan.scales.effectiveInstallation();
 
 		Realisation realisation;
+		realisation.plan = plan;
 		std::unordered_map<core::Uuid, std::size_t> mountIndex;
 		for (const Mount& mount : plan.mounts)
 		{

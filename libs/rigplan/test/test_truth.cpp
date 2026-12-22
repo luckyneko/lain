@@ -53,7 +53,7 @@ TEST_CASE("a board's corners in view are where the realised model projects them"
 	const std::uint32_t corners = specification.pattern().cornerCount(); // 6 x 4
 
 	// At frame 0 the board is face on to cam0, 0.875 m straight ahead: every corner is in view.
-	const auto truth = lain::rigplan::boardTruth(plan, realisation, 0);
+	const auto truth = lain::rigplan::boardTruth(realisation, 0);
 	REQUIRE(truth.size() == 1);
 	REQUIRE(truth[0].board == testplan::boardId);
 	REQUIRE(truth[0].name == "charuco");
@@ -86,7 +86,7 @@ TEST_CASE("a board's corners in view are where the realised model projects them"
 	REQUIRE(truth[0].cameras[1].inView.empty());
 
 	// By frame 12 it has moved right until it leaves cam0's image: some corners in view, each on it.
-	const auto later = lain::rigplan::boardTruth(plan, realisation, 12);
+	const auto later = lain::rigplan::boardTruth(realisation, 12);
 	const lain::rigplan::CameraCorners& partial = later[0].cameras[0];
 	REQUIRE(!partial.inView.empty());
 	REQUIRE(partial.inView.size() < corners);
@@ -106,7 +106,7 @@ TEST_CASE("a camera behind a board sees none of its corners", "[rigplan][truth]"
 	// The board turned round: cam0 is behind its print, where the board itself hides every corner.
 	lain::rigplan::RigPlan plan = planWithBoard();
 	plan.boards[0].path.keys = {{0, {2.0, 4.0, 1.5}, {180.0, 0.0, 0.0}}};
-	const auto truth = lain::rigplan::boardTruth(plan, realised(plan), 0);
+	const auto truth = lain::rigplan::boardTruth(realised(plan), 0);
 	REQUIRE(truth[0].cameras[0].inView.empty());
 }
 
@@ -116,8 +116,8 @@ TEST_CASE("the truth's rig is relative to the reference camera, metric, named by
 	const lain::rigplan::Realisation realisation = realised(plan);
 
 	// No reference named: the first camera.
-	REQUIRE(lain::rigplan::referenceCamera(plan, realisation) == &realisation.cameras[0]);
-	const lain::camera::registration::RegisteredRig rig = lain::rigplan::truthRig(plan, realisation);
+	REQUIRE(lain::rigplan::referenceCamera(realisation) == &realisation.cameras[0]);
+	const lain::camera::registration::RegisteredRig rig = lain::rigplan::truthRig(realisation);
 	REQUIRE(rig.reference.value == "cam0");
 	REQUIRE(rig.scale.scale == lain::camera::registration::Scale::Metric);
 	REQUIRE(rig.cameras.size() == 3);
@@ -137,8 +137,9 @@ TEST_CASE("the truth's rig is relative to the reference camera, metric, named by
 	// Named: cam2. Its rig agrees with the first, rebased: what a registration choosing cam2 is scored
 	// against.
 	plan.reference = testplan::cam2Id;
-	REQUIRE(lain::rigplan::referenceCamera(plan, realisation) == &realisation.cameras[2]);
-	const lain::camera::registration::RegisteredRig rebased = lain::rigplan::truthRig(plan, realisation);
+	const lain::rigplan::Realisation fromCam2 = realised(plan);
+	REQUIRE(lain::rigplan::referenceCamera(fromCam2) == &fromCam2.cameras[2]);
+	const lain::camera::registration::RegisteredRig rebased = lain::rigplan::truthRig(fromCam2);
 	REQUIRE(rebased.reference.value == "cam2");
 	const RigidTransformd cam0FromCam2 = *rig.referenceFromCamera({"cam2"});
 	for (const char* name : {"cam0", "cam1"})

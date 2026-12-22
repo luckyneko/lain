@@ -25,7 +25,7 @@
 #include <lain/render/testing/testscene.h>
 #include <lain/rigplan/mover.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 #include <lain/rigplan/sensor.h>
 #include <lain/rigplan/truth.h>
 #include <lain/testing/skip.h>
@@ -528,15 +528,15 @@ TEST_CASE("a rig plan's board, captured through its realised cameras, is detecte
 	const rigplan::RealisationResult realised = rigplan::realise(plan);
 	REQUIRE(realised.realisation);
 	const rigplan::Realisation& realisation = *realised.realisation;
-	const rigplan::AssetsResult assets = rigplan::loadSceneAssets(plan);
-	REQUIRE(assets.problems.empty());
+	const rigplan::SceneAssets assets = rigplan::SceneAssets::load(plan);
+	REQUIRE(assets.problems().empty());
 	const board::Specification spec = *rigplan::specificationOf(plan.boards[0]);
 
 	for (std::size_t frame = 0; frame < plan.timeline.frames; ++frame)
 	{
-		const rigplan::SceneResult scene = rigplan::renderScene(plan, realisation, assets.assets, frame);
+		const rigplan::SceneResult scene = assets.renderScene(realisation, frame);
 		REQUIRE(scene.problems.empty());
-		const std::vector<rigplan::BoardTruth> truth = rigplan::boardTruth(plan, realisation, frame);
+		const std::vector<rigplan::BoardTruth> truth = rigplan::boardTruth(realisation, frame);
 		REQUIRE(truth.size() == 1);
 
 		for (std::size_t c = 0; c < realisation.cameras.size(); ++c)
@@ -585,7 +585,7 @@ TEST_CASE("a rig plan's board, captured through its realised cameras, is detecte
 
 TEST_CASE("a board drawn on another thread is the board drawn on this one", "[camera][capture]")
 {
-	// An editor draws a rig plan's boards as asset jobs on the process pool (rigplan::missingAssets),
+	// An editor draws a rig plan's boards as asset jobs on the process pool (rigplan::SceneAssets::missing),
 	// where the capture writer draws them on its calling thread. Through OpenCV's renderer, which nothing
 	// had called off the main thread before, the two must be one board, to the byte.
 	ensureBackends();
@@ -603,20 +603,25 @@ TEST_CASE("a board drawn on another thread is the board drawn on this one", "[ca
 	plan.boards.push_back(m9);
 
 	rigplan::SceneAssets here;
-	const std::vector<rigplan::AssetJob> jobs = rigplan::missingAssets(plan, here);
+	const std::vector<rigplan::AssetJob> jobs = here.missing(plan);
 	REQUIRE(jobs.size() == 1);
-	rigplan::addAsset(here, jobs[0].run());
+	here.keep(jobs[0].run());
 	rigplan::AssetOutcome outcome;
 	std::thread worker([&]
 					   { outcome = jobs[0].run(); });
 	worker.join();
 	rigplan::SceneAssets there;
-	rigplan::addAsset(there, std::move(outcome));
+	there.keep(std::move(outcome));
 
-	REQUIRE(here.boards.count(m9.id) == 1);
-	REQUIRE(there.boards.count(m9.id) == 1);
-	const image::Image& a = *here.boards.at(m9.id).raster;
-	const image::Image& b = *there.boards.at(m9.id).raster;
+	// What each draws the board with: its print, then its plain back.
+	const rigplan::SceneResult drawnHere = here.renderScene(plan, 0);
+	const rigplan::SceneResult drawnThere = there.renderScene(plan, 0);
+	REQUIRE(drawnHere.instances.size() == 2);
+	REQUIRE(drawnThere.instances.size() == 2);
+	REQUIRE(drawnHere.instances[0].instance.materials[0].texture);
+	REQUIRE(drawnThere.instances[0].instance.materials[0].texture);
+	const image::Image& a = *drawnHere.instances[0].instance.materials[0].texture;
+	const image::Image& b = *drawnThere.instances[0].instance.materials[0].texture;
 	REQUIRE(a.byteSize() > 0);
 	REQUIRE(a.width() == b.width());
 	REQUIRE(a.height() == b.height());

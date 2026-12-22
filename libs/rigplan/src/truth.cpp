@@ -24,10 +24,10 @@ namespace lain::rigplan
 		return u >= -0.5 && v >= -0.5 && u < double(image.width) - 0.5 && v < double(image.height) - 0.5;
 	}
 
-	std::vector<BoardTruth> boardTruth(const RigPlan& plan, const Realisation& realisation, std::size_t frame)
+	std::vector<BoardTruth> boardTruth(const Realisation& realisation, std::size_t frame)
 	{
 		std::vector<BoardTruth> out;
-		for (const BoardMover& board : plan.boards)
+		for (const BoardMover& board : realisation.plan.boards)
 		{
 			const std::optional<camera::board::Specification> specification = specificationOf(board);
 			if (!specification || board.path.keys.empty())
@@ -64,15 +64,15 @@ namespace lain::rigplan
 		return out;
 	}
 
-	const RealisedCamera* referenceCamera(const RigPlan& plan, const Realisation& realisation)
+	const RealisedCamera* referenceCamera(const Realisation& realisation)
 	{
 		if (realisation.cameras.empty())
 			return nullptr;
-		if (plan.reference)
+		if (realisation.plan.reference)
 		{
 			const auto found = std::find_if(realisation.cameras.begin(), realisation.cameras.end(),
 											[&](const RealisedCamera& c)
-											{ return c.id == *plan.reference; });
+											{ return c.id == *realisation.plan.reference; });
 			if (found != realisation.cameras.end())
 				return &*found;
 		}
@@ -100,8 +100,8 @@ namespace lain::rigplan
 		return rig;
 	}
 
-	camera::registration::RegisteredRig truthRig(const RigPlan& plan, const Realisation& realisation)
+	camera::registration::RegisteredRig truthRig(const Realisation& realisation)
 	{
-		return rigRelativeTo(cameraPoses(realisation), referenceCamera(plan, realisation)->name);
+		return rigRelativeTo(cameraPoses(realisation), referenceCamera(realisation)->name);
 	}
 } // namespace lain::rigplan

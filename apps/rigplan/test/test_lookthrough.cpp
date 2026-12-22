@@ -22,7 +22,6 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace rp = lain::rigplan;
@@ -85,7 +84,7 @@ TEST_CASE("Realised is the camera realise() builds, or its refusal; Nominal work
 	CHECK(*realised.model == truth.model);
 	CHECK(realised.planFromCamera.translation() == truth.planFromCamera.translation());
 	CHECK(realised.planFromCamera.rotation() == truth.planFromCamera.rotation());
-	CHECK(std::holds_alternative<rp::Realisation>(realised.layout));
+	CHECK(realised.realisation);
 	CHECK(realised.recorder);
 
 	// The nominal camera is another: the plan's draws moved the realised one.
@@ -94,7 +93,7 @@ TEST_CASE("Realised is the camera realise() builds, or its refusal; Nominal work
 	REQUIRE(nominal.model);
 	CHECK(*nominal.model != *realised.model);
 	CHECK(nominal.planFromCamera.translation() != realised.planFromCamera.translation());
-	CHECK(std::holds_alternative<rp::NominalLayout>(nominal.layout));
+	CHECK_FALSE(nominal.realisation);
 
 	// cam1 on its pole's axis, inside the pole: realise() refuses the plan, and Realised says why rather
 	// than fall back. Nominal still looks through it, and through cam2.
@@ -118,13 +117,44 @@ TEST_CASE("the scene looked through is the capture's: uncut, lit by the plan alo
 {
 	const rp::RigPlan p = plan();
 	rp::SceneAssets assets;
-	rp::sceneGeometry(p, assets);
+	assets.update(p);
 	const rigplan::LookThrough look = rigplan::lookThrough(p, editorplan::cam1Id, LookModel::Nominal);
 	const rp::SceneResult scene = rigplan::lookThroughScene(p, look, assets, 3);
-	const rp::SceneResult expected = rp::renderScene(p, std::get<rp::NominalLayout>(look.layout), assets, 3);
+	const rp::SceneResult expected = assets.renderScene(p, 3);
 	CHECK(scene.instances.size() == expected.instances.size());
 	CHECK(scene.scene().ambient.r == 0.0f);
 	CHECK(scene.lights.size() == p.lights.size());
+}
+
+TEST_CASE("the scene looked through as Realised is the build's, its pole where the build put it", "[rigplan][lookthrough]")
+{
+	rp::RigPlan p = plan();
+	p.scales.intrinsic = 1.0; // the installation follows, locked
+	for (rp::Mount& mount : p.mounts)
+		mount.tolerance.position = lain::core::Length::from<lain::core::Length::Millimetres>(50.0);
+	const rp::RealisationResult drawn = rp::realise(p);
+	REQUIRE(drawn.realisation);
+	rp::SceneAssets assets;
+	assets.update(p);
+
+	const rp::SceneResult built = rigplan::lookThroughScene(p, rigplan::lookThrough(p, editorplan::cam1Id, LookModel::Realised), assets, 0);
+	const rp::SceneResult meant = rigplan::lookThroughScene(p, rigplan::lookThrough(p, editorplan::cam1Id, LookModel::Nominal), assets, 0);
+	REQUIRE(built.instances.size() == meant.instances.size());
+	std::size_t poles = 0;
+	for (std::size_t i = 0; i < built.instances.size(); ++i)
+	{
+		const rp::SceneOwner& owner = built.instances[i].owner;
+		if (owner.object != rp::SceneObject::Pole)
+			continue;
+		++poles;
+		for (const rp::RealisedMount& mount : drawn.realisation->mounts)
+		{
+			if (mount.id == owner.id)
+				CHECK(built.instances[i].instance.worldFromMesh == mount.planFromMount.matrix());
+		}
+		CHECK(built.instances[i].instance.worldFromMesh != meant.instances[i].instance.worldFromMesh);
+	}
+	CHECK(poles > 0);
 }
 
 TEST_CASE("the step is the largest of 1/1 to 1/8 that fits the pane", "[rigplan][lookthrough]")

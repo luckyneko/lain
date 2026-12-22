@@ -17,11 +17,11 @@
 namespace lain::rigplan
 {
 	// The visibility map (CONTEXT.md, "Visibility map"): how many cameras see each cell of a plane of a
-	// rig plan, unoccluded, from its nominal poses, over what never moves (staticScene). Each camera
-	// sees the static scene as a DistanceCube at its optical centre (distancecube.h), of
-	// kVisibilityFaceSize, each face drawn by render::Renderer::render into Target::Kind::Distance through
-	// the cube's camera of it at the camera's planFromCamera. A cell is seen when lain's own projection puts
-	// it inside the camera's image, and the distance along the cell's ray reaches it. Drawing is the
+	// rig plan, unoccluded, from its nominal poses, over what never moves (SceneAssets::staticScene).
+	// Each camera sees the static scene as the DistanceCube (distancecube.h) of its model at its
+	// planFromCamera, of kVisibilityFaceSize, each face drawn by render::Renderer::render into
+	// Target::Kind::Distance through the cube's camera of it. A cell is seen when lain's own projection
+	// puts it inside the camera's image, and the distance along the cell's ray reaches it. Drawing is the
 	// caller's, a face at a time; counting needs no device.
 
 	inline constexpr double kVisibilityCell = 0.05;			   // metres a side
@@ -66,8 +66,8 @@ namespace lain::rigplan
 	// and check() says why.
 	std::vector<VisibilityCamera> visibilityCameras(const NominalLayout& layout);
 
-	// The cells of `grid` that `camera` sees, a bit a cell, row by row, over `distances`, its cube (a
-	// face not yet set sees nothing). A cell is seen when:
+	// The cells of `grid` that the camera `distances` is the cube of sees, a bit a cell, row by row (a
+	// face not yet set sees nothing). The cube's world is the plan frame. A cell is seen when:
 	//   * it lies within a capture's depth range of the camera, and its ray meets the plane within
 	//     kGrazingDegrees of the normal;
 	//   * lain's projection puts it inside the camera's image (camera::project, camera::contains);
@@ -75,7 +75,7 @@ namespace lain::rigplan
 	// "Reaches" has a tolerance: the distance was drawn along a ray within the sample's angle of the
 	// cell's, and along a plane at slope s to the ray a distance moves by that angle times s, so a cell
 	// lying on a drawn floor would otherwise hide behind the floor itself.
-	std::vector<bool> seenBy(const VisibilityGrid& grid, const VisibilityCamera& camera, const DistanceCube& distances);
+	std::vector<bool> seenBy(const VisibilityGrid& grid, const DistanceCube& distances);
 
 	// How many cameras see each cell of a grid, and which.
 	class VisibilityMap

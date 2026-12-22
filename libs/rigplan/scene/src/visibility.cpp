@@ -100,12 +100,12 @@ namespace lain::rigplan
 		return cameras;
 	}
 
-	std::vector<bool> seenBy(const VisibilityGrid& grid, const VisibilityCamera& camera, const DistanceCube& distances)
+	std::vector<bool> seenBy(const VisibilityGrid& grid, const DistanceCube& distances)
 	{
 		std::vector<bool> seen(grid.cells(), false);
 		const double grazing = std::cos(kGrazingDegrees * kPi / 180);
-		const math::RigidTransformd cameraFromPlan = camera.planFromCamera.inverse();
-		const math::Vec3d eye = camera.planFromCamera.translation();
+		const math::RigidTransformd cameraFromPlan = distances.worldFromCamera().inverse();
+		const math::Vec3d eye = distances.worldFromCamera().translation();
 		for (int row = 0; row < grid.rows; ++row)
 		{
 			for (int column = 0; column < grid.columns; ++column)
@@ -118,8 +118,8 @@ namespace lain::rigplan
 				if (cosine < grazing)
 					continue;
 				const math::Vec3d d = cameraFromPlan.rotate(toCell) / r;
-				const camera::Projection<double> pixel = camera::project(camera.model, d.x, d.y, d.z);
-				if (!pixel.ok() || !camera::contains(camera.model, pixel.u, pixel.v))
+				const camera::Projection<double> pixel = camera::project(distances.model(), d.x, d.y, d.z);
+				if (!pixel.ok() || !camera::contains(distances.model(), pixel.u, pixel.v))
 					continue;
 				const std::optional<DistanceCube::Sample> sample = distances.distance(d);
 				if (!sample)

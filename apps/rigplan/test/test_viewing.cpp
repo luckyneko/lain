@@ -8,7 +8,7 @@
 
 #include <lain/core/uri.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -32,8 +32,8 @@ struct Drawn
 	{
 		layout = rp::nominalLayout(plan);
 		rp::SceneAssets assets;
-		rp::sceneGeometry(plan, assets);
-		scene = rp::renderScene(plan, layout, assets, 0);
+		assets.update(plan);
+		scene = assets.renderScene(plan, 0);
 	}
 
 	std::size_t roomSurfaces(const rp::SceneResult& s) const
@@ -79,8 +79,8 @@ TEST_CASE("the dollhouse leaves out each of the room's surfaces the eye is outsi
 	bare.plan.room.reset();
 	bare.layout = rp::nominalLayout(bare.plan);
 	rp::SceneAssets assets;
-	rp::sceneGeometry(bare.plan, assets);
-	bare.scene = rp::renderScene(bare.plan, bare.layout, assets, 0);
+	assets.update(bare.plan);
+	bare.scene = assets.renderScene(bare.plan, 0);
 	CHECK(rigplan::cutaway(bare.plan, bare.scene, {0.0, -10.0, 1.5}).instances.size() == bare.scene.instances.size());
 }
 

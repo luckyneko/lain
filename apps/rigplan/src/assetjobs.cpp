@@ -1,8 +1,5 @@
 #include "assetjobs.h"
 
-#include <lain/string/format.h>
-
-#include <exception>
 #include <utility>
 
 namespace rigplan
@@ -26,15 +23,8 @@ namespace rigplan
 				continue;
 			}
 			rp::AssetOutcome outcome;
-			try
-			{
-				it->second.get(&outcome);
-			}
-			catch (const std::exception& e)
-			{
-				outcome = rp::AssetOutcome{it->first, {}, {string::format("{}: {}", it->first, e.what())}};
-			}
-			rp::addAsset(assets, std::move(outcome));
+			it->second.get(&outcome); // a job answers for what its work throws, so nothing is rethrown here
+			assets.keep(std::move(outcome));
 			any = true;
 			it = m_jobs.erase(it);
 		}
@@ -46,7 +36,7 @@ namespace rigplan
 		m_owed = m_owed || changed;
 		if (!m_owed || gesture)
 			return;
-		for (rp::AssetJob& job : rp::missingAssets(plan, assets))
+		for (rp::AssetJob& job : assets.missing(plan))
 		{
 			if (m_jobs.count(job.key) == 0)
 			{

@@ -11,7 +11,7 @@
 #include <lain/io/transport.h>
 #include <lain/meta/enums.h>
 #include <lain/render/renderer.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 #include <lain/rigplan/serialize/capture.h>
 #include <lain/rigplan/serialize/truth.h>
 #include <lain/rigplan/truth.h>
@@ -173,17 +173,17 @@ namespace lain::rigplan
 			problems.push_back("this build has no json writer, so the truth and the manifest cannot be written");
 		std::vector<detail::OutputCamera> cameras = detail::outputCameras(plan, problems);
 
-		AssetsResult assets = loadSceneAssets(plan);
-		for (std::string& problem : assets.problems)
-			problems.push_back(std::move(problem));
+		const SceneAssets assets = SceneAssets::load(plan);
+		const std::vector<std::string> unloaded = assets.problems();
+		problems.insert(problems.end(), unloaded.begin(), unloaded.end());
 		// Every frame's scene, built once: they share every asset by pointer, so each holds only what
 		// placed the assets at its frame.
 		std::vector<render::Scene> scenes;
-		if (assets.problems.empty())
+		if (unloaded.empty())
 		{
 			for (std::size_t frame = 0; frame < plan.timeline.frames; ++frame)
 			{
-				const SceneResult scene = renderScene(plan, realisation, assets.assets, frame);
+				const SceneResult scene = assets.renderScene(realisation, frame);
 				for (const std::string& problem : scene.problems)
 					problems.push_back(string::format("frame {}: {}", frame, problem));
 				scenes.push_back(scene.scene());
@@ -229,11 +229,11 @@ namespace lain::rigplan
 			saveDocument(out / "truth" / "models" / (name + ".json"), camera::cameraModelToValue(realisation.cameras[c].model), problems);
 		}
 		saveDocument(out / "truth" / "poses.json", posesToValue(cameraPoses(realisation)), problems);
-		saveDocument(out / "truth" / "rig.json", camera::registration::registeredRigToValue(truthRig(plan, realisation)), problems);
+		saveDocument(out / "truth" / "rig.json", camera::registration::registeredRigToValue(truthRig(realisation)), problems);
 		std::vector<BoardTruth> boards;
 		for (std::size_t frame = 0; frame < plan.timeline.frames; ++frame)
 		{
-			for (BoardTruth& board : boardTruth(plan, realisation, frame))
+			for (BoardTruth& board : boardTruth(realisation, frame))
 				boards.push_back(std::move(board));
 		}
 		saveDocument(out / "truth" / "board.json", boardTruthToValue(boards), problems);

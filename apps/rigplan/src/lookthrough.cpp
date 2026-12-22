@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <utility>
-#include <variant>
 
 namespace rigplan
 {
@@ -52,7 +51,7 @@ namespace rigplan
 
 		if (model == LookModel::Nominal)
 		{
-			rp::NominalLayout layout = rp::nominalLayout(plan);
+			const rp::NominalLayout layout = rp::nominalLayout(plan);
 			for (const rp::NominalLayout::Camera& c : layout.cameras)
 			{
 				if (c.id != camera)
@@ -65,7 +64,6 @@ namespace rigplan
 				if (!c.model)
 					look.problems.push_back(format("camera '{}' has no nominal model: see Issues", look.name));
 			}
-			look.layout = std::move(layout);
 			return look;
 		}
 
@@ -87,14 +85,13 @@ namespace rigplan
 		}
 		if (!look.model)
 			look.problems.push_back(format("camera '{}' is not in the plan's realisation", look.name));
-		look.layout = std::move(*drawn.realisation);
+		look.realisation = std::move(drawn.realisation);
 		return look;
 	}
 
 	rp::SceneResult lookThroughScene(const rp::RigPlan& plan, const LookThrough& look, const rp::SceneAssets& assets, std::size_t frame)
 	{
-		return std::visit([&](const auto& layout)
-						  { return rp::renderScene(plan, layout, assets, frame); }, look.layout);
+		return look.realisation ? assets.renderScene(*look.realisation, frame) : assets.renderScene(plan, frame);
 	}
 
 	static constexpr std::uint32_t kDivisors[] = {1, 2, 4, 8};

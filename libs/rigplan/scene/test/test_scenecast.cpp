@@ -6,7 +6,7 @@
 
 #include <lain/camera/projection.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 #include <lain/rigplan/testing/scenecast.h>
 #include <lain/rigplan/testing/testplan.h>
 
@@ -37,9 +37,9 @@ TEST_CASE("a camera's ray meets the wall it looks at, at the pixel's own point",
 	const RigPlan plan = inRoom();
 	const RealisationResult realised = realise(plan);
 	REQUIRE(realised.realisation);
-	const AssetsResult assets = loadSceneAssets(plan);
-	REQUIRE(assets.problems.empty());
-	const SceneResult still = staticScene(plan, *realised.realisation, assets.assets);
+	const SceneAssets assets = SceneAssets::load(plan);
+	REQUIRE(assets.problems().empty());
+	const SceneResult still = assets.staticScene(*realised.realisation);
 	REQUIRE(still.problems.empty());
 
 	// Corners and centre of the image: the lens bends each ray, so each is held to its own pixel through
@@ -67,9 +67,9 @@ TEST_CASE("a pole stands in the still scene where its mount was realised, and hi
 	const RigPlan plan = inRoom(); // the pole 5 cm across at (2, 3), with 10 mm of tolerance
 	const RealisationResult realised = realise(plan);
 	REQUIRE(realised.realisation);
-	const AssetsResult assets = loadSceneAssets(plan);
-	REQUIRE(assets.problems.empty());
-	const SceneResult still = staticScene(plan, *realised.realisation, assets.assets);
+	const SceneAssets assets = SceneAssets::load(plan);
+	REQUIRE(assets.problems().empty());
+	const SceneResult still = assets.staticScene(*realised.realisation);
 	REQUIRE(still.problems.empty());
 
 	// Its draw moved it: aimed along that move, a pole left where it was meant would be met that much

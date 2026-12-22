@@ -21,8 +21,10 @@ namespace lain::rigplan
 		return math::dot(d, camera::cameraFromFace(axis)[2]);
 	}
 
-	DistanceCube::DistanceCube(const camera::CameraModel& model, std::uint32_t size)
-		: m_size(size)
+	DistanceCube::DistanceCube(const camera::CameraModel& model, const math::RigidTransformd& worldFromCamera, std::uint32_t size)
+		: m_model(model)
+		, m_worldFromCamera(worldFromCamera)
+		, m_size(size)
 	{
 		std::array<bool, camera::kCubeFaces.size()> reached{};
 		const camera::Projection<double> axis = camera::project(model, 0.0, 0.0, 1.0);
@@ -70,13 +72,13 @@ namespace lain::rigplan
 		return size / 2.0;
 	}
 
-	std::optional<render::Camera> DistanceCube::camera(std::size_t face, const math::RigidTransformd& worldFromCamera) const
+	std::optional<render::Camera> DistanceCube::camera(std::size_t face) const
 	{
 		const camera::ModelResult lens = camera::CameraModel::pinhole({m_size, m_size}, 90.0);
 		if (face >= m_faces.size() || !lens.model)
 			return std::nullopt;
 		const math::RigidTransformd worldFromFace =
-			worldFromCamera * math::RigidTransformd{math::quat_cast(camera::cameraFromFace(m_faces[face].axis)), math::Vec3d{0.0}};
+			m_worldFromCamera * math::RigidTransformd{math::quat_cast(camera::cameraFromFace(m_faces[face].axis)), math::Vec3d{0.0}};
 		// A face's corner's ray is 54.7 degrees off its axis, whose cosine is 1 / sqrt(3).
 		return render::Camera{*lens.model, worldFromFace, kNearest / std::sqrt(3.0), kFarthest};
 	}

@@ -9,12 +9,14 @@
 
 #include <lain/core/uri.h>
 #include <lain/image/procedural.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace rp = lain::rigplan;
 
@@ -28,12 +30,39 @@ static rp::RigPlan bakingPlan()
 	return plan;
 }
 
+// What `assets` draw the floor of the plan's room with, its mesh and its bake, and the pole.
+static std::shared_ptr<const lain::mesh::Mesh> floorMesh(const rp::SceneAssets& assets, const rp::RigPlan& plan)
+{
+	const rp::SceneResult scene = assets.renderScene(plan, 0);
+	REQUIRE_FALSE(scene.instances.empty());
+	REQUIRE(scene.instances.front().owner.object == rp::SceneObject::Room);
+	return scene.instances.front().instance.mesh;
+}
+
+static std::shared_ptr<const lain::image::Image> floorBake(const rp::SceneAssets& assets, const rp::RigPlan& plan)
+{
+	const rp::SceneResult scene = assets.renderScene(plan, 0);
+	REQUIRE_FALSE(scene.instances.empty());
+	REQUIRE(scene.instances.front().owner.object == rp::SceneObject::Room);
+	return scene.instances.front().instance.materials.front().texture;
+}
+
+static std::shared_ptr<const lain::mesh::Mesh> poleMesh(const rp::SceneAssets& assets, const rp::RigPlan& plan)
+{
+	const rp::SceneResult scene = assets.renderScene(plan, 0);
+	const auto pole = std::find_if(scene.instances.begin(), scene.instances.end(), [](const rp::SceneInstance& drawn)
+								   { return drawn.owner.object == rp::SceneObject::Pole; });
+	REQUIRE(pole != scene.instances.end());
+	return pole->instance.mesh;
+}
+
 TEST_CASE("a gesture posts no asset job, and what it owed is posted once it ends", "[rigplan][assets]")
 {
 	const rp::RigPlan plan = bakingPlan();
 	rp::SceneAssets assets;
+	assets.update(plan);
 	rigplan::AssetJobs jobs;
-	const std::size_t needed = rp::missingAssets(plan, assets).size();
+	const std::size_t needed = assets.missing(plan).size();
 	REQUIRE(needed == 3);
 
 	jobs.post(plan, assets, true, true); // the plan changed, mid-drag
@@ -45,9 +74,9 @@ TEST_CASE("a gesture posts no asset job, and what it owed is posted once it ends
 
 	CHECK(jobs.collect(assets));
 	CHECK(jobs.pending() == 0);
-	CHECK(assets.baked.size() == 1);
-	CHECK(assets.failed.size() == 2);
-	CHECK(rp::missingAssets(plan, assets).empty()); // each made, or failed and not asked for again
+	CHECK(floorBake(assets, plan));
+	CHECK(assets.problems().size() == 2); // the prop's file, and the board with no renderer
+	CHECK(assets.missing(plan).empty());  // each made, or failed and not asked for again
 	CHECK_FALSE(jobs.collect(assets));
 }
 
@@ -62,8 +91,11 @@ TEST_CASE("outside a gesture a change posts its jobs at once, and no change asks
 	CHECK(jobs.pending() == 3);
 	CHECK(jobs.collect(assets));
 
-	// The bake let go of without saying so: with nothing changed, what the plan needs is not asked.
-	assets.baked.clear();
+	// The bake let go of without saying so (the assets of a plan with a flat floor hold none): with nothing
+	// changed, what the plan needs is not asked.
+	rp::RigPlan flat = plan;
+	flat.room->floor.material.surface = rp::SolidColour{};
+	assets.update(flat);
 	jobs.post(plan, assets, false, false);
 	CHECK(jobs.pending() == 0);
 	jobs.post(plan, assets, true, false);
@@ -118,7 +150,7 @@ TEST_CASE("two panes read one set of assets, and each job reaches the pool once"
 	CHECK(camera.builds == 2);
 	CHECK(viewport.read == &shared.assets());
 	CHECK(camera.read == viewport.read);
-	CHECK(shared.assets().baked.size() == 1);
+	CHECK(floorBake(shared.assets(), plan));
 	CHECK(shared.problems().size() >= 2); // the prop's file, and the board with no renderer
 	frame(plan);						  // nothing new
 	CHECK(viewport.builds == 2);
@@ -174,22 +206,21 @@ TEST_CASE("the surfaces' meshes are made again only when the plan changes", "[ri
 	const rp::RigPlan plan = bakingPlan();
 	rigplan::PlanAssets shared;
 	shared.update(plan, false);
-	REQUIRE_FALSE(shared.assets().surfaces.empty());
-	REQUIRE_FALSE(shared.assets().poles.empty());
 	// Held, so an address freed and handed out again cannot pass for the mesh kept.
-	const auto surface = shared.assets().surfaces.front();
-	const auto pole = shared.assets().poles.begin()->second;
+	const auto surface = floorMesh(shared.assets(), plan);
+	const auto pole = poleMesh(shared.assets(), plan);
 	for (int i = 0; i < 3; ++i)
 	{
 		shared.poll(); // the jobs' outcomes, kept on the first
 		shared.update(plan, false);
 	}
 	CHECK(shared.assetsRevision() == 1);
-	CHECK(shared.assets().surfaces.front() == surface);
-	CHECK(shared.assets().poles.begin()->second == pole);
+	CHECK(floorMesh(shared.assets(), plan) == surface);
+	CHECK(poleMesh(shared.assets(), plan) == pole);
 
 	rp::RigPlan resized = plan;
 	resized.room->size.x += 1.0;
 	shared.update(resized, false);
-	CHECK(shared.assets().surfaces.front() != surface);
+	CHECK(floorMesh(shared.assets(), resized) != surface);
+	CHECK(poleMesh(shared.assets(), resized) == pole); // which the edit did not touch
 }

@@ -22220,6 +22220,170 @@ What the review covers, as of 2026-12-09:
   access and are a spelling of a comparison, which CLAUDE.md lets stand either way; the review says
   whether they are in its scope.
 
+## The rigplan library, reviewed (2026-12-22)
+
+The repo owner asked for a review of `lain::rigplan`, finding it *"an odd border between lain libraries and
+the rigplan app"*.
+
+### What was found
+
+**It is a library in its own right.** The camera plugin's tests and flowview's tests render captures from it,
+no lower library links it, nothing in `lain::render` or `lain::camera` is rig design in disguise, and the parts
+only the editor uses hold no UI. Almost nothing in it is on the wrong side of the line. The oddness is at the
+seams: what a caller had to pair or order by hand, and what is written on both sides of one.
+
+**Judged right where they are:** the sensor model and `Recorder`, `DistanceCube`, the environment's shapes, the
+split into five targets, their shared namespace, and the nominal layout and the visibility map being in the
+library rather than the app.
+
+### Built 2026-12-22: a realisation holds its plan
+
+- **A `Realisation` holds the rig plan it is a build of**, as `realise()` read it. `boardTruth`,
+  `referenceCamera`, `truthRig` and the scene calls take the realisation alone, so a plan and another plan's
+  build can no longer be passed together, and the two "not of this rig plan" problems went. A mount or light a
+  realisation made by hand holds no pose for is found missing by its identity, named in a problem and not drawn.
+- **The nominal scene takes only the plan** and lays it out itself. `nominalLayout()` stays for the editor's
+  overlays, gizmo and look-through. The Viewport still calls it twice: the gizmo needs the plan as it stands,
+  picking and the overlays the layout of the scene drawn.
+- **A `DistanceCube` holds the camera it is the cube of**, model and pose. It has no default constructor, so the
+  visibility schedule holds an optional one.
+- **`LookThrough` holds the realisation** when looked through as Realised, and nothing when Nominal.
+- Four tests were each seen to fail against a sabotage, and both example captures were byte-identical before and
+  after.
+
+### Built 2026-12-22: `SceneAssets` is a class
+
+It was a struct of seven public maps with five free functions around it, whose call order every caller had to
+know, and four plumbing types in the public header. A surface's mesh was matched to the plan by its index and a
+pole's by its mount, so a plan edited without another `sceneGeometry` drew what it used to be and said nothing.
+
+- **`SceneAssets`** (`<lain/rigplan/sceneassets.h>`): `load(plan)`, `update(plan)`, `missing(plan)`,
+  `keep(outcome)`, `problems()`, and `renderScene` and `staticScene`, each of a plan or of a realisation. It is
+  movable and not copyable: no caller copies one.
+  - `update` is `sceneGeometry` and `pruneAssets` together. `missing` stays apart from it, since the editor holds
+    back the jobs during a drag and not the geometry.
+  - `AssetJob` and `AssetOutcome` ride with it, as do the two bake constants, which are about its bakes.
+    `scene.h` keeps what a scene is: `SceneObject`, `SceneOwner`, `SceneInstance`, `SceneResult`.
+- **Gone from the public headers:** the nine free functions, `AssetsResult`, `BakeKey`, `BoardSheet` and
+  `PropMesh`.
+- **Geometry is held by what it was made from.** A surface's key is its centre, facing, up, width and height, and
+  how its texture is laid out (a picture's tile; a bake's density and size); a pole's is its height and diameter.
+  The key is text at 17 significant digits, as a prop's and a board's already were, so a NaN in a plan
+  being edited still equals itself.
+  - `update` makes what is lacking, keeps the rest under the same pointer and drops what the plan no longer draws.
+    Dragging a box makes its own six faces again and nothing else; before, every surface and every pole was made
+    and uploaded again.
+  - A scene asked for a surface or a pole edited since says "the assets hold no mesh for it" and leaves it out.
+  - Two poles of one size share a mesh.
+  - Props and boards are as they were: drawn as last made while a newer one is on its way.
+- **A job answers for what its work throws**, as an outcome that failed with the text the editor gave it. The
+  editor's own catch went. It was never tested there; a picture codec that throws now tests it, on a thread of its
+  own. `load`, and so the capture writer, gains it: a codec that throws refuses the capture by name.
+- **`problems()` is in the order the outcomes were kept**, which for `load` is what `loadSceneAssets` returned. The
+  editor's Issues pane listed them by job key before. Jobs collected in one frame are still in that order, and one
+  that fails in a later frame is now added at the end.
+- **Inside**, `scene.cpp` was two jobs that shared a walk over the surfaces, and is split there. All of it is
+  private, in `src/`:
+  - `surfaces.h`, the walk, and `assetkeys.h`, what each asset is made from as text: what the two share.
+  - `planmeshes.h` and `boardsheet.h` make the meshes and the drawn board.
+  - `HeldAssets` holds what was made, found by key or by owner. It is the class a scene is built from.
+  - `scenebuild.h` builds a scene from a plan, its poses and a `HeldAssets`.
+  - `SceneAssets::State`, a `HeldAssets` and the failures, is handed to nothing.
+
+**The tests that read the maps** now read what a scene draws, or `missing` and `problems`:
+
+- *a picture* (`test_scene.cpp`): the texture on the wall, its colour space, format and every pixel, where it was
+  the map's entry. A prop's own picture likewise.
+- *a procedural surface*: the floor's texture, compared whole with the bake at the density, size and mixed seed. The
+  seed is now stated as a number, which also pins that it does not change between platforms or releases.
+- *no two surfaces repeat*: every pair of the six bakes differs, and a second load gives the same pixels. It compared
+  seeds, and asked only that two first texels differ.
+- *a clip*: the capture frames that show one clip frame share one mesh, and it loops after three.
+- *assets made on several threads*: every instance's mesh and texture against the serial load's, and nothing missing.
+- *a resized room*: the four bakes dropped are the four that `missing` lists when the old size is asked for again.
+- *a job that failed*, and *a board the renderer will not draw*: `problems()`, and the scene that lacks it.
+- *a board's sheet* (`test_sceneboard.cpp`): the scene's two board instances, told apart by which way they face.
+- *the static scene* (`test_visibility.cpp`): props read from real files, their materials naming pictures, kept by
+  real jobs. The assets lacking the statue are ones never given it.
+- *the editor's jobs* (`test_assetjobs.cpp`) and *a board drawn on another thread* (`test-camera-capture`): the
+  floor's mesh and bake, the pole's mesh and the print's raster, each from a scene.
+
+**New cases:** a surface or a pole edited since the update is named and not drawn, for both scenes of a plan and of a
+realisation; an update keeps the mesh of every surface and pole the edit did not touch; a job whose work throws; the
+order of the problems. A prop and a board taken out of the plan are dropped.
+
+**Sabotages, twenty-one, all caught**, each seen to build and relink: a surface's key as its identity alone, without its
+texture's layout, or without its centre; a pole's without its height, or its diameter; surfaces' meshes, or poles',
+always made again; meshes, textures, props, boards or failures never dropped; a throw let out; the problems newest
+first; a seed not mixed; a picture kept as read; a clip's frame copied; the static scene keeping a prop with a path,
+or its materials; the board's print untextured; its key without its pixels a square.
+
+**Verified** on the Mac, Release, with video, OpenCV and Ceres on: every target builds warning-clean, `ctest -j8`
+passes **1755/1755**, and `format-check` exits 0. `rigplan render` of `three-poles.json` and `two-methods.json`
+writes the same bytes as before both changes, all 236 files. The editor opened `two-methods.json` for 240 frames and
+exited 0 with nothing logged, unwatched. It was then opened on `two-methods.json` in its default layout, whose
+Viewport, camera view and visibility pane all draw through this, and the repo owner looked it over and passed it.
+
+**Not run:** MSVC, GCC, and Debug.
+
+### Owed, found by the review and not built
+
+**The app does what is the library's:**
+
+- **Reading a plan file** (load, `resolvePaths`, `rigPlanFromValue`) is written three times: `readPlan` in
+  `apps/rigplan/src/document.cpp`, `exampleplan.h` in `lain::rigplan::testing`, and
+  `apps/rigplan/test/test_examples.cpp`. The order the paths are rebased in is a comment in
+  `serialize/rigplan.h`.
+- **"The reference, or else the first camera"** is restated in `panes/outliner.cpp` and `panes/inspector.cpp`, because
+  `referenceCamera` takes a realisation. They already differ on a reference to a camera that is gone: the library
+  falls back to the first camera, and the panes mark none.
+- **Folding a camera's name** is copied from `libs/rigplan/src/rigplan.cpp` into `apps/rigplan/src/edits.cpp`.
+- **Finding an object by its identity** is written by hand in the app's edits, gizmo, inspector, lookthrough and
+  selection.
+- The catalogue's merge rules (`edits.cpp`) were noted, and left until a second caller.
+
+**What is the library's sits outside it:**
+
+- **The example plans and their builder** are in `apps/rigplan/examples`, and the library's, the plugin's and
+  flowview's tests read them through `LAIN_RIGPLAN_EXAMPLES_DIR`.
+- **The root `CMakeLists.txt` adds `libs/rigplan/scene`, `capture` and `testing` itself**, where `libs/camera` adds its
+  own children.
+- **The app's namespace is `rigplan`**, beside the library's `lain::rigplan`.
+
+**Below the library:**
+
+- **`writeCapture` refuses valid plans.** `namingProblems` (`libs/rigplan/capture/src/capture.cpp`) refuses two camera
+  names that sort one way as folders and the other as documents, for a binder that paired by sorted position. It has
+  paired by name since 2026-11-03. The contract in `capture.h` and a section of `test_capture.cpp` pin the old rule.
+- **`readStrictly`** (`libs/rigplan/serialize/src/strict.h`) is general, and `lain::camera::serialize` takes the same
+  steps by hand twice (`cameramodel.cpp`, `registeredrig.cpp`). It belongs in `lain::data`.
+- **A rig made relative to a reference camera** is written in `rigRelativeTo`, in `lain::camera::testing`'s `truthRig`
+  (`rigcompare.h`) and in `apps/flowview/examples/src/camerafootage.cpp`. `libs/camera/src/comparison.cpp` cites
+  rigplan's in a comment, a lower library citing a higher one.
+- **`RegisteredRig` has no header of its own.** It is in `registration/report.h`, so rigplan's `truth.h` pulls in
+  detection, feature extraction and the refiner.
+- **A rigid transform's document form** is written in both serialize libraries.
+- **`onImage`** (`libs/rigplan/src/truth.cpp`) repeats `camera::contains`.
+
+**Smaller:**
+
+- `RealisationProblem` and `RealisationDiagnostic` fold into `PlanProblem` and `PlanDiagnostic`: `realise()` drops the
+  owner `check()` gave.
+- `rigplan-capture` links `lain::render` PUBLIC, where its header needs only archimedes' forward declarations.
+- `StandInBoard` and `registerStandIn` are in the global namespace, and `testplan.h` uses a top-level `testplan`.
+- A check in `test_sceneassets.cpp` compares a scene's instance count with itself.
+- Pi is typed by hand in `planmeshes.cpp`, `visibility.cpp` and `test_visibility.cpp`.
+- `Recorder` and `VisibilityMap` want headers of their own.
+- The manifest's device is "hardware" or "cpu", "as --device names them" by its comment (`serialize/capture.h`, and
+  `capture.cpp`), and `--device` takes `gpu` or `cpu`.
+- `mountFromPlacement` and `aimOf` are in `realisation.h`, and belong with `Aim`.
+- `VisibilityMap::add` guards its cell count by an assert alone.
+- `NominalLayout` uses "layout", which CONTEXT.md's *Rig plan* lists under *Avoid*, and `SceneResult` is not a result
+  as `RealisationResult` is.
+- `writeCapture` holds its own plan beside `realisation.plan`.
+- A realisation made by hand and short of a camera is reported nowhere.
+- The `xToValue` and `xFromValue` families are a decision for `lain::camera::serialize` and rigplan together.
+
 ## Outstanding work — one index
 
 Every deferred item, known defect and standing refusal in this file, in one place. It exists because
@@ -22686,10 +22850,26 @@ review of 2026-10-20 moved after it), with clock-domain identity and timestamp g
   insides around, or reaching them as a friend, is a hole in the type. `lain::render` went first,
   2026-12-09; the rest is owed. *(§Every pImpl and friend, reviewed.)*
 
+### Owed — from the rigplan library's review (2026-12-22)
+
+Found by the review and not built, each its own change. *(All: §The rigplan library, reviewed › Owed, found by
+the review and not built.)*
+
+- **What the rigplan app does and the library should**: reading a plan file, the reference camera's rule, folding a
+  camera's name, finding an object by its identity.
+- **What is the library's and sits outside it**: the example plans and their builder, the root `CMakeLists.txt`
+  adding the library's children, the app's namespace.
+- **What belongs below the library**: `readStrictly` in `lain::data`; in `lain::camera`, a rig relative to a
+  reference camera, a header of `RegisteredRig`'s own, a rigid transform's document form, and `onImage`.
+- **The smaller ones**, thirteen of them: names, headers, a link that is wider than its header, a check that is not one.
+
 ### Known defects, each owed its own commit
 
-Not deferred features — acknowledged bugs, listed here so they stop being rediscovered. **None is
-open.**
+Not deferred features — acknowledged bugs, listed here so they stop being rediscovered. **One is
+open:**
+
+- **`writeCapture` refuses valid plans**, over camera names that sort differently as folders and as documents.
+  *(§The rigplan library, reviewed › Owed, found by the review and not built.)*
 
 **Twelve earlier ones are fixed** — the comparison case failing on Apple Silicon's GPU (2026-12-05: its
 targetless bounds sat inside the method's own spread, and are widened to 8 mm and 2 mrad; see *The

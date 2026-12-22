@@ -1,7 +1,7 @@
 #pragma once
 
 #include <lain/rigplan/rigplan.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 #include <lain/task/task.h>
 
 #include <cstddef>

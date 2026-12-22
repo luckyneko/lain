@@ -42,7 +42,7 @@
 #include <lain/render/testing/gpu.h>
 #include <lain/rigplan/capture.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/sceneassets.h>
 #include <lain/rigplan/serialize/truth.h>
 #include <lain/rigplan/testing/capture.h>
 #include <lain/rigplan/testing/exampleplan.h>
@@ -215,7 +215,7 @@ struct StillScene
 // The still scene can, since behind the board is a wall or the box, a metre or more further away.
 static StillScene stillScene(const Capture& c, const feature::TrackSet& tracks, double tolerance = 20.0)
 {
-	const rigplan::SceneResult still = rigplan::staticScene(c.scene.plan, c.scene.realisation, c.scene.assets);
+	const rigplan::SceneResult still = c.scene.assets.staticScene(c.scene.realisation);
 	REQUIRE(still.problems.empty());
 	StillScene out;
 	for (const feature::Track& t : tracks.tracks)
@@ -349,7 +349,7 @@ TEST_CASE("one rig registered with a board and without one agrees with itself an
 	// into the scene at each sampled frame. Measured: at most 4.6% of an image, over 5 sampled frames.
 	std::vector<rigplan::SceneResult> atFrame;
 	for (std::size_t frame = 0; frame < kFrames; ++frame)
-		atFrame.push_back(rigplan::renderScene(c.scene.plan, c.scene.realisation, c.scene.assets, frame));
+		atFrame.push_back(c.scene.assets.renderScene(c.scene.realisation, frame));
 	double hidden = 0;
 	for (std::size_t v = 0; v < tracks.views.size(); ++v)
 	{
