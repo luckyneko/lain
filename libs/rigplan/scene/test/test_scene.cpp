@@ -180,7 +180,8 @@ TEST_CASE("a procedural surface reads proceduralGrey in metres from its corner",
 	// The renderer reads v upward, so texel row t * d is at v = 1 - t * d / height.
 	const SceneResult result = sceneOf(plan, assets.assets);
 	REQUIRE(result.problems.empty());
-	const mesh::Mesh& floor = meshOf(result.scene(), 0);
+	const render::Scene scene = result.scene();
+	const mesh::Mesh& floor = meshOf(scene, 0);
 	const math::Vec2f origin = uvNear(floor, {-0.5, -0.5, 0.0});
 	const math::Vec2f far = uvNear(floor, {1.5, 1.0, 0.0});
 	CHECK(origin.x == 0.0f);
