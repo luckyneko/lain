@@ -22125,10 +22125,14 @@ tests use them: a gizmo's handles need them.
 - **`raytable.cpp`** reads in the order a table is built; nothing in it changed. What only tests asked of a ray
   table is in its test. `camera::kCubeFaces` is the one list of a cube's faces.
 
-**archimedes: `fillBuffer(buffer, word, stages)`** (`f0742e7` on its `develop`, which lain's pin now names, moved from `27dc61b`).
+**archimedes: `fillBuffer(buffer, word, stages)`** (`f0742e7` on its `develop`, and its fix `dff2722`, which lain's pin now names, moved from `27dc61b`).
 It fills the whole of a `Storage` buffer with a 32-bit word and orders itself against the reads and writes of the
 buffer in `stages`, before and after, since `bufferBarrier` names shader stages only and no barrier a host could
-record reaches a transfer. `Storage` buffers did not have the usage a fill needs, and do now.
+record reaches a transfer. `Storage` buffers did not have the usage a fill needs, and do now. It binds the compute
+descriptor set again after the fill (`dff2722`): MoltenVK 1.4.1 loses the set across a fill wherever the fill and
+the next dispatch share a Metal encoder, which is wherever it has no residency set, and the dispatch then writes
+nothing (archimedes' `docs/ROUGH-EDGES.md`). lain's renderer was not exposed, since it binds a set before every
+remap dispatch, and needed no change.
 
 **CMake:** `lain_test_on_devices(<test>)` stages the drivers and sets `LAIN_EXPECT_CPU_DEVICE`, for the nine tests that
 did both by hand.
@@ -22165,8 +22169,12 @@ every picture case passes, and fails with the first row pushed as 0, or with onl
   an earlier fill. Neither device here shows either; the validation layer's synchronization checks would. Its CI
   at `f0742e7` ([run 50982176332](https://github.com/luckyneko/archimedes/actions/runs/50982176332)) passed on
   Linux Release and Debug, Windows Release, Linux with the validation layer required, and Linux TSan, 122/122 each,
-  and its informational synchronization step passed the three fill cases as written. The macOS leg was never given
-  a runner by GitHub and was run again.
+  and its informational synchronization step passed the three fill cases as written. The macOS leg, once GitHub
+  gave it a runner, failed "a fill is ordered against the dispatches around it": the dispatch after a fill wrote
+  nothing. That was the lost descriptor set above, reproduced on this Mac by making Metal refuse MoltenVK a
+  residency set, where the case fails every time without the second bind and passes with it. At `dff2722`
+  ([run 50990391310](https://github.com/luckyneko/archimedes/actions/runs/50990391310)) all eight jobs are green,
+  macOS among them, 122/122 each.
 - `rigplan render` of `three-poles.json` writes the same bytes as before, all 144 frames. The editor ran 480 frames
   with the camera selected by a temporary edit since reverted: the camera view found its table being built twice and
   drew 14 pictures, one of which was looked at. It ran 420 more as built, and 60 on the CPU device.
@@ -22174,9 +22182,15 @@ every picture case passes, and fails with the first row pushed as 0, or with onl
   ([run 50972337720](https://github.com/luckyneko/lain/actions/runs/50972337720)), after two fixes it asked for:
   GCC's dangling-reference warning in rigplan's scene test (`4279279`, failing since `ffc045c`) and MSVC's C4456 in
   rigplan's `capture.cpp` (`13a6b37`).
-- **Not run on this cleanup before it was pushed:** MSVC, GCC, a Debug build, CI, the validation layer under
-  lain's own suite, and the editor by hand. What it touched was compiled once with clang's `-Wshadow-all`, which
-  finds what MSVC's C4456 to C4458 refuse, and none was found.
+- **CI, on this cleanup**, was green on all eight jobs at `3a2ca1a`
+  ([run 50987148954](https://github.com/luckyneko/lain/actions/runs/50987148954)), with the pin at `f0742e7`, after
+  one fix it asked for: GCC's dangling-reference warning in `testing/testscene.h`, where `codes()` bound a reference
+  to a pixel read through a temporary view (`3a2ca1a`, failing the four Linux legs at `c96ecdb`). What the cleanup
+  touched had been compiled once with clang's `-Wshadow-all`, which finds what MSVC's C4456 to C4458 refuse, and
+  none was found; MSVC agreed.
+- **With the pin at `dff2722`**, on the Mac: every target builds warning-clean, `ctest -j8` passes **1748/1748**,
+  and `format-check` exits 0.
+- **Not run:** the validation layer under lain's own suite, and the editor by hand.
 
 ## Every pImpl and friend, reviewed (owed, raised 2026-12-09)
 
