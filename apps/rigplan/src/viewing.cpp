@@ -187,7 +187,7 @@ namespace rigplan
 		return shown;
 	}
 
-	lain::render::Grid floorGrid(const rp::RigPlan& plan)
+	void drawFloorGrid(lain::render::Draw& draw, const rp::RigPlan& plan)
 	{
 		math::Vec3d origin{0.0};
 		math::Vec2d extent{20.0};
@@ -196,11 +196,8 @@ namespace rigplan
 			origin = {plan.room->centre.x, plan.room->centre.y, 0.0};
 			extent = {plan.room->size.x / 2.0, plan.room->size.y / 2.0};
 		}
-		lain::render::Grid grid;
-		grid.origin = origin;
-		grid.extent = extent;
-		grid.spacing = 0.1;
-		grid.majorEvery = 10;
-		return grid;
+		const math::RigidTransformd planFromGrid{math::Quatd{1.0, 0.0, 0.0, 0.0}, origin};
+		draw.grid(planFromGrid, extent, 0.1, {0.25f, 0.25f, 0.25f, 1.0f});
+		draw.grid(planFromGrid, extent, 1.0, {0.5f, 0.5f, 0.5f, 1.0f});
 	}
 } // namespace rigplan

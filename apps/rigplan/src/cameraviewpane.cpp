@@ -20,8 +20,9 @@ namespace rigplan
 	CameraViewPane::CameraViewPane(acm::Device& device, gui::Context& gui)
 		: m_device(device)
 		, m_renderer(device)
+		, m_commands(device.createCommandPool())
 	{
-		m_problems = m_renderer.problems();
+		m_light.emplace(m_device, render::Target::Kind::Light);
 		// Asked when each frame is recorded: the picture made last, held by the gui while a frame in flight
 		// draws it, so the next one is a new texture rather than this one rewritten.
 		m_texture = gui.frameTexture([this](std::uint32_t)
@@ -39,15 +40,6 @@ namespace rigplan
 		if (gui::Begin("Camera View", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
 		{
 			m_visible = true;
-			if (!m_problems.empty())
-			{
-				gui::TextColored(ImVec4(0.9f, 0.4f, 0.35f, 1.0f), "The camera view cannot capture on this device:");
-				for (const std::string& problem : m_problems)
-					gui::TextWrapped("%s", problem.c_str());
-				gui::End();
-				return;
-			}
-
 			// The model, the pin, and which camera at which step.
 			if (gui::RadioButton("Nominal", m_choice.model == LookModel::Nominal))
 				m_choice.model = LookModel::Nominal;
@@ -129,7 +121,7 @@ namespace rigplan
 		const rp::RigPlan& plan = ctx.document.plan;
 		follow(m_choice, plan, ctx.selection);
 		m_building = false;
-		if (!m_problems.empty() || !m_visible)
+		if (!m_visible || !m_light)
 			return;
 		if (!m_choice.camera)
 		{
@@ -168,39 +160,22 @@ namespace rigplan
 			m_stepProblems.clear();
 			for (const camera::ModelDiagnostic& d : at.diagnostics)
 				m_stepProblems.push_back(string::format("{} has no model at 1/{}: {}", m_look->name, divisor, d.detail));
-			if (!at.model)
-				m_atStep.reset();
-			else if (!m_atStep || !sameModel(*m_atStep, *at.model))
-				m_atStep = std::make_shared<const camera::CameraModel>(std::move(*at.model));
+			m_atStep = std::move(at.model);
 		}
 		if (!m_atStep)
 			return;
 		key.divisor = divisor;
 
-		// The lens: the model at this step, asked of the renderer, which builds its ray table on the pool.
-		// Never during a gesture (a lens dragged would build a table for every focal length it passed), so
-		// the last lens stays until it ends. Until its table is built, the last picture stays.
-		const render::CaptureSettings settings = settingsAtDivisor(render::CaptureSettings{}, divisor);
-		const bool current = m_lens && m_lens->model == m_atStep && m_lens->settings == settings;
-		if (!current && gesture)
+		// Never through another model during a gesture (a lens dragged would build a ray table for every focal
+		// length it passed), so the last picture stays until it ends.
+		if (gesture && !(m_through == m_atStep))
 			return;
-		if (!current)
-		{
-			m_lens.emplace(m_atStep, settings);
-			++m_lensVersion;
-		}
-		m_building = !m_renderer.ready(render::Camera(m_look->planFromCamera, *m_lens));
-		if (m_building)
-			return;
-		key.lens = m_lensVersion;
 
-		// Its scene, built again when the camera, the model, the plan, the assets or the frame changed: the
-		// renderer copies to the device only what it does not hold already.
+		// Its scene, built again when the camera, the model, the plan, the assets or the frame changed.
 		key.assets = shared.assetsRevision();
 		key.frame = ctx.frame;
 		CaptureKey sceneKey = key;
 		sceneKey.divisor = 0;
-		sceneKey.lens = 0;
 		if (sceneKey != m_sceneFor)
 		{
 			rp::SceneResult scene = lookThroughScene(plan, *m_look, shared.assets(), ctx.frame);
@@ -210,21 +185,34 @@ namespace rigplan
 		}
 		if (m_captured && *m_captured == key)
 			return;
-		capture(key);
+		m_through = m_atStep;
+		capture(key, *m_atStep);
 	}
 
-	void CameraViewPane::capture(const CaptureKey& key)
+	void CameraViewPane::capture(const CaptureKey& key, const camera::CameraModel& through)
 	{
 		const auto start = std::chrono::steady_clock::now();
+		// Recorded rather than rendered and waited for, so that a ray table still being built is answered
+		// with Building: the last picture stays, and the next update asks again.
+		acm::CommandBuffer cmd = m_commands.allocate();
+		acm::Error submitted = cmd.begin();
+		const render::Result drawn = m_renderer.render(cmd, *m_light, m_scene, render::Camera{through, m_look->planFromCamera});
+		m_building = drawn.status == render::Result::Status::Building;
+		if (m_building)
+			return; // with nothing recorded, so nothing to submit
+		if (!submitted)
+			submitted = cmd.end();
+		if (!submitted && drawn.drawn())
+			submitted = m_device.submitSync(cmd);
 		// Not tried again until something it shows changes, whether or not it works.
 		m_captured = key;
 		m_captureProblems.clear();
-		render::RenderResult light = m_renderer.render(m_scene, render::Camera(m_look->planFromCamera, *m_lens));
-		for (const std::string& problem : light.problems)
-			m_captureProblems.push_back("the capture failed: " + problem);
-		if (!light.problems.empty())
+		if (!drawn.drawn() || submitted)
+		{
+			m_captureProblems.push_back("the capture failed: " + (drawn.drawn() ? submitted.message() : drawn.reason));
 			return;
-		const image::Image shown = displayed(*m_look->recorder, light.image);
+		}
+		const image::Image shown = displayed(*m_look->recorder, m_light->read());
 		acm::Texture texture;
 		if (shown.valid())
 			texture = m_device.createTexture(acm::Format::R8G8B8A8_Unorm, acm::Extent2D{std::uint32_t(shown.width()), std::uint32_t(shown.height())});
@@ -247,8 +235,9 @@ namespace rigplan
 	{
 		m_texture = {};
 		m_picture = {};
-		m_lens.reset();
+		m_light.reset();
 		m_atStep.reset();
+		m_through.reset();
 		m_scene = {};
 		m_sceneFor = {};
 	}

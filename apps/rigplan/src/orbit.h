@@ -26,7 +26,7 @@ namespace rigplan
 		static constexpr double kMaxDistance = 2000;
 	};
 
-	// The camera `orbit` is, for a pane `image` pixels in size: a pinhole with square pixels, the
+	// The camera `orbit` is, for a pane `image` pixels in size, at least one a side: a pinhole with square pixels, the
 	// principal point at the image's centre, and a depth range that follows its distance, so what it
 	// frames is drawn however near or far that is.
 	lain::render::Camera viewOf(const Orbit& orbit, lain::camera::ImageGeometry image);

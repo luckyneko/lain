@@ -3,7 +3,7 @@
 #include "selection.h"
 
 #include <lain/math/types.h>
-#include <lain/render/overlay.h>
+#include <lain/render/draw.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
 #include <lain/rigplan/scene.h>
@@ -43,7 +43,7 @@ namespace rigplan
 	// moves without crossing a wall needs no new scene.
 	std::vector<bool> cutawayMask(const lain::rigplan::RigPlan& plan, const lain::rigplan::SceneResult& scene, const lain::math::Vec3d& eye);
 
-	// The reference grid the Viewport lays on the plan frame's floor: lines every 0.1 m, a major one
-	// every metre, over the room's floor, or 20 m each way of the origin without a room.
-	lain::render::Grid floorGrid(const lain::rigplan::RigPlan& plan);
+	// Adds to `draw` the reference grid the Viewport lays on the plan frame's floor: lines every 0.1 m, a
+	// brighter one every metre, over the room's floor, or 20 m each way of the origin without a room.
+	void drawFloorGrid(lain::render::Draw& draw, const lain::rigplan::RigPlan& plan);
 } // namespace rigplan

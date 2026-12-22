@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// A capture's resolve (ADR-0028): a quad over the band's rows of the target, edge to edge, from the push
+// The resolve of a picture drawn through a ray table (ADR-0028): a quad over the band's rows of the target, edge to edge, from the push
 // alone, so it needs no vertex buffer. Its edges lie on pixel edges, so it covers each of the band's
 // pixels whole and no other.
 

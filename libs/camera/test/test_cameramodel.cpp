@@ -11,6 +11,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
+#include <variant>
 
 using namespace lain::camera;
 using namespace lain::camera::testing;
@@ -132,4 +134,74 @@ TEST_CASE("a model scaled to another resolution sees every point along the ray i
 	// Of no pixels, it is no model.
 	const ModelResult pinhole = CameraModel::create(parametersWith(NoDistortion{}));
 	CHECK_FALSE(scaled(*pinhole.model, ImageGeometry{0, 240}).model);
+}
+
+TEST_CASE("a camera model equals another only when every parameter does", "[camera][model]")
+{
+	for (int m = 0; m < kModelCount; ++m)
+	{
+		INFO("model " << m);
+		const CameraModelParameters parameters = parametersWith(everyModel(m));
+		const CameraModel model = *CameraModel::create(parameters).model;
+		CHECK(model == *CameraModel::create(parameters).model);
+
+		const auto differs = [&](auto change)
+		{
+			CameraModelParameters p = parameters;
+			change(p);
+			const ModelResult other = CameraModel::create(p);
+			REQUIRE(other.model);
+			CHECK(model != *other.model);
+		};
+		differs([](CameraModelParameters& p)
+				{ p.image.width = 639; });
+		differs([](CameraModelParameters& p)
+				{ p.image.height = 479; });
+		differs([](CameraModelParameters& p)
+				{ p.intrinsics.fx += 1e-9; });
+		differs([](CameraModelParameters& p)
+				{ p.intrinsics.fy += 1e-9; });
+		differs([](CameraModelParameters& p)
+				{ p.intrinsics.cx += 1e-9; });
+		differs([](CameraModelParameters& p)
+				{ p.intrinsics.cy += 1e-9; });
+		differs([m](CameraModelParameters& p)
+				{ p.distortion = everyModel((m + 1) % kModelCount); });
+		std::visit([&](const auto& distortion)
+				   {
+					   using Model = std::decay_t<decltype(distortion)>;
+					   for (std::size_t i = 0; i < distortion.coefficients().size(); ++i)
+					   {
+						   differs([&](CameraModelParameters& p)
+								   {
+									   auto c = distortion.coefficients();
+									   c[i] += 1e-9;
+									   p.distortion = Model::fromCoefficients(c); });
+					   } }, parameters.distortion);
+	}
+}
+
+TEST_CASE("a pinhole camera spans its field of view about the middle of its image", "[camera][model]")
+{
+	const ModelResult result = CameraModel::pinhole({640, 480}, 60.0);
+	REQUIRE(result.model);
+	const CameraModel& model = *result.model;
+	CHECK(modelOf(model.distortion()) == DistortionModel::None);
+	CHECK(model.intrinsics().fx == model.intrinsics().fy);
+
+	// The image's middle is the axis; its top and bottom edges are 30 degrees either side of it.
+	const auto middle = unproject(model, 319.5, 239.5);
+	CHECK(middle.x == 0.0);
+	CHECK(middle.y == 0.0);
+	const auto top = unproject(model, 319.5, -0.5);
+	const auto bottom = unproject(model, 319.5, 479.5);
+	CHECK(std::abs(top.y + 0.5) < 1e-12);
+	CHECK(std::abs(bottom.y - 0.5) < 1e-12);
+
+	CHECK_FALSE(CameraModel::pinhole({0, 480}, 60.0).model);
+	for (const double fov : {0.0, -10.0, 180.0, 200.0, std::numeric_limits<double>::quiet_NaN()})
+	{
+		INFO("fov " << fov);
+		CHECK(reports(CameraModel::pinhole({640, 480}, fov), ModelProblem::NonPositiveFocalLength));
+	}
 }

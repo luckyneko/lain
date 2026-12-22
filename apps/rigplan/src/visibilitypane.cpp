@@ -26,7 +26,7 @@ namespace rigplan
 		: m_device(device)
 		, m_renderer(device)
 	{
-		m_problems = m_renderer.problems();
+		m_face.emplace(m_device, render::Target::Kind::Distance);
 		m_texture = gui.frameTexture([this](std::uint32_t)
 									 { return m_picture; });
 	}
@@ -47,15 +47,6 @@ namespace rigplan
 		if (gui::Begin("Visibility", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
 		{
 			m_visible = true;
-			if (!m_problems.empty())
-			{
-				gui::TextColored(ImVec4(0.9f, 0.4f, 0.35f, 1.0f), "The visibility map cannot be drawn on this device:");
-				for (const std::string& problem : m_problems)
-					gui::TextWrapped("%s", problem.c_str());
-				gui::End();
-				return;
-			}
-
 			// The plane, and how far the map has got.
 			if (gui::RadioButton("Floor", !m_atHeight))
 				m_atHeight = false;
@@ -137,7 +128,8 @@ namespace rigplan
 				notes.push_back("Counted without what did not load:");
 				notes.insert(notes.end(), m_scene.problems.begin(), m_scene.problems.end());
 			}
-			notes.insert(notes.end(), m_drawingProblems.begin(), m_drawingProblems.end());
+			if (!m_drawingProblem.empty())
+				notes.push_back("The visibility map could not be drawn: " + m_drawingProblem);
 			notes.insert(notes.end(), m_schedule.problems().begin(), m_schedule.problems().end());
 			gui::SetCursorScreenPos(origin);
 			gui::PushTextWrapPos(origin.x + area.x);
@@ -168,7 +160,7 @@ namespace rigplan
 	void VisibilityPane::update(AppContext& ctx, bool gesture)
 	{
 		m_schedule.poll();
-		if (!m_problems.empty() || !m_visible)
+		if (!m_visible || !m_face)
 			return;
 
 		// The revision wanted: a new one when the plan, the plane or the static scene changed. Every asset
@@ -200,19 +192,16 @@ namespace rigplan
 						[&]
 						{ return VisibilitySchedule::Request{rp::visibilityGrid(plan, height), rp::visibilityCameras(rp::nominalLayout(plan))}; });
 
-		// The static scene of the map under way, as it was when the map started: the renderer copies to the
-		// device only what it lacks.
+		// The static scene of the map under way, as it was when the map started.
 		if (m_schedule.working() && m_drawingFor != m_schedule.revision())
 		{
 			m_drawing = m_scene.scene();
-			m_drawingProblems.clear();
-			for (const std::string& problem : m_drawing.problems())
-				m_drawingProblems.push_back("the visibility map could not draw the plan: " + problem);
+			m_drawingProblem.clear();
 			m_drawingFor = m_schedule.revision();
 		}
 
 		// Its faces, for a few milliseconds.
-		if (m_schedule.working() && m_drawingProblems.empty())
+		if (m_schedule.working() && m_drawingProblem.empty())
 		{
 			const auto start = std::chrono::steady_clock::now();
 			while (std::chrono::steady_clock::now() - start < kFaceBudget)
@@ -220,7 +209,13 @@ namespace rigplan
 				std::optional<VisibilityFaceJob> job = m_schedule.next();
 				if (!job)
 					break;
-				m_schedule.deliver(*job, m_renderer.render(m_drawing, job->view, render::Target::Kind::Distance));
+				const render::Result drawn = m_renderer.render(*m_face, m_drawing, job->view);
+				if (!drawn.drawn())
+				{
+					m_drawingProblem = drawn.reason; // every other face would say the same
+					break;
+				}
+				m_schedule.deliver(*job, m_face->read());
 			}
 			m_schedule.poll();
 		}
@@ -253,6 +248,7 @@ namespace rigplan
 		m_schedule.wait();
 		m_texture = {};
 		m_picture = {};
+		m_face.reset();
 		m_drawing = {};
 		m_drawingFor = 0;
 	}

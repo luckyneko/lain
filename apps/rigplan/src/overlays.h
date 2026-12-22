@@ -17,7 +17,7 @@ namespace rigplan
 	// and body, each light's marker and a spot's cone, each fixed point's marker, each mover's path and
 	// keys, and whatever is selected in a highlight colour. All of it is straight lines, from the plan as
 	// it was meant (nominalLayout), so it is drawn where the gizmo moves it; the Viewport strokes each
-	// kStrokeWidth pixels wide into its render::Overlay.
+	// kStrokeWidth pixels wide into its render::Draw.
 
 	// How big a marker is drawn round its point, and so how big a target it is to click (picking.h): a
 	// light's, a key's, a fixed point's.

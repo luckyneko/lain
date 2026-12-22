@@ -19,7 +19,6 @@
 
 #include <filesystem>
 #include <string>
-#include <variant>
 
 namespace fs = std::filesystem;
 namespace math = lain::math;
@@ -58,8 +57,8 @@ static rp::RigPlan editorPlan()
 // Where `view` puts plan point `p`, in pixels.
 static math::Vec2d project(const lain::render::Camera& view, const math::Vec3d& p)
 {
-	const math::Vec3d c = view.worldFromCamera().inverse().apply(p);
-	const lain::camera::Intrinsics& k = std::get<lain::render::Pinhole>(view.lens()).intrinsics;
+	const math::Vec3d c = view.worldFromCamera.inverse().apply(p);
+	const lain::camera::Intrinsics& k = view.model.intrinsics();
 	return {k.fx * c.x / c.z + k.cx, k.fy * c.y / c.z + k.cy};
 }
 
@@ -102,7 +101,7 @@ TEST_CASE("a click on each object's projected centre picks it", "[rigplan][picki
 	}
 
 	// Looking away from the room, there is nothing to pick.
-	CHECK(rigplan::pick(d.plan, d.layout, d.scene, lain::math::Ray3d{view.worldFromCamera().translation(), {0.0, -1.0, 0.0}}) == Selection::nothing());
+	CHECK(rigplan::pick(d.plan, d.layout, d.scene, lain::math::Ray3d{view.worldFromCamera.translation(), {0.0, -1.0, 0.0}}) == Selection::nothing());
 }
 
 TEST_CASE("a camera in front of a wall wins over the wall", "[rigplan][picking]")

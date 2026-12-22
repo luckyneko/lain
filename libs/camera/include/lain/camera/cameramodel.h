@@ -74,12 +74,24 @@ namespace lain::camera
 		// all four image corners without folding.
 		static ModelResult create(const CameraModelParameters& parameters);
 
+		// The undistorted camera with square pixels and its principal point at the middle of `image`,
+		// whose picture spans `verticalFovDegrees` from its top edge to its bottom one: what a viewport or
+		// a cube face looks through, with no lens to describe. A model, or create()'s reasons there is
+		// none, an angle outside (0, 180) being a focal length that is not positive.
+		static ModelResult pinhole(const ImageGeometry& image, double verticalFovDegrees);
+
 		const CameraModelParameters& parameters() const { return m_parameters; }
 		const ImageGeometry& image() const { return m_parameters.image; }
 		const Intrinsics& intrinsics() const { return m_parameters.intrinsics; }
 		const Distortion& distortion() const { return m_parameters.distortion; }
 		// The distortion's domain(), found once here because it is a scan (distortion.h).
 		const DistortionDomain& domain() const { return m_domain; }
+
+		// The same camera parameter for parameter: image, intrinsics, distortion model and every
+		// coefficient, exactly. A cache's question, not a calibration's: two models that agree to within
+		// their uncertainty are compared by camera::compareModels (comparison.h).
+		bool operator==(const CameraModel& rhs) const;
+		bool operator!=(const CameraModel& rhs) const { return !(*this == rhs); }
 
 		// One line for a person: the distortion model, the geometry, then every parameter by name.
 		std::string toString() const;

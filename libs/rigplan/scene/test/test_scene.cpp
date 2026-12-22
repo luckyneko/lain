@@ -108,7 +108,6 @@ TEST_CASE("a room's present surfaces are drawn, each facing in", "[rigplan][scen
 	const SceneResult result = sceneOf(inRoom(room));
 	REQUIRE(result.problems.empty());
 	const render::Scene scene = result.scene();
-	CHECK(scene.problems().empty());
 	REQUIRE(scene.instances.size() == 6); // and the test plan's pole, last
 
 	const math::Vec3d middle{1.0, -2.0, 1.6};
@@ -321,7 +320,6 @@ TEST_CASE("a prop is placed by planFromProp, plays its clip, and shows its file'
 	CHECK(material.specular.g == Catch::Approx(0.1f));
 	CHECK(material.shininess == 8.0f);
 	CHECK(material.texture == assets.assets.pictures.at(skin));
-	CHECK(result.scene().problems().empty());
 }
 
 TEST_CASE("a pole is drawn from the floor to its top where its mount is realised", "[rigplan][scene]")
@@ -332,7 +330,6 @@ TEST_CASE("a pole is drawn from the floor to its top where its mount is realised
 	const SceneResult result = sceneOf(plan);
 	REQUIRE(result.problems.empty());
 	const render::Scene scene = result.scene();
-	CHECK(scene.problems().empty());
 	REQUIRE(scene.instances.size() == 1);
 
 	const math::Vec3d axis = realised.realisation->mounts[0].planFromMount.translation();
@@ -364,14 +361,13 @@ TEST_CASE("a light is its specification at its realised pose", "[rigplan][scene]
 
 	const render::Light& light = result.lights[0];
 	const math::RigidTransformd& pose = realised.realisation->lights[0].planFromLight;
-	REQUIRE(light.cone); // a spot
 	CHECK(light.position == pose.translation());
-	CHECK(light.cone->direction == pose.rotate({0.0, 0.0, 1.0}));
-	CHECK(light.cone->direction.z < 0); // the flood is tilted down 45 degrees
+	CHECK(light.direction == pose.rotate({0.0, 0.0, 1.0}));
+	CHECK(light.direction.z < 0); // the flood is tilted down 45 degrees
 	CHECK(light.intensity == 3);
 	CHECK(light.colour.g == 0.9f);
-	CHECK(light.cone->innerDegrees == plan.specifications.lights[0].innerConeDegrees);
-	CHECK(light.cone->outerDegrees == plan.specifications.lights[0].outerConeDegrees);
+	CHECK(light.innerDegrees == plan.specifications.lights[0].innerConeDegrees);
+	CHECK(light.outerDegrees == plan.specifications.lights[0].outerConeDegrees);
 }
 
 TEST_CASE("what will not load is a problem naming its owner and its file", "[rigplan][scene]")
@@ -389,7 +385,7 @@ TEST_CASE("what will not load is a problem naming its owner and its file", "[rig
 	REQUIRE(realised.realisation);
 	const SceneResult result = renderScene(plan, *realised.realisation, assets.assets, 0);
 	CHECK(result.problems.size() == 2);
-	CHECK(result.scene().problems().empty()); // what is there can still be drawn
+	CHECK_FALSE(result.instances.empty()); // what is there can still be drawn
 }
 
 TEST_CASE("a board needs a board renderer, and without one its load names it", "[rigplan][scene][mover]")
@@ -410,5 +406,4 @@ TEST_CASE("a board needs a board renderer, and without one its load names it", "
 	const SceneResult result = renderScene(plan, *realised.realisation, assets.assets, 0);
 	REQUIRE(result.problems.size() == 1);
 	CHECK(result.problems[0].find("board 'charuco'") != std::string::npos);
-	CHECK(result.scene().problems().empty());
 }

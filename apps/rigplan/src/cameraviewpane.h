@@ -9,13 +9,14 @@
 #include <lain/render/camera.h>
 #include <lain/render/renderer.h>
 #include <lain/render/scene.h>
+#include <lain/render/target.h>
 
+#include <archimedes/acmCommandPool.h>
 #include <archimedes/acmDevice.h>
 #include <archimedes/acmTexture.h>
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -28,13 +29,13 @@ namespace rigplan
 	//
 	// It captures on the frame loop, and only when what the picture shows changed: the camera, the model
 	// chosen, the frame, the plan's revision, its assets, or the resolution step, and only while the pane
-	// is on screen. A capture is one waited submission (ADR-0028) and holds the queue lock the window's
+	// is on screen. A capture is waited for (ADR-0028) and holds the queue lock the window's
 	// own submit and present take, so on another thread the wait would still hold up the window. It never
-	// waits for its model's ray table, which its renderer builds on the process pool (Renderer::ready),
+	// waits for its model's ray table, which its renderer builds on the process pool (Result::Building),
 	// and never asks for one while a gesture is under way, so a lens dragged in the Inspector builds one
 	// table where the drag ends; the picture shown meanwhile is the last one.
 	//
-	// It owns its renderer, which holds on the device what it captures, and the plan's scene it captures:
+	// It owns its renderer, since a renderer keeps one ray table, and the plan's scene it captures:
 	// uncut, with no preview light, since it shows what a capture holds. A picture is a new texture each
 	// time, never one rewritten in place, since a frame still in flight may be drawing the last
 	// (gui::FrameTexture holds it while it is). It releases everything in release(), before the gui
@@ -51,12 +52,12 @@ namespace rigplan
 		void draw(AppContext& ctx);
 
 		// After every pane has drawn and the plan's assets are brought up to date: what it looks through
-		// worked out again when the plan, the camera or the model chosen changed, its model at the step
-		// asked of the renderer (unless a `gesture` is under way) or kept, its scene built again, and a
-		// capture made when anything it shows changed and its ray table is built. Captures on the frame loop.
+		// worked out again when the plan, the camera or the model chosen changed, its scene built again, and a
+		// capture made when anything it shows changed and its ray table is built, except through another
+		// model while a `gesture` is under way. Captures on the frame loop.
 		void update(AppContext& ctx, bool gesture);
 
-		// Lets go of the picture, the lens and the scene, before the gui context and the device go. The
+		// Lets go of the picture, the target and the scene, before the gui context and the device go. The
 		// renderer waits for a ray table it is building when it goes, with the pane.
 		void release();
 
@@ -70,37 +71,32 @@ namespace rigplan
 			std::uint64_t assets = ~std::uint64_t(0);
 			std::size_t frame = 0;
 			std::uint32_t divisor = 0;
-			std::uint64_t lens = 0; // which lens it was captured through (m_lensVersion)
 
 			bool operator==(const CaptureKey& rhs) const
 			{
 				return camera == rhs.camera && model == rhs.model && plan == rhs.plan && assets == rhs.assets && frame == rhs.frame &&
-					   divisor == rhs.divisor && lens == rhs.lens;
+					   divisor == rhs.divisor;
 			}
 			bool operator!=(const CaptureKey& rhs) const { return !(*this == rhs); }
 		};
 
-		void capture(const CaptureKey& key);
+		void capture(const CaptureKey& key, const lain::camera::CameraModel& through);
 
 		acm::Device& m_device;
 		lain::render::Renderer m_renderer;
-		std::vector<std::string> m_problems; // why it cannot capture at all on this device
+		acm::CommandPool m_commands;				 // what a capture is recorded into
+		std::optional<lain::render::Target> m_light; // the light captured last, read back at once; until release()
 		LookChoice m_choice;
 
 		// What it looks through, and the camera, model and plan revision that was worked out for.
 		std::optional<LookThrough> m_look;
 		CaptureKey m_lookFor;
-		// Its model at the step it is shown at, replaced only when it is another model (sameModel), so a
-		// plan edit that leaves the camera alone keeps the renderer's ray table.
-		std::shared_ptr<const lain::camera::CameraModel> m_atStep;
+		// Its model at the step it is shown at, and the one last captured through, or asked for: while a
+		// gesture is under way, no other is.
+		std::optional<lain::camera::CameraModel> m_atStep;
+		std::optional<lain::camera::CameraModel> m_through;
 		std::uint32_t m_divisor = 1;
 		std::vector<std::string> m_stepProblems;
-
-		// The lens it captures through: the model at the step when it was last asked for, which a gesture
-		// never does. Numbered, so a picture through another is captured again. While the pane holds it,
-		// the renderer holds its ray table, and a refusal of it, so a refused one is never built again.
-		std::optional<lain::render::ModelLens> m_lens;
-		std::uint64_t m_lensVersion = 0;
 		bool m_building = false; // whether the renderer is still building its ray table
 
 		// The scene it captures, and what it was built from.

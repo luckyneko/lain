@@ -1,6 +1,5 @@
 #pragma once
 
-#include <lain/render/types.h> // CaptureSettings
 #include <lain/rigplan/rigplan.h>
 
 #include <archimedes/acmForward.h>
@@ -50,8 +49,6 @@ namespace lain::rigplan
 		// Both deviation scales, locked together (CONTEXT.md, "Deviation scale"); the rig plan's otherwise.
 		std::optional<double> deviation;
 		std::optional<double> noise; // the noise scale; the rig plan's otherwise
-		// How finely each camera is captured; a renderer lowers its maxTileSide to what the device draws.
-		render::CaptureSettings settings;
 		// How many frames may be recorded, encoded and written at once, on the process pool, while the
 		// device renders the next; unset is one a pool worker (at least one), since each frame is one
 		// worker's job. This is what bounds memory: one ray table, one scene and this many frames,
@@ -80,15 +77,12 @@ namespace lain::rigplan
 		std::size_t framesWritten = 0;
 		std::uint64_t bytesWritten = 0; // the frames' bytes; the documents are not counted
 		std::size_t maxInFlight = 0;	// the bound the capture kept to
-		// The most frames ever in flight at once (maxInFlight bounds it), and the most ray tables ever on
-		// the device at once (one, since a capture streams camera by camera; ADR-0028).
-		std::size_t peakInFlight = 0;
-		std::size_t peakRayTables = 0;
+		std::size_t peakInFlight = 0;	// the most frames ever in flight at once, which maxInFlight bounds
 		// Wall-clock seconds: preparing (every check, the scenes, every camera's ray table built once to
 		// be sure it can be), then rendering and writing.
 		double prepareSeconds = 0;
 		double renderSeconds = 0;
-		// Of renderSeconds: the time the device spent capturing, and the time it waited for room among
+		// Of renderSeconds: the time spent capturing, each camera's ray table built among it, and the time waited for room among
 		// the frames in flight. Waiting much means the pool is the bottleneck, not the device.
 		double captureSeconds = 0;
 		double waitSeconds = 0;

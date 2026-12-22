@@ -1,11 +1,10 @@
 #pragma once
 
-// A camera model made ready to capture through (ADR-0028). Private to lain::render: a renderer builds one
-// the first time it draws through a model (AssetCache), and its own tests read one to know what a
-// capture's rays see.
+// A camera model made ready to be drawn through (ADR-0028). Private to lain::render: a renderer builds
+// one the first time it draws through a model (ModelRays), and its own tests read one to know what a
+// picture's rays see.
 
-#include "lain/render/camera.h"
-#include "lain/render/types.h"
+#include "view.h"
 
 #include <lain/camera/cameramodel.h>
 #include <lain/camera/cubeface.h>
@@ -23,16 +22,29 @@ namespace lain::render::detail
 {
 	struct RayTableResult;
 
-	// One camera model made ready to capture through (ADR-0028; CONTEXT.md, "Ray table"): lain's own
-	// unprojection at every pixel corner, and the intermediate image a capture is remapped from, its
-	// faces cut into tiles, fine enough for the settings. Immutable once built, and shared by whatever
-	// draws through it: the asset cache keeps it, and its device copy, while the model it was built from
-	// is held (ModelLens).
+	// How finely a table is built. A renderer uses these; the tests build others.
+	struct RayTableSettings
+	{
+		// How much finer the intermediate image is than the camera at the pixel where it is coarsest: 2 is
+		// two texels a pixel there, so its bilinear blend blurs by no more than half a pixel's width.
+		double oversampling = 2;
+		// How far, in pixels, an interpolated ray may land from where the model puts it before the table is
+		// refused, for an image kToleranceWidth pixels wide or more. A narrower image is allowed more, in
+		// proportion: that is how the error grows as a picture is made smaller, so a camera looked through at
+		// an eighth of its resolution is drawn where it is at its full one.
+		double tolerance = 0.01;
+		std::uint32_t maxTileSide = 4096; // a tile's largest side, in texels: the least every Vulkan device draws
+	};
+	inline constexpr double kToleranceWidth = 640;
+
+	// One camera model made ready to be drawn through (ADR-0028; CONTEXT.md, "Ray table"): lain's own
+	// unprojection at every pixel corner, and the intermediate image a picture is remapped from, its
+	// faces cut into tiles, fine enough for the settings. Immutable once built.
 	class RayTable
 	{
 	public:
 		// A pinhole face at a camera's optical centre, turned to look along an axis of its frame
-		// (camera::CubeFace), whose texels hold what the camera's rays see. A capture draws its table's
+		// (camera::CubeFace), whose texels hold what the camera's rays see. A picture draws its table's
 		// faces, tile by tile, and remaps them.
 		//
 		// A direction lands on it at focal * (x / z, y / z) + principalPoint, with (x, y, z) the direction
@@ -43,7 +55,7 @@ namespace lain::render::detail
 		public:
 			Face() = default;
 			// `nearScale` is the cosine of the widest angle off the axis of any ray it serves: its near
-			// plane is measured along its own axis, so it is drawn with a capture's near plane times this.
+			// plane is measured along its own axis, so it is drawn with the camera's near plane times this.
 			Face(camera::CubeFace axis, double focal, const math::Vec2d& principalPoint, const math::Vec2i& first, const math::Vec2i& last,
 				 double nearScale)
 				: m_axis(axis)
@@ -69,17 +81,11 @@ namespace lain::render::detail
 			// of it.
 			math::Vec2d texel(const math::Vec3d& d) const;
 
-			// Its texels from `first` to `last`, inclusive, seen from a camera at `worldFromCamera`
-			// seeing `depth`: a pinhole camera turned by cameraFromFace(axis()), with intrinsics
-			// {focal, focal, principalPoint} moved to `first`, and its near plane pulled in by
-			// nearScale(). So the camera's pixel (i, j) holds what the face's texel first + (i, j) sees.
-			Camera camera(const math::RigidTransformd& worldFromCamera, const DepthRange& depth, const math::Vec2i& first, const math::Vec2i& last) const;
-
-			// The same, of all its texels.
-			Camera camera(const math::RigidTransformd& worldFromCamera, const DepthRange& depth = {}) const
-			{
-				return camera(worldFromCamera, depth, m_first, m_last);
-			}
+			// Its texels from `first` to `last`, inclusive, seen from a camera at `worldFromCamera` between
+			// `nearPlane` and `farPlane`: a view turned by cameraFromFace(axis()), with intrinsics {focal,
+			// focal, principalPoint} moved to `first`, and its near plane pulled in by nearScale(). So the
+			// view's pixel (i, j) holds what the face's texel first + (i, j) sees.
+			View view(const math::RigidTransformd& worldFromCamera, double nearPlane, double farPlane, const math::Vec2i& first, const math::Vec2i& last) const;
 
 		private:
 			camera::CubeFace m_axis = camera::CubeFace::Front;
@@ -91,7 +97,7 @@ namespace lain::render::detail
 		};
 
 		// A rectangle of one face, drawn as one raster pass. It draws texels first to last, inclusive,
-		// both ways, at most CaptureSettings::maxTileSide a side. A sub-sample at face coordinate (u, v)
+		// both ways, at most RayTableSettings::maxTileSide a side. A sub-sample at face coordinate (u, v)
 		// belongs to it when floor(u) and floor(v) lie in [first, last), so all four texels its bilinear
 		// blend reads are drawn. A side on the face's edge is open and takes everything beyond, so the
 		// tiles of a face partition its whole plane.
@@ -113,13 +119,12 @@ namespace lain::render::detail
 			bool accepts(const math::Vec2d& texel) const;
 		};
 
-		// The model's ray table, built on the CPU, on any thread, or why not: the settings are not usable,
-		// a pixel corner has no ray, or the corners interpolate the model worse than the settings'
-		// tolerance.
-		static RayTableResult build(const camera::CameraModel& model, const CaptureSettings& settings = {});
+		// The model's ray table, built on the CPU, on any thread, or why not: a pixel corner has no ray, the
+		// corners interpolate the model worse than the settings' tolerance, or its intermediate image would
+		// be too large.
+		static RayTableResult build(const camera::CameraModel& model, const RayTableSettings& settings = {});
 
 		const camera::CameraModel& model() const { return m_model; }
-		const CaptureSettings& settings() const { return m_settings; }
 
 		// The unit ray through every pixel corner, (width + 1) x (height + 1) of them row by row: corner
 		// (i, j) is at pixel coordinate (i - 0.5, j - 0.5). As floats, since that is what a remap reads.
@@ -149,10 +154,19 @@ namespace lain::render::detail
 		static std::uint32_t bandRowsFor(std::uint32_t width);
 
 	private:
-		RayTable(camera::CameraModel model, const CaptureSettings& settings);
+		explicit RayTable(camera::CameraModel model);
+
+		// build()'s steps, in order, each reading what the ones before it made. The first three return why
+		// there is no table, or empty.
+		std::string castCorners();
+		std::string checkInterpolation(double tolerance);
+		std::string chooseFaces(double oversampling);
+		void cutTiles(std::uint32_t maxSide);
+		void findServedPixels();
+
+		std::size_t cornerRow() const { return std::size_t(m_model.image().width) + 1; }
 
 		camera::CameraModel m_model;
-		CaptureSettings m_settings;
 		std::vector<math::Vec3f> m_corners;
 		double m_interpolationError = 0;
 		std::vector<Face> m_faces;
@@ -164,6 +178,6 @@ namespace lain::render::detail
 	struct RayTableResult
 	{
 		std::shared_ptr<const RayTable> table;
-		std::vector<std::string> problems; // empty exactly when there is a table
+		std::string problem; // empty exactly when there is a table
 	};
 } // namespace lain::render::detail

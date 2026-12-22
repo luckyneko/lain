@@ -6,7 +6,6 @@
 #include "visibilityschedule.h"
 #include "visibilityview.h"
 
-#include <lain/render/renderer.h>
 #include <lain/render/testing/testcameras.h>
 #include <lain/rigplan/distancecube.h>
 #include <lain/rigplan/visibility.h>
@@ -45,13 +44,13 @@ static rp::VisibilityGrid floorGrid()
 	return grid;
 }
 
-static render::RenderResult filled(float value)
+static image::Image filled(float value)
 {
 	image::Image distances(int(kFace), int(kFace), image::PixelFormat::Gray32F);
 	float* d = reinterpret_cast<float*>(distances.data());
 	for (std::uint32_t i = 0; i < kFace * kFace; ++i)
 		d[i] = value;
-	return {std::move(distances), {}};
+	return distances;
 }
 
 static std::function<VisibilitySchedule::Request()> requestOf(std::vector<rp::VisibilityCamera> cameras)
@@ -116,7 +115,7 @@ TEST_CASE("every face a map needs is handed out once, and every camera is counte
 	{
 		rp::DistanceCube drawn(camera.model, kFace);
 		for (std::size_t f = 0; f < drawn.faces(); ++f)
-			REQUIRE(drawn.set(f, filled(render::kNoSurface).image).empty());
+			REQUIRE(drawn.set(f, filled(render::kNoSurface)).empty());
 		expected.add(camera.id, rp::seenBy(floorGrid(), camera, drawn));
 	}
 	int differ = 0, seen = 0;

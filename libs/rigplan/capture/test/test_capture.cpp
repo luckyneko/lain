@@ -165,7 +165,6 @@ TEST_CASE("a capture writes its frames, its truth and its manifest in the layout
 	INFO(report.problems.size() << " problems, the first: " << (report.problems.empty() ? "" : report.problems[0]));
 	REQUIRE(report.problems.empty());
 	CHECK(report.framesWritten == 9);
-	CHECK(report.peakRayTables == 1);
 	CHECK(report.peakInFlight >= 1);
 	CHECK(report.peakInFlight <= report.maxInFlight);
 	CHECK(report.maxInFlight == 1); // no pool in this case: one a worker, at least one
@@ -331,7 +330,7 @@ static RigPlan hundredCameras()
 	return plan;
 }
 
-TEST_CASE("a capture of a hundred cameras holds one ray table and at most its frames in flight", "[rigplan][capture][gpu][scale]")
+TEST_CASE("a capture of a hundred cameras holds at most its frames in flight", "[rigplan][capture][gpu][scale]")
 {
 	registerEverything();
 	acm::Device& device = render::testing::device();
@@ -354,7 +353,6 @@ TEST_CASE("a capture of a hundred cameras holds one ray table and at most its fr
 	CHECK(report.framesWritten == 300);
 	CHECK(written.load() == 300);
 	CHECK(report.peakInFlight == 4); // reached, so the bound is what held it
-	CHECK(report.peakRayTables == 1);
 	CHECK(entriesIn(options.out / "rig") == 100);
 }
 
@@ -465,10 +463,24 @@ TEST_CASE("a capture of a camera whose ray table cannot be built is refused befo
 	acm::Device& device = render::testing::device();
 	CaptureOptions options;
 	options.out = testing::scratchPath("untabled");
-	options.settings.interpolationTolerance = 1e-12; // no corner lattice interpolates a barrel lens this well
-	const CaptureReport report = writeCapture(smallPlan(), device, options);
+	// A lens that all but folds at the image's corner, at a distorted radius of 0.765 (400 pixels over a focal
+	// length of 522.9) where k1 -0.25 folds at 0.7698: rays there change too fast for a corner a pixel to
+	// interpolate. Its tolerances are zero, so no draw folds it.
+	RigPlan plan = smallPlan();
+	plan.specifications.sensors[0].image = {640, 480};
+	plan.specifications.sensors[0].pixelPitch = core::Length::from<core::Length::Micrometres>(5.0);
+	plan.specifications.sensors[0].principalPointTolerance = core::Length{};
+	LensSpecification& lens = plan.specifications.lenses[0];
+	lens.focalLength = core::Length::from<core::Length::Micrometres>(2614.5);
+	lens.distortion = camera::BrownConrady5{-0.25, 0.0, 0.0, 0.0, 0.0};
+	lens.focalLengthTolerance = 0;
+	lens.distortionTolerance = 0;
+	REQUIRE(check(plan).empty());
+	const CaptureReport report = writeCapture(plan, device, options);
+	INFO(report.problems.size() << " problems, the first: " << (report.problems.empty() ? "" : report.problems[0]));
 	CHECK(report.refused);
 	CHECK(mentions(report.problems, "camera 'cam0'"));
+	CHECK_FALSE(mentions(report.problems, "camera 'cam2'")); // whose lens is another
 	CHECK((!fs::exists(options.out) || filesUnder(options.out).empty()));
 }
 

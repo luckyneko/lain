@@ -136,13 +136,25 @@ TEST_CASE("the floor grid covers the room's floor, or 20 m each way without one"
 {
 	rp::RigPlan plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
 	plan.room->centre = {1.0, -0.5};
-	const lain::render::Grid grid = rigplan::floorGrid(plan);
-	CHECK(grid.origin == math::Vec3d{1.0, -0.5, 0.0});
-	CHECK(grid.extent == math::Vec2d{4.0, 3.0});
-	CHECK(grid.spacing == 0.1);
-	CHECK(grid.majorEvery == 10);
+	lain::render::Draw draw;
+	rigplan::drawFloorGrid(draw, plan);
+	REQUIRE(draw.marks().size() == 2);
+	for (const lain::render::Draw::Mark& grid : draw.marks())
+	{
+		CHECK(grid.shape == lain::render::Draw::Mark::Shape::Grid);
+		// Its origin, and the middles of its edges to the east and the north.
+		CHECK(grid.points[0] == math::Vec3d{1.0, -0.5, 0.0});
+		CHECK(grid.points[1] == math::Vec3d{5.0, -0.5, 0.0});
+		CHECK(grid.points[2] == math::Vec3d{1.0, 2.5, 0.0});
+	}
+	CHECK(draw.marks()[0].spacing == 0.1);
+	CHECK(draw.marks()[1].spacing == 1.0); // over the other, and brighter
+	CHECK(draw.marks()[1].colour.r > draw.marks()[0].colour.r);
 
 	plan.room.reset();
-	const lain::render::Grid open = rigplan::floorGrid(plan);
-	CHECK(open.extent == math::Vec2d{20.0, 20.0});
+	draw.clear();
+	rigplan::drawFloorGrid(draw, plan);
+	REQUIRE(draw.marks().size() == 2);
+	CHECK(draw.marks()[0].points[1] == math::Vec3d{20.0, 0.0, 0.0});
+	CHECK(draw.marks()[0].points[2] == math::Vec3d{0.0, 20.0, 0.0});
 }

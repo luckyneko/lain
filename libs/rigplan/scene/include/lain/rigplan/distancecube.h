@@ -6,7 +6,7 @@
 #include <lain/math/rigidtransform.h>
 #include <lain/math/types.h>
 #include <lain/render/camera.h>
-#include <lain/render/types.h>
+#include <lain/render/target.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -35,11 +35,15 @@ namespace lain::rigplan
 
 		std::size_t faces() const { return m_faces.size(); }
 
-		// Face `face`, the pinhole camera that sees it from a camera at `worldFromCamera`: draw it through
-		// render::Renderer::render into Target::Kind::Distance, and set() what it drew. Its near plane is
-		// the depth range's times the cosine of a face's widest angle, since a pinhole's near plane is
-		// measured along its axis.
-		render::Camera camera(std::size_t face, const math::RigidTransformd& worldFromCamera, const render::DepthRange& depth = {}) const;
+		// How near and how far a cube sees along a ray, in metres.
+		static constexpr double kNearest = 0.05;
+		static constexpr double kFarthest = 100;
+
+		// Face `face`, the 90-degree pinhole that sees it from a camera at `worldFromCamera`: draw it through
+		// render::Renderer::render into a Distance target, and set() what it drew. Its near plane is
+		// kNearest times the cosine of a face's widest angle, since a camera's near plane is measured along
+		// its axis. None for a face the cube has not.
+		std::optional<render::Camera> camera(std::size_t face, const math::RigidTransformd& worldFromCamera) const;
 
 		// Holds `distances` as face `face`'s: render::Renderer::render of camera(face) into
 		// Target::Kind::Distance, so Gray32F at the face's size. Returns why it was refused, or empty.

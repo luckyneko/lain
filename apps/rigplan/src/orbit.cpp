@@ -27,13 +27,11 @@ namespace rigplan
 	{
 		const math::Quatd turn = turnOf(orbit);
 		const math::Vec3d eye = orbit.target - turn * math::Vec3d{0.0, 0.0, orbit.distance};
-		const double f = focalLength(orbit, image);
 
 		// The depth range in proportion to the distance, so a close look at a camera body and a look at a
 		// whole room both keep the depth buffer's precision where the target is.
-		const lain::render::Pinhole lens{image, {f, f, (double(image.width) - 1.0) / 2.0, (double(image.height) - 1.0) / 2.0}};
-		return lain::render::Camera(math::RigidTransformd{turn, eye}, lens,
-									lain::render::DepthRange{std::max(0.001, orbit.distance / 200.0), std::max(100.0, orbit.distance * 50.0)});
+		const lain::camera::ModelResult lens = lain::camera::CameraModel::pinhole(image, orbit.verticalFovDegrees);
+		return {*lens.model, math::RigidTransformd{turn, eye}, std::max(0.001, orbit.distance / 200.0), std::max(100.0, orbit.distance * 50.0)};
 	}
 
 	void orbitBy(Orbit& orbit, double yawDegrees, double pitchDegrees)

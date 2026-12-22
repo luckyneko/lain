@@ -1,6 +1,6 @@
-// The views every drawing of a scene or an overlay reads at binding 0, and which one this drawing is
-// seen from, pushed with it. A pinhole's drawing has one view; a capture's has one a tile, so all its
-// tiles are drawn from one buffer. Must match blocks.h's FrameConstants and ScenePush.
+// The views every drawing of a scene or of marks reads at binding 0, and which one this drawing is
+// seen from, pushed with it. An undistorted camera's drawing has one view; a ray table's has one a tile, so
+// all its tiles are drawn from one buffer. Must match blocks.h's FrameConstants and ScenePush.
 
 #include "encode.glsl"
 
@@ -12,7 +12,7 @@ struct Frame
 	vec4 cameraAxis; // the camera's +Z in clip space, for offPlane()
 	uint lightCount;
 	uint encode; // 1: write lain's sRGB curve, for a display; 0: linear light
-	vec2 extent; // the target's size in pixels, for what an overlay draws in pixels
+	vec2 extent; // the target's size in pixels, for a line's width in pixels
 };
 
 layout(std430, set = 0, binding = 0) readonly buffer Frames
@@ -22,8 +22,9 @@ layout(std430, set = 0, binding = 0) readonly buffer Frames
 
 layout(push_constant) uniform Push
 {
-	uint view;	 // which of frames this drawing is seen from
-	uint object; // for a surface, which instance it is (scene.vert's objects)
+	uint view;	   // which of frames this drawing is seen from
+	uint object;   // for a surface, which instance it is (object.glsl)
+	uint material; // and which of scene.frag's materials
 }
 push;
 

@@ -11,6 +11,7 @@
 #include <lain/image/image.h>
 #include <lain/image/imageview.h>
 #include <lain/render/renderer.h>
+#include <lain/render/target.h>
 #include <lain/render/testing/gpu.h>
 #include <lain/render/testing/testcameras.h> // one strongly distorted camera per distortion model
 #include <lain/rigplan/realisation.h>
@@ -20,7 +21,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <variant>
 #include <vector>
@@ -82,7 +82,7 @@ TEST_CASE("Realised is the camera realise() builds, or its refusal; Nominal work
 	REQUIRE(realised.ready());
 	CHECK(realised.name == "cam1");
 	REQUIRE(realised.model);
-	CHECK(rigplan::sameModel(*realised.model, truth.model));
+	CHECK(*realised.model == truth.model);
 	CHECK(realised.planFromCamera.translation() == truth.planFromCamera.translation());
 	CHECK(realised.planFromCamera.rotation() == truth.planFromCamera.rotation());
 	CHECK(std::holds_alternative<rp::Realisation>(realised.layout));
@@ -92,7 +92,7 @@ TEST_CASE("Realised is the camera realise() builds, or its refusal; Nominal work
 	const rigplan::LookThrough nominal = rigplan::lookThrough(p, editorplan::cam1Id, LookModel::Nominal);
 	REQUIRE(nominal.ready());
 	REQUIRE(nominal.model);
-	CHECK_FALSE(rigplan::sameModel(*nominal.model, *realised.model));
+	CHECK(*nominal.model != *realised.model);
 	CHECK(nominal.planFromCamera.translation() != realised.planFromCamera.translation());
 	CHECK(std::holds_alternative<rp::NominalLayout>(nominal.layout));
 
@@ -112,32 +112,6 @@ TEST_CASE("Realised is the camera realise() builds, or its refusal; Nominal work
 
 	// A camera that is not there cannot be looked through either way.
 	CHECK_FALSE(rigplan::lookThrough(p, editorplan::boxId, LookModel::Nominal).ready());
-}
-
-TEST_CASE("two models are one camera only when every parameter is", "[rigplan][lookthrough]")
-{
-	// So a ray table is built again for a new lens or step, and never for an edit that leaves the model.
-	for (int i = 0; i < lain::render::testing::kStrongModelCount; ++i)
-	{
-		INFO("model " << i);
-		const lain::camera::CameraModelParameters p = lain::render::testing::strongCamera(i);
-		const lain::camera::CameraModel model = *lain::camera::CameraModel::create(p).model;
-		CHECK(rigplan::sameModel(model, *lain::camera::CameraModel::create(p).model));
-		CHECK_FALSE(rigplan::sameModel(model, *rigplan::modelAtDivisor(model, 2).model));
-		lain::camera::CameraModelParameters moved = p;
-		moved.intrinsics.cy += 1e-9;
-		CHECK_FALSE(rigplan::sameModel(model, *lain::camera::CameraModel::create(moved).model));
-	}
-	// A coefficient, and the model a coefficient set belongs to.
-	lain::camera::CameraModelParameters bent = lain::render::testing::strongCamera(1);
-	std::get<lain::camera::BrownConrady5>(bent.distortion).k2 += 1e-9;
-	CHECK_FALSE(rigplan::sameModel(*lain::camera::CameraModel::create(lain::render::testing::strongCamera(1)).model,
-								   *lain::camera::CameraModel::create(bent).model));
-	lain::camera::CameraModelParameters other = lain::render::testing::strongCamera(1);
-	const lain::camera::BrownConrady5 forward = std::get<lain::camera::BrownConrady5>(other.distortion);
-	other.distortion = lain::camera::ModifiedBrownConrady5{forward.k1, forward.k2, forward.p1, forward.p2, forward.k3};
-	CHECK_FALSE(rigplan::sameModel(*lain::camera::CameraModel::create(lain::render::testing::strongCamera(1)).model,
-								   *lain::camera::CameraModel::create(other).model));
 }
 
 TEST_CASE("the scene looked through is the capture's: uncut, lit by the plan alone", "[rigplan][lookthrough]")
@@ -168,42 +142,27 @@ TEST_CASE("the step is the largest of 1/1 to 1/8 that fits the pane", "[rigplan]
 	const lain::camera::ModelResult quarter = rigplan::modelAtDivisor(model, 4);
 	REQUIRE(quarter.model);
 	CHECK(quarter.model->image() == lain::camera::ImageGeometry{160, 120});
-	CHECK(rigplan::settingsAtDivisor({}, 4).interpolationTolerance == 4 * lain::render::CaptureSettings{}.interpolationTolerance);
 }
 
-// Why a renderer cannot capture through `model` at `settings`: its ray table refused, or nothing.
-static std::vector<std::string> refusalOf(lain::render::Renderer& renderer, const lain::camera::CameraModel& model,
-										  const lain::render::CaptureSettings& settings)
+TEST_CASE("a camera that is captured whole is shown at every step", "[rigplan][lookthrough][gpu]")
 {
-	const lain::render::ModelLens lens(std::make_shared<const lain::camera::CameraModel>(model), settings);
-	return renderer.prepare(lain::render::Camera(lain::math::RigidTransformd{}, lens));
-}
-
-TEST_CASE("a camera whose full-size ray table builds builds at every step", "[rigplan][lookthrough][gpu]")
-{
-	lain::render::Renderer renderer(lain::render::testing::device());
-	REQUIRE(renderer.problems().empty());
-	// Through every distortion model, strongly: the step's tolerance is the capture's divided by the step,
-	// since an interpolation error in pixels grows as one over the scale.
-	const lain::render::CaptureSettings capture;
+	// Through every distortion model, strongly: a ray table's error in pixels grows as its picture shrinks,
+	// and the pane's coarsest step must not be refused for it.
+	acm::Device& device = lain::render::testing::device();
+	lain::render::Renderer renderer(device);
+	lain::render::Target light(device, lain::render::Target::Kind::Light);
 	for (int i = 0; i < lain::render::testing::kStrongModelCount; ++i)
 	{
 		const lain::camera::CameraModel model = *lain::camera::CameraModel::create(lain::render::testing::strongCamera(i)).model;
-		INFO("model " << i);
-		REQUIRE(refusalOf(renderer, model, capture).empty());
-		for (const std::uint32_t divisor : {2u, 4u, 8u})
+		for (const std::uint32_t divisor : {1u, 2u, 4u, 8u})
 		{
-			INFO("1/" << divisor);
 			const lain::camera::ModelResult at = rigplan::modelAtDivisor(model, divisor);
 			REQUIRE(at.model);
-			CHECK(refusalOf(renderer, *at.model, rigplan::settingsAtDivisor(capture, divisor)).empty());
+			const lain::render::Result drawn = renderer.render(light, {}, lain::render::Camera{*at.model});
+			INFO("model " << i << " at 1/" << divisor << ": " << drawn.reason);
+			CHECK(drawn.drawn());
 		}
 	}
-
-	// The capture's own tolerance at an eighth refuses the strong rational camera, whose interpolation error
-	// at full size is under a quarter of it: the step's tolerance is what keeps it.
-	const lain::camera::CameraModel rational = *lain::camera::CameraModel::create(lain::render::testing::strongCamera(4)).model;
-	CHECK_FALSE(refusalOf(renderer, *rigplan::modelAtDivisor(rational, 8).model, capture).empty());
 }
 
 // A light of one grey on every pixel, linear, as a capture returns it.

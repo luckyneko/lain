@@ -1,7 +1,5 @@
 #include "raytable.h"
 
-#include "checks.h"
-
 #include <lain/camera/projection.h>
 #include <lain/string/format.h>
 #include <lain/task/task.h>
@@ -27,7 +25,7 @@ namespace lain::render::detail
 	static constexpr double kWiden = 1e-5;
 	// The front face alone serves no ray more than 80 degrees off its axis: past that, its plane is so
 	// stretched that the cube's faces are always smaller.
-	static const double kFrontOnlyCosine = std::cos(80.0 * 3.14159265358979323846 / 180.0);
+	static const double kFrontOnlyCosine = std::cos(math::radians(80.0));
 	// A storage buffer's least guaranteed range (maxStorageBufferRange), and what one corner or one
 	// pixel's result takes of it.
 	static constexpr std::size_t kBufferBytes = std::size_t{1} << 27;
@@ -56,9 +54,8 @@ namespace lain::render::detail
 		return (openLeft || u >= first.x) && (openRight || u < last.x) && (openTop || v >= first.y) && (openBottom || v < last.y);
 	}
 
-	RayTable::RayTable(camera::CameraModel model, const CaptureSettings& settings)
+	RayTable::RayTable(camera::CameraModel model)
 		: m_model(std::move(model))
-		, m_settings(settings)
 	{
 	}
 
@@ -240,100 +237,112 @@ namespace lain::render::detail
 		return "unknown";
 	}
 
-	RayTableResult RayTable::build(const camera::CameraModel& model, const CaptureSettings& settings)
+	std::string RayTable::castCorners()
 	{
-		std::vector<std::string> problems = captureProblems(settings);
-		const std::uint32_t width = model.image().width;
-		const std::uint32_t height = model.image().height;
-		if (2 * (std::size_t(width) + 1) * kEntryBytes > kBufferBytes)
-			problems.push_back(string::format("a capture cannot remap an image {} pixels wide: two rows exceed a storage buffer", width));
-		if (!problems.empty())
-			return {nullptr, std::move(problems)};
-
-		// Not make_shared: the constructor is private, and only build fills a table in.
-		std::shared_ptr<RayTable> table(new RayTable(model, settings));
-		const std::size_t row = std::size_t(width) + 1;
-		const std::size_t rows = std::size_t(height) + 1;
-
-		// lain's own unprojection at every pixel corner. A row records its first corner without a ray.
-		table->m_corners.assign(row * rows, math::Vec3f{0.0f});
-		std::vector<std::size_t> missing(rows, 0);
-		std::vector<std::pair<std::size_t, camera::ProjectionStatus>> firstMissing(rows);
+		const std::size_t row = cornerRow();
+		const std::size_t rows = std::size_t(m_model.image().height) + 1;
+		m_corners.assign(row * rows, math::Vec3f{0.0f});
+		// A row records its first corner without a ray, and how many it has.
+		struct Missing
+		{
+			std::size_t count = 0;
+			std::size_t first = 0;
+			camera::ProjectionStatus why = camera::ProjectionStatus::Ok;
+		};
+		std::vector<Missing> missing(rows);
 		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(rows),
 					[&](std::ptrdiff_t y)
 					{
 						for (std::size_t x = 0; x < row; ++x)
 						{
-							const camera::Unprojection<double> ray = camera::unproject(model, double(x) - 0.5, double(y) - 0.5);
-							if (!ray.ok())
+							const camera::Unprojection<double> ray = camera::unproject(m_model, double(x) - 0.5, double(y) - 0.5);
+							if (ray.ok())
 							{
-								if (missing[std::size_t(y)]++ == 0)
-									firstMissing[std::size_t(y)] = {x, ray.status};
+								m_corners[std::size_t(y) * row + x] = math::Vec3f{float(ray.x), float(ray.y), float(ray.z)};
 								continue;
 							}
-							table->m_corners[std::size_t(y) * row + x] = math::Vec3f{float(ray.x), float(ray.y), float(ray.z)};
-						}
-					});
-		std::size_t missingCount = 0;
-		for (std::size_t y = 0; y < rows; ++y)
-		{
-			if (missing[y] > 0 && missingCount == 0)
-			{
-				problems.push_back(string::format("pixel corner ({}, {}) has no ray: {}", double(firstMissing[y].first) - 0.5,
-												  double(y) - 0.5, statusName(firstMissing[y].second)));
-			}
-			missingCount += missing[y];
-		}
-		if (missingCount > 1)
-			problems.back() += string::format(", and {} other corners have none", missingCount - 1);
-		if (!problems.empty())
-			return {nullptr, std::move(problems)};
-
-		// How well the lattice stands for the model: each pixel centre's interpolated ray, projected back.
-		std::vector<double> rowError(height, 0);
-		std::vector<std::uint32_t> rowWorst(height, 0);
-		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(height),
-					[&](std::ptrdiff_t y)
-					{
-						for (std::uint32_t x = 0; x < width; ++x)
-						{
-							const math::Vec3d d = table->direction(double(x), double(y));
-							const camera::Projection<double> p = camera::project(model, d.x, d.y, d.z);
-							const double error = p.ok() ? std::hypot(p.u - double(x), p.v - double(y)) : std::numeric_limits<double>::infinity();
-							if (!(error <= rowError[std::size_t(y)]))
+							Missing& of = missing[std::size_t(y)];
+							if (of.count++ == 0)
 							{
-								rowError[std::size_t(y)] = error;
-								rowWorst[std::size_t(y)] = x;
+								of.first = x;
+								of.why = ray.status;
 							}
 						}
 					});
-		std::size_t worstRow = 0;
-		for (std::size_t y = 0; y < height; ++y)
+		std::string problem;
+		std::size_t others = 0;
+		for (std::size_t y = 0; y < rows; ++y)
 		{
-			if (!(rowError[y] <= rowError[worstRow]))
-				worstRow = y;
+			if (missing[y].count == 0)
+				continue;
+			others += missing[y].count;
+			if (problem.empty())
+			{
+				problem = string::format("pixel corner ({}, {}) has no ray: {}", double(missing[y].first) - 0.5, double(y) - 0.5, statusName(missing[y].why));
+				--others;
+			}
 		}
-		table->m_interpolationError = rowError[worstRow];
-		if (!(table->m_interpolationError <= settings.interpolationTolerance))
-		{
-			problems.push_back(string::format("the pixel-corner rays interpolate this model {:.3g} px from where they should be, at pixel "
-											  "({}, {}), above the tolerance of {} px",
-											  table->m_interpolationError, rowWorst[worstRow], worstRow, settings.interpolationTolerance));
-			return {nullptr, std::move(problems)};
-		}
+		if (others > 0)
+			problem += string::format(", and {} other corners have none", others);
+		return problem;
+	}
 
-		// Two candidate intermediate images: the cube's faces (indices 0 to 4, in kAxes' order), each
-		// serving the cells whose rays may be given to it, and the front face alone (index 5) serving
-		// every cell.
-		constexpr std::size_t kFrontOnly = kAxes.size();
-		std::vector<std::array<FaceStats, kAxes.size() + 1>> rowStats(height);
+	std::string RayTable::checkInterpolation(double tolerance)
+	{
+		const std::uint32_t width = m_model.image().width;
+		const std::uint32_t height = m_model.image().height;
+		// Each pixel centre's interpolated ray, projected back.
+		struct Worst
+		{
+			double error = 0;
+			std::uint32_t x = 0;
+		};
+		std::vector<Worst> worst(height);
 		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(height),
 					[&](std::ptrdiff_t y)
 					{
-						std::array<FaceStats, kAxes.size() + 1>& stats = rowStats[std::size_t(y)];
-						for (std::size_t x = 0; x < width; ++x)
+						Worst& of = worst[std::size_t(y)];
+						for (std::uint32_t x = 0; x < width; ++x)
 						{
-							const Cell cell = cellAt(table->m_corners, row, x, std::size_t(y));
+							const math::Vec3d d = direction(double(x), double(y));
+							const camera::Projection<double> p = camera::project(m_model, d.x, d.y, d.z);
+							const double error = p.ok() ? std::hypot(p.u - double(x), p.v - double(y)) : std::numeric_limits<double>::infinity();
+							if (!(error <= of.error))
+								of = {error, x};
+						}
+					});
+		std::size_t row = 0;
+		for (std::size_t y = 0; y < height; ++y)
+		{
+			if (!(worst[y].error <= worst[row].error))
+				row = y;
+		}
+		m_interpolationError = worst[row].error;
+		const double allowed = tolerance * std::max(1.0, kToleranceWidth / double(width));
+		if (m_interpolationError <= allowed)
+			return {};
+		return string::format("its lens is too strongly distorted for its resolution: the pixel-corner rays interpolate it {:.3g} px from where "
+							  "they should be, at pixel ({}, {}), above the tolerance of {:.3g} px",
+							  m_interpolationError, worst[row].x, row, allowed);
+	}
+
+	// What each candidate face needs of the cells it serves: the cube's faces (indices 0 to 4, in kAxes'
+	// order), each serving the cells whose rays may be given to it, and the front face alone (kFrontOnly)
+	// serving every cell.
+	static constexpr std::size_t kFrontOnly = kAxes.size();
+	using CandidateStats = std::array<FaceStats, kAxes.size() + 1>;
+
+	static CandidateStats candidateStats(const std::vector<math::Vec3f>& corners, const camera::ImageGeometry& image)
+	{
+		const std::size_t row = std::size_t(image.width) + 1;
+		std::vector<CandidateStats> rowStats(image.height);
+		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(image.height),
+					[&](std::ptrdiff_t y)
+					{
+						CandidateStats& stats = rowStats[std::size_t(y)];
+						for (std::size_t x = 0; x < image.width; ++x)
+						{
+							const Cell cell = cellAt(corners, row, x, std::size_t(y));
 							for (std::size_t a = 0; a < kAxes.size(); ++a)
 							{
 								if (member(kAxes[a], cell))
@@ -342,70 +351,69 @@ namespace lain::render::detail
 							addCell(stats[kFrontOnly], camera::CubeFace::Front, cell, kFrontOnlyCosine);
 						}
 					});
-		std::array<FaceStats, kAxes.size() + 1> stats;
-		for (const auto& r : rowStats)
+		CandidateStats stats;
+		for (const CandidateStats& r : rowStats)
 		{
 			for (std::size_t a = 0; a < stats.size(); ++a)
 				stats[a].merge(r[a]);
 		}
+		return stats;
+	}
 
-		const double m = settings.oversampling;
-		std::vector<RayTable::Face> cubeFaces;
+	std::string RayTable::chooseFaces(double oversampling)
+	{
+		const CandidateStats stats = candidateStats(m_corners, m_model.image());
 		double cubeStretch = std::numeric_limits<double>::infinity();
 		for (std::size_t a = 0; a < kAxes.size(); ++a)
 		{
 			if (stats[a].tooWide)
-			{
-				problems.push_back("a pixel spans too wide an angle for the capture's faces");
-				return {nullptr, std::move(problems)};
-			}
+				return "a pixel spans too wide an angle for the intermediate image's faces";
 			if (stats[a].any)
 				cubeStretch = std::min(cubeStretch, stats[a].stretch);
 		}
 		if (!(cubeStretch > 0 && std::isfinite(cubeStretch)))
-		{
-			problems.push_back("the camera's pixels do not span an area on the capture's faces");
-			return {nullptr, std::move(problems)};
-		}
+			return "the camera's pixels do not span an area on the intermediate image's faces";
+
 		// One focal length for every face, so the texel density and the mip level a texture is sampled
 		// at do not step where two faces meet.
+		std::vector<Face> cubeFaces;
 		double cubeTexels = 0;
 		for (std::size_t a = 0; a < kAxes.size(); ++a)
 		{
 			if (!stats[a].any)
 				continue;
-			cubeFaces.push_back(faceOver(kAxes[a], stats[a], m / cubeStretch));
+			cubeFaces.push_back(faceOver(kAxes[a], stats[a], oversampling / cubeStretch));
 			cubeTexels += texelCount(cubeFaces.back());
 		}
+		// The front face alone, when it can serve every ray in fewer texels.
 		const FaceStats& front = stats[kFrontOnly];
 		const bool frontUsable = front.any && !front.tooWide && front.stretch > 0 && std::isfinite(front.stretch);
-		const RayTable::Face frontFace = frontUsable ? faceOver(camera::CubeFace::Front, front, m / front.stretch) : RayTable::Face{};
-		table->m_cube = !(frontUsable && texelCount(frontFace) <= cubeTexels);
-		table->m_faces = table->m_cube ? std::move(cubeFaces) : std::vector<RayTable::Face>{frontFace};
-		for (const RayTable::Face& face : table->m_faces)
-		{
-			const double limit = double(1 << 30);
-			if (!(std::abs(double(face.first().x)) < limit && std::abs(double(face.first().y)) < limit &&
-				  std::abs(double(face.last().x)) < limit && std::abs(double(face.last().y)) < limit))
-			{
-				problems.push_back("the capture's intermediate image would be too large");
-				return {nullptr, std::move(problems)};
-			}
-		}
+		const Face frontFace = frontUsable ? faceOver(camera::CubeFace::Front, front, oversampling / front.stretch) : Face{};
+		m_cube = !(frontUsable && texelCount(frontFace) <= cubeTexels);
+		m_faces = m_cube ? std::move(cubeFaces) : std::vector<Face>{frontFace};
 
-		// Each face cut into tiles, in rows of tiles, a face after another.
-		std::vector<std::pair<std::size_t, std::size_t>> faceTiles; // per face: its first tile and how many
-		for (std::size_t f = 0; f < table->m_faces.size(); ++f)
+		const auto inRange = [](const math::Vec2i& texel)
+		{ return std::abs(double(texel.x)) < double(1 << 30) && std::abs(double(texel.y)) < double(1 << 30); };
+		for (const Face& face : m_faces)
 		{
-			const RayTable::Face& face = table->m_faces[f];
-			const std::vector<int> across = cuts(face.first().x, face.last().x, settings.maxTileSide);
-			const std::vector<int> down = cuts(face.first().y, face.last().y, settings.maxTileSide);
-			faceTiles.push_back({table->m_tiles.size(), (across.size() - 1) * (down.size() - 1)});
+			if (!inRange(face.first()) || !inRange(face.last()))
+				return "the intermediate image would be too large";
+		}
+		return {};
+	}
+
+	void RayTable::cutTiles(std::uint32_t maxSide)
+	{
+		// In rows of tiles, a face after another.
+		for (std::size_t f = 0; f < m_faces.size(); ++f)
+		{
+			const std::vector<int> across = cuts(m_faces[f].first().x, m_faces[f].last().x, maxSide);
+			const std::vector<int> down = cuts(m_faces[f].first().y, m_faces[f].last().y, maxSide);
 			for (std::size_t j = 0; j + 1 < down.size(); ++j)
 			{
 				for (std::size_t i = 0; i + 1 < across.size(); ++i)
 				{
-					RayTable::Tile tile;
+					Tile tile;
 					tile.face = f;
 					tile.first = math::Vec2i{across[i], down[j]};
 					tile.last = math::Vec2i{across[i + 1], down[j + 1]};
@@ -413,67 +421,97 @@ namespace lain::render::detail
 					tile.openRight = i + 2 == across.size();
 					tile.openTop = j == 0;
 					tile.openBottom = j + 2 == down.size();
-					table->m_tiles.push_back(tile);
+					m_tiles.push_back(tile);
 				}
 			}
 		}
+	}
 
-		// The camera pixels each tile may serve: those whose cell's corners, on the tile's face and a
-		// texel either side, overlap what it accepts.
-		struct PixelRect
+	// A growing rectangle of camera pixels, [first, end).
+	struct PixelRect
+	{
+		math::Vec2i first{std::numeric_limits<int>::max()};
+		math::Vec2i end{std::numeric_limits<int>::min()};
+
+		void merge(const math::Vec2i& otherFirst, const math::Vec2i& otherEnd)
 		{
-			math::Vec2i first{std::numeric_limits<int>::max()};
-			math::Vec2i end{std::numeric_limits<int>::min()};
-		};
-		std::vector<std::vector<PixelRect>> rowRects(height, std::vector<PixelRect>(table->m_tiles.size()));
+			first = math::min(first, otherFirst);
+			end = math::max(end, otherEnd);
+		}
+	};
+
+	// Whether `tile` may take a ray of a cell whose corners land on its face between `low` and `high`: a
+	// texel either side of what it accepts.
+	static bool mayServe(const RayTable::Tile& tile, const math::Vec2d& low, const math::Vec2d& high)
+	{
+		const bool across = (tile.openLeft || high.x + 1 >= tile.first.x) && (tile.openRight || low.x - 1 < tile.last.x);
+		const bool down = (tile.openTop || high.y + 1 >= tile.first.y) && (tile.openBottom || low.y - 1 < tile.last.y);
+		return across && down;
+	}
+
+	void RayTable::findServedPixels()
+	{
+		const std::uint32_t width = m_model.image().width;
+		const std::uint32_t height = m_model.image().height;
+		std::vector<std::vector<PixelRect>> rowRects(height, std::vector<PixelRect>(m_tiles.size()));
 		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(height),
 					[&](std::ptrdiff_t y)
 					{
 						std::vector<PixelRect>& rects = rowRects[std::size_t(y)];
 						for (std::size_t x = 0; x < width; ++x)
 						{
-							const Cell cell = cellAt(table->m_corners, row, x, std::size_t(y));
-							for (std::size_t f = 0; f < table->m_faces.size(); ++f)
+							const Cell cell = cellAt(m_corners, cornerRow(), x, std::size_t(y));
+							const math::Vec2i pixel{int(x), int(y)};
+							for (std::size_t f = 0; f < m_faces.size(); ++f)
 							{
-								if (table->m_cube && !member(table->m_faces[f].axis(), cell))
+								if (m_cube && !member(m_faces[f].axis(), cell))
 									continue;
 								math::Vec2d low{std::numeric_limits<double>::infinity()};
 								math::Vec2d high{-std::numeric_limits<double>::infinity()};
 								for (const math::Vec3d& c : cell.corners)
 								{
-									const math::Vec2d t = table->m_faces[f].texel(c);
-									low = math::min(low, t);
-									high = math::max(high, t);
+									const math::Vec2d at = m_faces[f].texel(c);
+									low = math::min(low, at);
+									high = math::max(high, at);
 								}
-								for (std::size_t t = faceTiles[f].first; t < faceTiles[f].first + faceTiles[f].second; ++t)
+								for (std::size_t t = 0; t < m_tiles.size(); ++t)
 								{
-									const RayTable::Tile& tile = table->m_tiles[t];
-									const bool across = (tile.openLeft || high.x + 1 >= tile.first.x) && (tile.openRight || low.x - 1 < tile.last.x);
-									const bool down = (tile.openTop || high.y + 1 >= tile.first.y) && (tile.openBottom || low.y - 1 < tile.last.y);
-									if (across && down)
-									{
-										rects[t].first = math::min(rects[t].first, math::Vec2i{int(x), int(y)});
-										rects[t].end = math::max(rects[t].end, math::Vec2i{int(x) + 1, int(y) + 1});
-									}
+									if (m_tiles[t].face == f && mayServe(m_tiles[t], low, high))
+										rects[t].merge(pixel, pixel + 1);
 								}
 							}
 						}
 					});
-		for (std::size_t t = 0; t < table->m_tiles.size(); ++t)
+		for (std::size_t t = 0; t < m_tiles.size(); ++t)
 		{
 			PixelRect rect;
 			for (const std::vector<PixelRect>& rects : rowRects)
-			{
-				rect.first = math::min(rect.first, rects[t].first);
-				rect.end = math::max(rect.end, rects[t].end);
-			}
+				rect.merge(rects[t].first, rects[t].end);
 			if (rect.first.x < rect.end.x && rect.first.y < rect.end.y)
 			{
-				table->m_tiles[t].pixelFirst = rect.first;
-				table->m_tiles[t].pixelEnd = rect.end;
+				m_tiles[t].pixelFirst = rect.first;
+				m_tiles[t].pixelEnd = rect.end;
 			}
 		}
+	}
 
+	RayTableResult RayTable::build(const camera::CameraModel& model, const RayTableSettings& settings)
+	{
+		const std::uint32_t width = model.image().width;
+		if (2 * (std::size_t(width) + 1) * kEntryBytes > kBufferBytes)
+			return {nullptr, string::format("an image {} pixels wide cannot be remapped: two rows exceed a storage buffer", width)};
+
+		// Not make_shared: the constructor is private, and only build fills a table in.
+		std::shared_ptr<RayTable> table(new RayTable(model));
+		std::string problem = table->castCorners();
+		if (problem.empty())
+			problem = table->checkInterpolation(settings.tolerance);
+		if (problem.empty())
+			problem = table->chooseFaces(settings.oversampling);
+		if (!problem.empty())
+			return {nullptr, std::move(problem)};
+		table->cutTiles(settings.maxTileSide);
+		table->findServedPixels();
 		return {std::move(table), {}};
 	}
 
@@ -483,13 +521,15 @@ namespace lain::render::detail
 		return m_focal * math::Vec2d{p.x / p.z, p.y / p.z} + m_principalPoint;
 	}
 
-	Camera RayTable::Face::camera(const math::RigidTransformd& worldFromCamera, const DepthRange& depth, const math::Vec2i& first,
-								  const math::Vec2i& last) const
+	View RayTable::Face::view(const math::RigidTransformd& worldFromCamera, double nearPlane, double farPlane, const math::Vec2i& first,
+							  const math::Vec2i& last) const
 	{
-		const math::RigidTransformd worldFromFace =
-			worldFromCamera * math::RigidTransformd{math::quat_cast(camera::cameraFromFace(m_axis)), math::Vec3d{0.0}};
-		const camera::ImageGeometry image{std::uint32_t(last.x - first.x + 1), std::uint32_t(last.y - first.y + 1)};
-		const camera::Intrinsics intrinsics{m_focal, m_focal, m_principalPoint.x - first.x, m_principalPoint.y - first.y};
-		return Camera(worldFromFace, Pinhole{image, intrinsics}, DepthRange{depth.nearPlane * m_nearScale, depth.farPlane});
+		View view;
+		view.worldFromView = worldFromCamera * math::RigidTransformd{math::quat_cast(camera::cameraFromFace(m_axis)), math::Vec3d{0.0}};
+		view.image = {std::uint32_t(last.x - first.x + 1), std::uint32_t(last.y - first.y + 1)};
+		view.intrinsics = {m_focal, m_focal, m_principalPoint.x - first.x, m_principalPoint.y - first.y};
+		view.nearPlane = nearPlane * m_nearScale;
+		view.farPlane = farPlane;
+		return view;
 	}
 } // namespace lain::render::detail

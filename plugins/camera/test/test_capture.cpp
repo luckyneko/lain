@@ -19,6 +19,7 @@
 #include <lain/image/transfercurve.h>
 #include <lain/render/renderer.h>
 #include <lain/render/testing/gpu.h>
+#include <lain/render/testing/rendered.h>
 #include <lain/render/testing/testcameras.h>
 #include <lain/render/testing/testscene.h>
 #include <lain/rigplan/mover.h>
@@ -101,7 +102,7 @@ static render::Scene boardScene(const board::Rendering& rendering, const board::
 	boardFromMesh[3][1] = (y0 + y1) / 2;
 
 	render::Scene scene;
-	scene.instances.push_back(render::Instance{render::testing::square(), cameraFromBoard.matrix() * boardFromMesh, {render::Material({1.0f, 1.0f, 1.0f}, std::make_shared<const image::Image>(rendering.raster))}});
+	scene.instances.push_back(render::Instance{render::testing::square(), cameraFromBoard.matrix() * boardFromMesh, {render::Material{{1.0f, 1.0f, 1.0f}, std::make_shared<const image::Image>(rendering.raster)}}});
 	scene.ambient = {1.0f, 1.0f, 1.0f};
 	const float grey = image::transferCurve(image::ColorSpace::sRGB).toLinear(128.0f / 255.0f);
 	scene.background = {grey, grey, grey};
@@ -109,15 +110,12 @@ static render::Scene boardScene(const board::Rendering& rendering, const board::
 }
 
 // What `model` records of the board through the capture pass, encoded as a camera would: linear light
-// to grey, through lain's sRGB curve, to 8 bits.
-static image::Image captured(render::Renderer& renderer, const render::Scene& scene, const CameraModel& model,
-							 const render::CaptureSettings& settings = {})
+// to grey, through lain's sRGB curve, to 8 bits. 16 rays a pixel, as a capture's.
+static image::Image captured(acm::Device& device, render::Renderer& renderer, const render::Scene& scene, const CameraModel& model,
+							 std::uint32_t samples = 4)
 {
-	render::RenderResult picture = renderer.render(scene, render::Camera(math::RigidTransformd{}, render::ModelLens(std::make_shared<const CameraModel>(model), settings)));
-	for (const std::string& problem : picture.problems)
-		UNSCOPED_INFO(problem);
-	REQUIRE(picture.problems.empty());
-	const image::Image grey = image::convert(picture.image, image::PixelFormat::Gray32F);
+	const image::Image light = render::testing::rendered(device, renderer, scene, render::Camera{model}, render::Target::Kind::Light, samples);
+	const image::Image grey = image::convert(light, image::PixelFormat::Gray32F);
 	return image::convert(image::convert(grey, image::ColorSpace::sRGB), image::PixelFormat::Gray8);
 }
 
@@ -207,12 +205,11 @@ TEST_CASE("M9's pinhole board, captured, is detected as accurately as M9 drew it
 	ensureBackends();
 	acm::Device& device = render::testing::device();
 	render::Renderer renderer(device);
-	REQUIRE(renderer.problems().empty());
 	const board::Specification spec = camera::testing::specification();
 	const board::Rendering rendering = renderingOf(spec, 80);
 	const CameraModel model = modelOf(m9Pinhole());
 	const math::RigidTransformd pose = m9Pose(spec);
-	const CornerError error = cornerError(captured(renderer, boardScene(rendering, spec, pose), model), spec, model, pose);
+	const CornerError error = cornerError(captured(device, renderer, boardScene(rendering, spec, pose), model), spec, model, pose);
 	// M9 drew this scene by an OpenCV warp, 4x supersampled: mean 0.068 px, worst 0.136. Measured here
 	// on Metal and the CPU device: mean 0.067, worst 0.177.
 	INFO("captured: " << error.corners << " corners, mean " << error.mean << " px, worst " << error.worst << " px");
@@ -250,7 +247,6 @@ TEST_CASE("a board through every model, captured, is detected where lain project
 	ensureBackends();
 	acm::Device& device = render::testing::device();
 	render::Renderer renderer(device);
-	REQUIRE(renderer.problems().empty());
 	const board::Specification spec = camera::testing::specification();
 	const board::Rendering rendering = renderingOf(spec, 80);
 	for (int i = 0; i < render::testing::kStrongModelCount; ++i)
@@ -258,7 +254,7 @@ TEST_CASE("a board through every model, captured, is detected where lain project
 		const CameraModel model = modelOf(render::testing::strongCamera(i, 1.5));
 		for (const Pose& pose : posesFor(spec, model))
 		{
-			const image::Image picture = captured(renderer, boardScene(rendering, spec, pose.cameraFromBoard), model);
+			const image::Image picture = captured(device, renderer, boardScene(rendering, spec, pose.cameraFromBoard), model);
 			const CornerError error = cornerError(picture, spec, model, pose.cameraFromBoard);
 			// Measured, the same on Metal and the CPU device to 0.002: means 0.068 (modified Brown-Conrady
 			// toward the corner) to 0.086 (inverse Brown-Conrady toward the corner), worst corners 0.15 to
@@ -274,12 +270,11 @@ TEST_CASE("a board through every model, captured, is detected where lain project
 	}
 }
 
-TEST_CASE("how the corner error follows the oversampling and the rays a pixel", "[.sweep][camera][capture][gpu]")
+TEST_CASE("how the corner error follows the rays a pixel", "[.sweep][camera][capture][gpu]")
 {
 	ensureBackends();
 	acm::Device& device = render::testing::device();
 	render::Renderer renderer(device);
-	REQUIRE(renderer.problems().empty());
 	const board::Specification spec = camera::testing::specification();
 	const board::Rendering rendering = renderingOf(spec, 80);
 	for (int i = 0; i < render::testing::kStrongModelCount; ++i)
@@ -288,17 +283,11 @@ TEST_CASE("how the corner error follows the oversampling and the rays a pixel", 
 		for (const Pose& pose : posesFor(spec, model))
 		{
 			const render::Scene scene = boardScene(rendering, spec, pose.cameraFromBoard);
-			for (double m : {1.0, 1.5, 2.0, 3.0})
+			for (std::uint32_t s : {1u, 2u, 4u})
 			{
-				for (std::uint32_t s : {1u, 2u, 4u})
-				{
-					render::CaptureSettings settings;
-					settings.oversampling = m;
-					settings.samples = s;
-					const CornerError error = cornerError(captured(renderer, scene, model, settings), spec, model, pose.cameraFromBoard);
-					WARN(displayName(model.distortion()) << ", " << pose.name << ", m " << m << ", s " << s << ": " << error.corners
-														 << " corners, mean " << error.mean << " px, worst " << error.worst << " px");
-				}
+				const CornerError error = cornerError(captured(device, renderer, scene, model, s), spec, model, pose.cameraFromBoard);
+				WARN(displayName(model.distortion()) << ", " << pose.name << ", s " << s << ": " << error.corners << " corners, mean " << error.mean
+													 << " px, worst " << error.worst << " px");
 			}
 		}
 	}
@@ -323,7 +312,7 @@ static render::Scene proceduralScene(const image::ProceduralTexture& texture, do
 
 	const auto baked = std::make_shared<const image::Image>(image::bakeProceduralTexture(texture, texelsAcross, texelsDown, texelsPerMetre));
 	render::Scene scene;
-	scene.instances.push_back(render::Instance{render::testing::square(), cameraFromPlane.matrix() * planeFromMesh, {render::Material({1.0f, 1.0f, 1.0f}, baked)}});
+	scene.instances.push_back(render::Instance{render::testing::square(), cameraFromPlane.matrix() * planeFromMesh, {render::Material{{1.0f, 1.0f, 1.0f}, baked}}});
 	scene.ambient = {1.0f, 1.0f, 1.0f};
 	scene.background = {128.0f / 255, 128.0f / 255, 128.0f / 255}; // texturedscene.h's, as a grey level
 	return scene;
@@ -331,14 +320,11 @@ static render::Scene proceduralScene(const image::ProceduralTexture& texture, do
 
 // A capture as grey levels, linear light times 255: the quantity texturedscene.h averages, since it
 // treats the procedural texture's grey as the value a pixel records.
-static image::Image greyLevels(render::Renderer& renderer, const render::Scene& scene, const CameraModel& model)
+static image::Image greyLevels(acm::Device& device, render::Renderer& renderer, const render::Scene& scene, const CameraModel& model)
 {
-	const render::RenderResult picture = renderer.render(scene, render::Camera(math::RigidTransformd{}, render::ModelLens(std::make_shared<const CameraModel>(model))));
-	for (const std::string& problem : picture.problems)
-		UNSCOPED_INFO(problem);
-	REQUIRE(picture.problems.empty());
-	image::Image grey(picture.image.width(), picture.image.height(), image::PixelFormat::Gray8, image::ColorSpace::sRGB);
-	const float* light = reinterpret_cast<const float*>(picture.image.data());
+	const image::Image picture = render::testing::rendered(device, renderer, scene, render::Camera{model}, render::Target::Kind::Light, 4);
+	image::Image grey(picture.width(), picture.height(), image::PixelFormat::Gray8, image::ColorSpace::sRGB);
+	const float* light = reinterpret_cast<const float*>(picture.data());
 	for (std::size_t p = 0; p < std::size_t(grey.width()) * std::size_t(grey.height()); ++p)
 		grey.data()[p] = std::uint8_t(std::clamp(std::lround(light[4 * p] * 255.0f), 0L, 255L));
 	return grey;
@@ -398,7 +384,6 @@ TEST_CASE("a procedural surface baked at rigplan's density captures as it does a
 	ensureBackends();
 	acm::Device& device = render::testing::device();
 	render::Renderer renderer(device);
-	REQUIRE(renderer.problems().empty());
 
 	// rigplan::scene's default texture and its bake density, against twice it and against the texture
 	// drawn exactly. Near, a camera pixel is a fortieth of the finest noise cell and the bake is
@@ -423,9 +408,9 @@ TEST_CASE("a procedural surface baked at rigplan's density captures as it does a
 		const math::Vec3d centre{0.0, 0.0, setting.distance};
 		const math::RigidTransformd cameraFromPlane{turn, centre - turn * math::Vec3d{setting.width / 2, setting.height / 2, 0.0}};
 
-		const image::Image baked = greyLevels(renderer, proceduralScene(texture, setting.width, setting.height, density, cameraFromPlane), model);
+		const image::Image baked = greyLevels(device, renderer, proceduralScene(texture, setting.width, setting.height, density, cameraFromPlane), model);
 		const image::Image finer =
-			greyLevels(renderer, proceduralScene(texture, setting.width, setting.height, 2 * density, cameraFromPlane), model);
+			greyLevels(device, renderer, proceduralScene(texture, setting.width, setting.height, 2 * density, cameraFromPlane), model);
 		// The CPU's exact drawing does not depend on the device, so it is drawn once a setting.
 		static std::map<std::string, image::Image> exact;
 		if (exact.count(setting.name) == 0)
@@ -542,7 +527,6 @@ TEST_CASE("a rig plan's board, captured through its realised cameras, is detecte
 	ensureBackends();
 	acm::Device& device = render::testing::device();
 	render::Renderer renderer(device);
-	REQUIRE(renderer.problems().empty());
 
 	const rigplan::RigPlan plan = rigWithBoard();
 	REQUIRE(rigplan::check(plan).empty());
@@ -566,14 +550,11 @@ TEST_CASE("a rig plan's board, captured through its realised cameras, is detecte
 			// capture's world is the plan frame, and planFromCamera is lain's camera frame already), then
 			// the camera's own sensor, without noise.
 			const rigplan::RealisedCamera& camera = realisation.cameras[c];
-			const render::RenderResult light =
-				renderer.render(scene.scene(), render::Camera(camera.planFromCamera, render::ModelLens(std::make_shared<const CameraModel>(camera.model))));
-			for (const std::string& problem : light.problems)
-				UNSCOPED_INFO(problem);
-			REQUIRE(light.problems.empty());
+			const image::Image light = render::testing::rendered(device, renderer, scene.scene(), render::Camera{camera.model, camera.planFromCamera},
+																 render::Target::Kind::Light, 4);
 			const rigplan::SensorSpecification& sensor = plan.specifications.sensors[0];
 			const rigplan::Recorder recorder = *rigplan::Recorder::create(sensor.sensorModel);
-			const image::Image recorded = recorder.record(light.image, {plan.seed, camera.id, frame}, 0.0);
+			const image::Image recorded = recorder.record(light, {plan.seed, camera.id, frame}, 0.0);
 			REQUIRE(recorded.pixelFormat() == image::PixelFormat::Gray8);
 
 			media::FrameRef ref;

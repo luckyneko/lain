@@ -2,57 +2,22 @@
 
 #include "kinds.h"
 
-#include <archimedes/acmBuffer.h>
-#include <archimedes/acmCommandBuffer.h>
-
-#include <cstring>
-
 namespace lain::render
 {
 	struct Target::State
 	{
 		acm::Device* device = nullptr;
 		Kind kind = Kind::Light;
-		camera::ImageGeometry size;
-		acm::Texture texture;
-		acm::RenderTarget target;
-		std::vector<std::string> problems;
+		std::uint32_t samples = 1;
+		acm::RenderTarget picture;
 	};
 
-	Target::Target(acm::Device& device, Kind kind, const camera::ImageGeometry& size)
-		: m(std::make_unique<State>())
+	Target::Target(acm::Device& device, Kind kind, std::uint32_t samples)
+		: m(std::make_shared<State>())
 	{
 		m->device = &device;
 		m->kind = kind;
-		m->size = size;
-		if (size.width == 0 || size.height == 0)
-		{
-			m->problems.push_back("the target is empty");
-			return;
-		}
-		m->texture = device.createTexture(detail::formatOf(kind), acm::Extent2D{size.width, size.height});
-		if (!m->texture.valid())
-		{
-			m->problems.push_back("the device refused the target's texture: " + m->texture.error().message());
-			return;
-		}
-		m->target = device.createRenderTarget(m->texture, detail::configOf(device, kind));
-		if (!m->target.valid())
-			m->problems.push_back("the device refused the target: " + m->target.error().message());
-	}
-
-	Target::Target(Target&&) noexcept = default;
-	Target& Target::operator=(Target&&) noexcept = default;
-	Target::~Target() = default;
-
-	bool Target::valid() const
-	{
-		return m && m->problems.empty(); // false once moved from
-	}
-
-	const std::vector<std::string>& Target::problems() const
-	{
-		return m->problems;
+		m->samples = samples;
 	}
 
 	Target::Kind Target::kind() const
@@ -60,23 +25,34 @@ namespace lain::render
 		return m->kind;
 	}
 
-	camera::ImageGeometry Target::size() const
+	std::uint32_t Target::samples() const
 	{
-		return m->size;
+		return m->samples;
 	}
 
-	const acm::Texture& Target::texture() const
+	const acm::RenderTarget& Target::picture() const
 	{
-		return m->texture;
+		return m->picture;
 	}
 
-	const acm::RenderTarget& Target::renderTarget() const
+	acm::Error Target::resize(const camera::ImageGeometry& size)
 	{
-		return m->target;
+		const acm::Extent2D extent{size.width, size.height};
+		const acm::Extent2D held = m->picture.extent();
+		if (m->picture.valid() && held.width == extent.width && held.height == extent.height)
+			return {};
+		const acm::Texture texture = m->device->createTexture(detail::formatOf(m->kind), extent);
+		if (!texture.valid())
+			return texture.error();
+		const acm::RenderTarget picture = m->device->createRenderTarget(texture, detail::configOf(*m->device, m->kind));
+		if (!picture.valid())
+			return picture.error();
+		m->picture = picture;
+		return {};
 	}
 
-	// The picture `kind` reads back as, of `size`.
-	static image::Image pictureOf(Target::Kind kind, const camera::ImageGeometry& size)
+	// The picture `kind` reads back as.
+	static image::Image pictureOf(Target::Kind kind, const acm::Extent2D& size)
 	{
 		const int width = int(size.width);
 		const int height = int(size.height);
@@ -94,28 +70,11 @@ namespace lain::render
 
 	image::Image Target::read() const
 	{
-		if (!valid())
+		if (!m->picture.valid())
 			return {};
-		acm::Device& device = *m->device;
-		image::Image picture = pictureOf(m->kind, m->size);
-		acm::Buffer readback = device.createBuffer(picture.byteSize(), acm::BufferUsage::TransferDst);
-		if (!readback.valid())
+		image::Image picture = pictureOf(m->kind, m->picture.extent());
+		if (m->picture.texture().download(picture.data(), picture.byteSize()))
 			return {};
-		// A drawing leaves the picture ready to sample, and so does this.
-		const acm::Error submitted = device.submitSync(
-			[&](acm::CommandBuffer& cmd)
-			{
-				cmd.transitionImage(m->texture, acm::ImageLayout::ShaderReadOnly, acm::ImageLayout::TransferSrc);
-				cmd.copyTextureToBuffer(m->texture, readback);
-				cmd.transitionImage(m->texture, acm::ImageLayout::TransferSrc, acm::ImageLayout::ShaderReadOnly);
-			});
-		if (submitted)
-			return {};
-		const void* mapped = readback.map();
-		if (!mapped)
-			return {};
-		std::memcpy(picture.data(), mapped, picture.byteSize());
-		readback.unmap();
 		return picture;
 	}
 } // namespace lain::render

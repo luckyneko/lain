@@ -7,6 +7,8 @@
 #include <lain/gui/frametexture.h>
 #include <lain/mesh/mesh.h>
 #include <lain/render/renderer.h>
+#include <lain/render/scene.h>
+#include <lain/render/target.h>
 #include <lain/rigplan/scene.h>
 
 #include <archimedes/acmDevice.h>
@@ -63,7 +65,7 @@ namespace rigplan
 
 		acm::Device& m_device;
 		lain::render::Renderer m_renderer;
-		std::vector<std::string> m_problems; // why it cannot draw at all on this device
+		std::optional<lain::render::Target> m_face; // the face drawn last, read back at once
 		VisibilitySchedule m_schedule;
 
 		// The plane counted over: the floor, or a height above it.
@@ -80,10 +82,10 @@ namespace rigplan
 		Fingerprint m_fingerprint;
 
 		// The static scene of the map under way, which its faces are drawn from, the revision it is of, and
-		// why it cannot be drawn.
+		// why it cannot be drawn, which stops the map.
 		lain::render::Scene m_drawing;
 		std::uint64_t m_drawingFor = 0;
-		std::vector<std::string> m_drawingProblems;
+		std::string m_drawingProblem;
 
 		// The picture, and the map version and scale it shows.
 		acm::Texture m_picture;

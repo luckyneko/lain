@@ -29,12 +29,11 @@ namespace rigplan
 		: m_device(device)
 		, m_renderer(device)
 	{
-		m_problems = m_renderer.problems();
-		// Asked when each frame is recorded, after its pre-pass has drawn (and perhaps resized) that frame's
-		// target, so the pane always shows the picture of the frame it is in (gui::FrameTexture).
-		m_texture = gui.frameTexture(
-			[this](std::uint32_t frame)
-			{ return frame < m_targets.size() && m_targets[frame] ? m_targets[frame]->texture() : acm::Texture{}; });
+		m_target.emplace(m_device, render::Target::Kind::Display);
+		// Asked when each frame is recorded, after its pre-pass has drawn (and perhaps resized) the target, so
+		// the pane always shows the picture of the frame it is in (gui::FrameTexture).
+		m_texture = gui.frameTexture([this](std::uint32_t)
+									 { return m_target ? m_target->picture().texture() : acm::Texture{}; });
 	}
 
 	ViewportPane::~ViewportPane()
@@ -85,20 +84,11 @@ namespace rigplan
 
 	void ViewportPane::draw(AppContext& ctx)
 	{
-		m_viewValid = false;
+		m_view.reset();
 		gui::gizmo::BeginFrame();
 		// The wheel zooms the view, so it must not scroll the window as well.
 		if (gui::Begin("Viewport", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
 		{
-			if (!m_problems.empty())
-			{
-				gui::TextColored(ImVec4(0.9f, 0.4f, 0.35f, 1.0f), "The Viewport cannot draw on this device:");
-				for (const std::string& problem : m_problems)
-					gui::TextWrapped("%s", problem.c_str());
-				gui::End();
-				return;
-			}
-
 			// W moves and E turns what is selected; never while a text field or a question has the keys.
 			const ImGuiIO& io = gui::GetIO();
 			if (gui::keysAreFree() && gui::IsKeyPressed(ImGuiKey_W, false))
@@ -121,7 +111,6 @@ namespace rigplan
 			const math::Vec2d pixels{std::max(1.0, std::floor(double(size.x) * io.DisplayFramebufferScale.x)),
 									 std::max(1.0, std::floor(double(size.y) * io.DisplayFramebufferScale.y))};
 			m_view = viewOf(m_orbit, camera::ImageGeometry{std::uint32_t(pixels.x), std::uint32_t(pixels.y)});
-			m_viewValid = true;
 			gui::GetWindowDrawList()->AddImage(m_texture, origin, ImVec2(origin.x + size.x, origin.y + size.y));
 
 			// The gizmo, on what is selected, over the picture. Not while Alt is held: Alt is the view's.
@@ -135,7 +124,7 @@ namespace rigplan
 				const gui::gizmo::OPERATION op = operation(*target, m_mode);
 				if (op != 0)
 				{
-					const GizmoMatrices matrices = gizmoMatrices(m_view);
+					const GizmoMatrices matrices = gizmoMatrices(*m_view);
 					std::array<float, 16> matrix = floats(target->planFromTarget);
 					const float translateSnap[3] = {kTranslateSnapMetres, kTranslateSnapMetres, kTranslateSnapMetres};
 					const float rotateSnap[3] = {kRotateSnapDegrees, kRotateSnapDegrees, kRotateSnapDegrees};
@@ -167,7 +156,7 @@ namespace rigplan
 					// the top-left pixel, half a pixel in from the pane's corner.
 					const math::Vec2d at{(io.MousePos.x - origin.x) * io.DisplayFramebufferScale.x - 0.5,
 										 (io.MousePos.y - origin.y) * io.DisplayFramebufferScale.y - 0.5};
-					ctx.selection = pick(plan, m_layout, m_scene, m_view.ray(at));
+					ctx.selection = pick(plan, m_layout, m_scene, m_view->ray(at));
 				}
 			}
 		}
@@ -176,18 +165,16 @@ namespace rigplan
 
 	void ViewportPane::frameView(const AppContext& ctx, bool selected)
 	{
-		if (!m_viewValid)
+		if (!m_view)
 			return;
 		const std::optional<Bounds> bounds = selected ? boundsOfSelection(ctx.document.plan, m_layout, m_fullScene, ctx.selection)
 													  : boundsOfEverything(ctx.document.plan, m_layout, m_fullScene);
 		if (bounds)
-			m_orbit = framing(m_orbit, bounds->lower, bounds->upper, m_view.image());
+			m_orbit = framing(m_orbit, bounds->lower, bounds->upper, m_view->model.image());
 	}
 
 	void ViewportPane::update(AppContext& ctx)
 	{
-		if (!m_problems.empty())
-			return;
 		const rp::RigPlan& plan = ctx.document.plan;
 		const PlanAssets& shared = ctx.assets;
 		const std::size_t frame = ctx.frame;
@@ -206,7 +193,7 @@ namespace rigplan
 		}
 
 		// The dollhouse, from this frame's eye: built again only when a wall goes or comes back.
-		const math::Vec3d eye = m_viewValid ? m_view.eye() : viewOf(m_orbit, {1, 1}).eye();
+		const math::Vec3d eye = (m_view ? *m_view : viewOf(m_orbit, {1, 1})).worldFromCamera.translation();
 		std::vector<bool> cut = cutawayMask(plan, m_fullScene, eye);
 		if (rebuilt || cut != m_cut)
 		{
@@ -219,11 +206,11 @@ namespace rigplan
 		}
 
 		ctx.viewportProblems.clear();
-		for (const std::string& problem : m_recordProblems)
-			ctx.viewportProblems.push_back("the Viewport could not draw the plan: " + problem);
+		if (!m_refusal.empty())
+			ctx.viewportProblems.push_back("the Viewport could not draw the plan: " + m_refusal);
 
 		// A plan opened or made is framed whole; the view is not kept with a plan.
-		if (ctx.opened != m_framedFor && m_viewValid)
+		if (ctx.opened != m_framedFor && m_view)
 		{
 			frameView(ctx, false);
 			m_framedFor = ctx.opened;
@@ -238,34 +225,26 @@ namespace rigplan
 		OverlayOptions options;
 		options.frustumDepth = ctx.view.frustumDepth;
 		options.selection = ctx.selection;
-		m_overlay = {};
-		m_overlay.grids.push_back(floorGrid(plan));
+		m_over.clear();
+		drawFloorGrid(m_over, plan);
 		for (const OverlayLine& line : overlays(plan, m_layout, m_fullScene, options))
-			m_overlay.strokes.push_back(render::Stroke{line.from, line.to, line.colour, kStrokeWidth});
+			m_over.line(line.from, line.to, {line.colour.r, line.colour.g, line.colour.b, 1.0f}, kStrokeWidth);
 	}
 
-	void ViewportPane::record(acm::CommandBuffer& cmd, std::uint32_t frame)
+	void ViewportPane::record(acm::CommandBuffer& cmd)
 	{
-		if (!m_problems.empty() || !m_viewValid || frame >= m_targets.size())
+		if (!m_view || !m_target)
 			return;
-		// The frame's target, or a new one when the view was resized. It replaces the frame's only once it is
-		// recorded into, so a refusal leaves the frame its last picture rather than one never drawn.
-		std::shared_ptr<const render::Target> target = m_targets[frame];
-		if (!target || !(target->size() == m_view.image()))
-			target = std::make_shared<const render::Target>(m_device, render::Target::Kind::Display, m_view.image());
-		std::vector<std::string> problems = target->problems();
-		if (problems.empty())
-			problems = m_renderer.record(cmd, target, m_drawn, m_view, m_overlay);
-		if (problems.empty())
-			m_targets[frame] = std::move(target);
-		else if (problems != m_recordProblems)
-			log::warn("the Viewport recorded nothing: {}", problems.front());
-		m_recordProblems = std::move(problems);
+		// Refused, the target keeps its last picture. An undistorted Display is never Building.
+		render::Result drawn = m_renderer.render(cmd, *m_target, m_drawn, *m_view, m_over);
+		if (!drawn.drawn() && drawn.reason != m_refusal)
+			log::warn("the Viewport drew nothing: {}", drawn.reason);
+		m_refusal = std::move(drawn.reason);
 	}
 
 	void ViewportPane::release()
 	{
 		m_texture = {};
-		m_targets = {};
+		m_target.reset();
 	}
 } // namespace rigplan

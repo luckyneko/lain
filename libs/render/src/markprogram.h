@@ -1,9 +1,10 @@
 #pragma once
 
-// How an overlay's marks are drawn (overlay.h): their shaders, the descriptor layout they read, and a
-// pipeline for each kind of target that takes an overlay. Built once per renderer. Private to
+// How a Draw's marks are drawn (draw.h): their shaders, the descriptor layout they read, and a pipeline
+// for each shape and each kind of target that takes marks. Built once per renderer. Private to
 // lain::render.
 
+#include "lain/render/draw.h"
 #include "lain/render/target.h"
 
 #include <archimedes/acmDescriptorSetLayout.h>
@@ -12,12 +13,13 @@
 #include <archimedes/acmPipeline.h>
 
 #include <array>
+#include <cstddef>
 
 namespace lain::render::detail
 {
-	// A kind of mark's descriptor set: the views (one FrameConstants each), its records, and the scene's
-	// distances, which hide it (overlay.glsl). A drawing pushes a ScenePush naming its view. Blended over
-	// what is drawn and not depth tested.
+	// The marks' descriptor set: the views (one FrameConstants each), the marks (one MarkConstants each,
+	// whatever their shapes), and the scene's distances, which hide them (hidden.glsl). A drawing pushes a
+	// ScenePush naming its view. Blended over what is drawn and not depth tested.
 	class MarkProgram
 	{
 	public:
@@ -28,15 +30,13 @@ namespace lain::render::detail
 
 		const acm::DescriptorSetLayout& layout() const { return m_layout; }
 
-		// What strokes and grids are drawn through, into a Light or a Display target: a Distance target
-		// takes no overlay, and its pipelines are invalid.
-		const acm::Pipeline& strokes(Target::Kind kind) const { return m_strokes[std::size_t(kind)]; }
-		const acm::Pipeline& grids(Target::Kind kind) const { return m_grids[std::size_t(kind)]; }
+		// What marks of `shape` are drawn through into a Light or a Display target. A Distance target takes no
+		// marks, and its pipelines are invalid.
+		const acm::Pipeline& pipeline(Draw::Mark::Shape shape, Target::Kind kind) const { return m_pipelines[std::size_t(shape)][std::size_t(kind)]; }
 
 	private:
 		acm::DescriptorSetLayout m_layout;
-		std::array<acm::Pipeline, 3> m_strokes;
-		std::array<acm::Pipeline, 3> m_grids;
+		std::array<std::array<acm::Pipeline, 3>, 3> m_pipelines; // by shape, then by kind
 		acm::Error m_error;
 	};
 } // namespace lain::render::detail

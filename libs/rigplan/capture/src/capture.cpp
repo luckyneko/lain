@@ -190,18 +190,15 @@ namespace lain::rigplan
 			}
 		}
 		render::Renderer renderer(device);
-		for (const std::string& problem : renderer.problems())
-			problems.push_back(problem);
-		// Every camera prepared once here to be sure its ray table can be built, and its model dropped
-		// again, so the renderer lets the table go when it builds the next: a table is large (a direction
-		// per pixel corner) and a capture holds one at a time, so it is built again when its camera
-		// renders. A refusal found an hour into a capture is a capture lost.
-		for (std::size_t c = 0; c < realisation.cameras.size() && renderer.problems().empty(); ++c)
+		render::Target light(device, render::Target::Kind::Light);
+		// Every camera drawn through once here, seeing nothing, to be sure it can be: a refusal found an
+		// hour into a capture is a capture lost. A renderer holds one ray table at a time (it is large, a
+		// direction per pixel corner), so each is built again when its camera's frames are drawn.
+		for (const RealisedCamera& realised : realisation.cameras)
 		{
-			const RealisedCamera& realised = realisation.cameras[c];
-			const render::Camera through(realised.planFromCamera, render::ModelLens(std::make_shared<const camera::CameraModel>(realised.model), options.settings));
-			for (const std::string& problem : renderer.prepare(through))
-				problems.push_back(string::format("camera '{}': {}", realised.name, problem));
+			const render::Result tried = renderer.render(light, render::Scene{}, render::Camera{realised.model, realised.planFromCamera});
+			if (!tried.drawn())
+				problems.push_back(string::format("camera '{}': {}", realised.name, tried.reason));
 		}
 		if (!problems.empty())
 			return report;
@@ -245,10 +242,8 @@ namespace lain::rigplan
 		report.prepareSeconds = secondsSince(preparing);
 
 		// 3. Camera by camera, each frame's light handed to the pool, at most maxInFlight at once. The
-		// renderer builds a camera's ray table and copies it to the device on its first frame, and lets it
-		// go once the next camera's is built, since the camera's model is held only while it renders; so
-		// one is on the device at a time. Of each frame's scene it copies only what the last frames' did
-		// not hold.
+		// renderer builds a camera's ray table on its first frame and lets the last camera's go, so one is
+		// on the device at a time, and it keeps the meshes and textures the frames share.
 		const Clock::time_point rendering = Clock::now();
 		std::atomic<std::size_t> inFlight{0};
 		std::atomic<std::size_t> framesWritten{0};
@@ -260,9 +255,7 @@ namespace lain::rigplan
 		{
 			const detail::OutputCamera& camera = cameras[c];
 			const RealisedCamera& realised = realisation.cameras[c];
-			const render::Camera through(realised.planFromCamera, render::ModelLens(std::make_shared<const camera::CameraModel>(realised.model), options.settings));
-			for (const std::string& problem : renderer.prepare(through))
-				problems.push_back(string::format("camera '{}': {}", realised.name, problem));
+			const render::Camera through{realised.model, realised.planFromCamera};
 			const string::Pattern pattern(framePattern(plan.timeline.frames, camera.formatKey));
 			const fs::path folder = out / "rig" / realised.name;
 			io::image::ImageWriterOptions writing;
@@ -271,13 +264,15 @@ namespace lain::rigplan
 			for (std::size_t frame = 0; frame < plan.timeline.frames && problems.empty() && !writeFailed; ++frame)
 			{
 				const Clock::time_point capturing = Clock::now();
-				render::RenderResult light = renderer.render(scenes[frame], through);
+				const render::Result drawn = renderer.render(light, scenes[frame], through);
+				image::Image picture = drawn.drawn() ? light.read() : image::Image{};
 				report.captureSeconds += secondsSince(capturing);
-				report.peakRayTables = std::max(report.peakRayTables, renderer.held().rayTables);
-				for (const std::string& problem : light.problems)
-					problems.push_back(string::format("camera '{}' at frame {}: {}", realised.name, frame, problem));
-				if (!problems.empty())
+				if (!picture.valid())
+				{
+					problems.push_back(string::format("camera '{}' at frame {}: {}", realised.name, frame,
+													  drawn.drawn() ? "the device would not read its light back" : drawn.reason));
 					break;
+				}
 
 				// Back-pressure: the device renders the next frame only once there is room for it.
 				const Clock::time_point waiting = Clock::now();
@@ -288,7 +283,7 @@ namespace lain::rigplan
 				const fs::path file = folder / *pattern.format(string::Dictionary{}.set(io::frameKey, frame));
 				const NoiseKey key{plan.seed, realised.id, frame};
 				pending.push_back(task::async(
-					[&, &recorder = *camera.recorder, &formatKey = camera.formatKey, writing, key, file, picture = std::move(light.image),
+					[&, &recorder = *camera.recorder, &formatKey = camera.formatKey, writing, key, file, picture = std::move(picture),
 					 name = realised.name]() mutable -> std::string
 					{
 						std::string problem;

@@ -1,5 +1,5 @@
-// What every mark of an overlay (lain::render::Overlay) shares, for its fragment shader: the one rule
-// that hides a mark behind the scene. Needs frame.glsl first, and GL_EXT_samplerless_texture_functions.
+// What every mark of a Draw (lain::render::Draw) shares, for its fragment shader: the one rule that hides
+// a mark behind the scene. Needs mark.glsl first, and GL_EXT_samplerless_texture_functions.
 //
 // A mark is not depth tested by the device. Its samples would be, each against the surface at that
 // sample, and a 1 px line on a surface seen obliquely then loses up to three quarters of its coverage
@@ -20,16 +20,16 @@ float sceneDistance(ivec2 pixel)
 	return texelFetch(distances, clamp(pixel, ivec2(0), textureSize(distances, 0) - 1), 0).r;
 }
 
-// Whether a mark `markDistance` from the eye, standing for the scene's pixel `pixel` from up to
-// `offset` pixels away, is in front of what the scene shows there or on it: 1 drawn, 0 hidden. The
+// Whether `mark`, `markDistance` from the eye, standing for the scene's pixel `pixel` from up to
+// `offset` pixels away, is in front of what the scene shows there or on it, or always shown: 1 drawn, 0 hidden. The
 // scene's distance may change by its slope times `offset` between the pixel's centre and the mark's own
 // point; its slope is read from its neighbours, the smaller step each way, so a silhouette beside the
 // pixel does not count as a slope across it.
-float shown(float markDistance, ivec2 pixel, float offset)
+float shown(Mark mark, float markDistance, ivec2 pixel, float offset)
 {
 	const float here = sceneDistance(pixel);
-	if (isinf(here))
-		return 1.0; // nothing there to hide it
+	if (isinf(here) || mark.second.w > 0.5)
+		return 1.0; // nothing there to hide it, or it is never hidden
 	const float left = sceneDistance(pixel + ivec2(-1, 0));
 	const float right = sceneDistance(pixel + ivec2(1, 0));
 	const float up = sceneDistance(pixel + ivec2(0, -1));

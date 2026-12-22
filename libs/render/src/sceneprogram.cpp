@@ -13,7 +13,7 @@ namespace lain::render::detail
 		m_layout = device.createDescriptorSetLayout({
 			{0, acm::DescriptorType::StorageBuffer, acm::ShaderStage::Vertex | acm::ShaderStage::Fragment},
 			{1, acm::DescriptorType::StorageBuffer, acm::ShaderStage::Vertex | acm::ShaderStage::Fragment},
-			{2, acm::DescriptorType::UniformBuffer, acm::ShaderStage::Fragment},
+			{2, acm::DescriptorType::StorageBuffer, acm::ShaderStage::Fragment},
 			{3, acm::DescriptorType::CombinedImageSampler, acm::ShaderStage::Fragment},
 			{4, acm::DescriptorType::StorageBuffer, acm::ShaderStage::Fragment},
 		});

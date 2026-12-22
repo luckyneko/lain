@@ -7,12 +7,13 @@
 #include <lain/render/testing/testcameras.h>
 #include <lain/rigplan/distancecube.h>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
 #include <cstddef>
-#include <variant>
+#include <optional>
 #include <vector>
 
 using namespace lain;
@@ -40,12 +41,13 @@ TEST_CASE("a camera's cube has the faces its image reaches", "[rigplan][distance
 	// A pinhole sees through its front face alone, drawn as a 90-degree pinhole on its axis.
 	const DistanceCube narrow(modelOf(0), 64);
 	REQUIRE(narrow.faces() == 1);
-	const render::Camera front = narrow.camera(0, math::RigidTransformd{});
-	CHECK(front.image().width == 64);
-	CHECK(front.image().height == 64);
-	CHECK(std::get<render::Pinhole>(front.lens()).intrinsics.fx == 32);
-	CHECK(std::get<render::Pinhole>(front.lens()).intrinsics.cx == 31.5);
-	CHECK(front.worldFromCamera().rotation() == math::Quatd{1.0, 0.0, 0.0, 0.0});
+	const std::optional<render::Camera> front = narrow.camera(0, math::RigidTransformd{});
+	REQUIRE(front);
+	CHECK(front->model.image() == camera::ImageGeometry{64, 64});
+	CHECK(front->model.intrinsics().fx == Catch::Approx(32).epsilon(1e-12));
+	CHECK(front->model.intrinsics().cx == 31.5);
+	CHECK(front->worldFromCamera.rotation() == math::Quatd{1.0, 0.0, 0.0, 0.0});
+	CHECK_FALSE(narrow.camera(1, math::RigidTransformd{})); // it has the one face
 	CHECK(DistanceCube(modelOf(5), 64).faces() == 5);
 
 	// Every ray of every strong camera's image falls on a face its cube has.
@@ -105,8 +107,7 @@ TEST_CASE("a cube's distance is its nearest texel's, never a blend of its neighb
 {
 	DistanceCube cube(modelOf(0), 64);
 	REQUIRE(cube.faces() == 1);
-	const render::Camera front = cube.camera(0, math::RigidTransformd{});
-	const camera::Intrinsics& k = std::get<render::Pinhole>(front.lens()).intrinsics;
+	const camera::Intrinsics k = cube.camera(0, math::RigidTransformd{})->model.intrinsics();
 
 	// A direction off the axis, and the texel the face's pinhole puts it nearest.
 	const math::Vec3d d = math::normalize(math::Vec3d{0.3, -0.2, 1.0});

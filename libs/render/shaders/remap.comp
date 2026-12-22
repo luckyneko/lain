@@ -1,7 +1,7 @@
 #version 450
 #extension GL_EXT_samplerless_texture_functions : require
 
-// A capture render's remap (ADR-0028): each camera pixel adds the bilinear blend, from one tile of the
+// The remap of a picture drawn through a ray table (ADR-0028): each camera pixel adds the bilinear blend, from one tile of the
 // intermediate image, of every one of its s x s rays that the tile takes. One dispatch per tile and
 // band, the tile pushed; resolve.frag divides by s * s once every tile has added its share. Its rules
 // are RayTable's (raytable.h, raytable.cpp), stated again here: a ray is its pixel's four corner rays
@@ -16,7 +16,7 @@ struct Tile
 	ivec4 texels; // the tile's first texel column and row, then its last, of the face
 	ivec4 open;	  // whether its left, top, right and bottom edges are open
 	ivec4 pixels; // the camera pixels it serves: first column and row, then end
-	ivec4 rule;	  // x: its face's axis (FaceAxis), y: 1 when faces are chosen by major axis, z: s, w: image width
+	ivec4 rule;	  // x: its face's axis (FaceAxis), y: 1 when faces are chosen by major axis
 };
 
 layout(std430, set = 0, binding = 0) readonly buffer Tiles
@@ -26,13 +26,14 @@ layout(std430, set = 0, binding = 0) readonly buffer Tiles
 
 layout(push_constant) uniform Push
 {
-	uint tile; // which of tiles this dispatch adds
+	uint tile;	  // which of tiles this dispatch adds
+	uint samples; // s
 }
 push;
 
 layout(set = 0, binding = 1) uniform Band
 {
-	ivec4 rows; // x: the band's first camera row, y: its end
+	ivec4 rows; // x: the band's first camera row, y: its end, z: the image's width
 }
 band;
 
@@ -113,14 +114,14 @@ void main()
 	if (pixel.x >= tile.pixels.z || pixel.y >= end)
 		return;
 
-	const int width = tile.rule.w;
+	const int width = band.rows.z;
 	const int row = pixel.y - band.rows.x;
 	const vec3 c00 = corners[row * (width + 1) + pixel.x].xyz;
 	const vec3 c10 = corners[row * (width + 1) + pixel.x + 1].xyz;
 	const vec3 c01 = corners[(row + 1) * (width + 1) + pixel.x].xyz;
 	const vec3 c11 = corners[(row + 1) * (width + 1) + pixel.x + 1].xyz;
 
-	const int s = tile.rule.z;
+	const int s = int(push.samples);
 	vec4 sum = vec4(0.0);
 	for (int j = 0; j < s; ++j)
 	{

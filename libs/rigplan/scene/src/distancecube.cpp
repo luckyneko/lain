@@ -72,16 +72,15 @@ namespace lain::rigplan
 		return size / 2.0;
 	}
 
-	render::Camera DistanceCube::camera(std::size_t face, const math::RigidTransformd& worldFromCamera, const render::DepthRange& depth) const
+	std::optional<render::Camera> DistanceCube::camera(std::size_t face, const math::RigidTransformd& worldFromCamera) const
 	{
-		if (face >= m_faces.size())
-			return {};
+		const camera::ModelResult lens = camera::CameraModel::pinhole({m_size, m_size}, 90.0);
+		if (face >= m_faces.size() || !lens.model)
+			return std::nullopt;
 		const math::RigidTransformd worldFromFace =
 			worldFromCamera * math::RigidTransformd{math::quat_cast(camera::cameraFromFace(m_faces[face].axis)), math::Vec3d{0.0}};
-		const double centre = (m_size - 1) / 2.0;
 		// A face's corner's ray is 54.7 degrees off its axis, whose cosine is 1 / sqrt(3).
-		const render::Pinhole lens{{m_size, m_size}, {focalOf(m_size), focalOf(m_size), centre, centre}};
-		return render::Camera(worldFromFace, lens, render::DepthRange{depth.nearPlane / std::sqrt(3.0), depth.farPlane});
+		return render::Camera{*lens.model, worldFromFace, kNearest / std::sqrt(3.0), kFarthest};
 	}
 
 	std::vector<std::string> DistanceCube::set(std::size_t face, image::Image distances)

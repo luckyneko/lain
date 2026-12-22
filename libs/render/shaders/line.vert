@@ -1,31 +1,20 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// An overlay's strokes (lain::render::Overlay): each segment a quad of six vertices, read from a storage
-// buffer by index, since an overlay changes every frame and a vertex buffer is written through a
+// A Draw's lines (lain::render::Draw): each segment a quad of six vertices, read from a storage
+// buffer by index, since a Draw changes every frame and a vertex buffer is written through a
 // staging copy that waits for the device. The quad lies across the segment on screen, its width plus a
 // pixel of fade each side, and as far past each end: the device's own lines are 1 px wide on MoltenVK
-// and SwiftShader whatever is asked, and are depth tested per sample, which an overlay is not
-// (overlay.glsl). Must match blocks.h's StrokeConstants.
+// and SwiftShader whatever is asked, and are depth tested per sample, which a mark is not
+// (hidden.glsl).
 
 #include "frame.glsl"
+#include "mark.glsl"
 
-struct Stroke
-{
-	vec4 from;	 // in the world; w: its width in pixels
-	vec4 to;	 // in the world
-	vec4 colour; // linear light
-};
-
-layout(std430, set = 0, binding = 1) readonly buffer Strokes
-{
-	Stroke strokes[];
-};
-
-layout(location = 0) flat out vec4 ends;		   // the segment's ends on screen, in pixels: xy and zw
-layout(location = 1) flat out vec4 fromWorld;	   // its first end in the world; w: that end's clip w
-layout(location = 2) flat out vec4 toWorld;		   // its other end in the world; w: that end's clip w
-layout(location = 3) flat out vec4 colourAndWidth; // rgb: linear light; a: its width in pixels
+layout(location = 0) flat out vec4 ends;	  // the segment's ends on screen, in pixels: xy and zw
+layout(location = 1) flat out vec4 fromWorld; // its first end in the world; w: that end's clip w
+layout(location = 2) flat out vec4 toWorld;	  // its other end in the world; w: that end's clip w
+layout(location = 3) flat out uint markIndex;
 
 // `clip` on screen, in pixels from the top-left corner, as gl_FragCoord counts them.
 vec2 onScreen(Frame frame, vec4 clip)
@@ -36,12 +25,12 @@ vec2 onScreen(Frame frame, vec4 clip)
 void main()
 {
 	const Frame frame = frames[push.view];
-	const Stroke stroke = strokes[gl_VertexIndex / 6];
-	vec3 a = stroke.from.xyz;
-	vec3 b = stroke.to.xyz;
+	markIndex = uint(gl_VertexIndex) / 6u;
+	const Mark mark = marks[markIndex];
+	vec3 a = mark.first.xyz;
+	vec3 b = mark.second.xyz;
 	vec4 clipA = frame.clipFromWorld * vec4(a, 1.0);
 	vec4 clipB = frame.clipFromWorld * vec4(b, 1.0);
-	colourAndWidth = vec4(stroke.colour.rgb, stroke.from.w);
 
 	// Cut at the near plane (clip z = 0), where w is the near distance and never 0: a segment wholly
 	// behind it draws nothing, and one that crosses it is drawn from where it does.
@@ -73,7 +62,7 @@ void main()
 	toWorld = vec4(b, clipB.w);
 	const vec2 along = length(screenB - screenA) > 1e-6 ? normalize(screenB - screenA) : vec2(1.0, 0.0);
 	const vec2 across = vec2(-along.y, along.x);
-	const float reach = 0.5 * stroke.from.w + 1.0; // half its width, and a pixel of fade
+	const float reach = 0.5 * mark.first.w + 1.0; // half its width, and a pixel of fade
 
 	// Two triangles over the corners A-, B-, B+ and A-, B+, A+, each end's reaching past it.
 	const int corner = gl_VertexIndex % 6;

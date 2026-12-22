@@ -570,7 +570,7 @@ namespace lain::rigplan
 			render::Material material;
 			if (const auto* colour = std::get_if<SolidColour>(&surface.material->surface))
 			{
-				material = render::Material(colour->colour);
+				material = render::Material{colour->colour};
 			}
 			else
 			{
@@ -587,7 +587,7 @@ namespace lain::rigplan
 					else
 						result.problems.push_back(string::format("{}: the assets hold no bake of its procedural texture", surface.owner));
 				}
-				material = texture ? render::Material(white, texture) : render::Material(kAwaited);
+				material = texture ? render::Material{white, texture} : render::Material{kAwaited};
 			}
 			material.specular = surface.material->specular;
 			material.shininess = float(surface.material->shininess);
@@ -620,7 +620,7 @@ namespace lain::rigplan
 				// MTL multiplies Kd by map_Kd, as the renderer does.
 				std::shared_ptr<const image::Image> texture = own.diffuseTexture ? picture(*own.diffuseTexture, owner) : nullptr;
 				const bool awaited = own.diffuseTexture && !texture;
-				render::Material material(awaited ? kAwaited : own.diffuse, std::move(texture));
+				render::Material material{awaited ? kAwaited : own.diffuse, std::move(texture)};
 				material.specular = own.specular;
 				material.shininess = own.shininess;
 				materials.push_back(std::move(material));
@@ -640,9 +640,9 @@ namespace lain::rigplan
 			}
 			const BoardSheet& drawing = found->second;
 			const math::Mat4d planFromSheet = planFromBoard(board, frame).matrix();
-			place(render::Instance{drawing.print, planFromSheet, throughout(*drawing.print, render::Material(white, drawing.raster))},
+			place(render::Instance{drawing.print, planFromSheet, throughout(*drawing.print, render::Material{white, drawing.raster})},
 				  {SceneObject::Board, board.id});
-			place(render::Instance{drawing.back, planFromSheet, throughout(*drawing.back, render::Material(white))}, {SceneObject::Board, board.id});
+			place(render::Instance{drawing.back, planFromSheet, throughout(*drawing.back, render::Material{white})}, {SceneObject::Board, board.id});
 		}
 
 		// Each pole, floor to top at its mount (CONTEXT.md, "Mount"): real geometry, occluding what is
@@ -660,7 +660,7 @@ namespace lain::rigplan
 				result.problems.push_back(string::format("pole '{}': the assets hold no mesh for it", plan.mounts[i].name));
 				continue;
 			}
-			const render::Material grey = still ? plain : render::Material({0.5f, 0.5f, 0.5f});
+			const render::Material grey = still ? plain : render::Material{{0.5f, 0.5f, 0.5f}};
 			place(render::Instance{found->second, planFromMount->matrix(), throughout(*found->second, grey)}, {SceneObject::Pole, plan.mounts[i].id});
 		}
 
@@ -675,17 +675,14 @@ namespace lain::rigplan
 				result.problems.push_back(string::format("light '{}': no specification '{}'", plan.lights[i].name, plan.lights[i].light));
 				continue;
 			}
-			const math::Vec3d position = planFromLight->translation();
+			render::Light light{planFromLight->translation(), specification->colour, specification->intensity};
 			if (specification->kind == LightKind::Spot)
 			{
-				const math::Vec3d direction = planFromLight->rotate({0.0, 0.0, 1.0}); // camera-frame axes: it shines along +Z
-				result.lights.emplace_back(position, specification->colour, specification->intensity,
-										   render::Light::Cone{direction, specification->innerConeDegrees, specification->outerConeDegrees});
+				light.direction = planFromLight->rotate({0.0, 0.0, 1.0}); // camera-frame axes: it shines along +Z
+				light.innerDegrees = specification->innerConeDegrees;
+				light.outerDegrees = specification->outerConeDegrees;
 			}
-			else
-			{
-				result.lights.emplace_back(position, specification->colour, specification->intensity);
-			}
+			result.lights.push_back(light);
 		}
 		return result;
 	}

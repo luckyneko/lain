@@ -7,6 +7,7 @@
 #include <lain/camera/projection.h>
 #include <lain/render/renderer.h>
 #include <lain/render/testing/gpu.h>
+#include <lain/render/testing/rendered.h>
 #include <lain/render/testing/testcameras.h>
 #include <lain/rigplan/scene.h>
 #include <lain/rigplan/testing/testplan.h>
@@ -90,7 +91,7 @@ static DistanceCube castCube(const VisibilityCamera& camera, const std::vector<R
 	DistanceCube cube(camera.model, size);
 	for (std::size_t f = 0; f < cube.faces(); ++f)
 	{
-		const render::Camera view = cube.camera(f, camera.planFromCamera);
+		const render::Camera view = *cube.camera(f, camera.planFromCamera);
 		image::Image distances(int(size), int(size), image::PixelFormat::Gray32F);
 		float* out = reinterpret_cast<float*>(distances.data());
 		for (std::uint32_t j = 0; j < size; ++j)
@@ -238,7 +239,6 @@ TEST_CASE("the static scene keeps what never moves, and drops boards, path props
 		for (const render::Material& material : drawn.instance.materials)
 			CHECK_FALSE(material.texture);
 	}
-	CHECK(scene.scene().problems().empty());
 
 	// A static prop whose mesh is not loaded yet is named: the map waits for it.
 	assets.props.erase(statue.id);
@@ -410,7 +410,6 @@ TEST_CASE("a rig plan's map counts what a distance render draws of its static sc
 {
 	acm::Device& device = render::testing::device();
 	render::Renderer renderer(device);
-	REQUIRE(renderer.problems().empty());
 
 	// A camera 2.5 m above a floor, looking straight down past a crate, in a room of floor alone.
 	RigPlan plan = testplan::plan();
@@ -445,9 +444,7 @@ TEST_CASE("a rig plan's map counts what a distance render draws of its static sc
 	REQUIRE(cube.faces() == 1);
 	for (std::size_t f = 0; f < cube.faces(); ++f)
 	{
-		render::RenderResult drawn = renderer.render(scene.scene(), cube.camera(f, cameras[0].planFromCamera), render::Target::Kind::Distance);
-		REQUIRE(drawn.problems.empty());
-		REQUIRE(cube.set(f, std::move(drawn.image)).empty());
+		REQUIRE(cube.set(f, render::testing::rendered(device, renderer, scene.scene(), *cube.camera(f, cameras[0].planFromCamera), render::Target::Kind::Distance)).empty());
 	}
 	const VisibilityGrid g = visibilityGrid(plan);
 	VisibilityMap map(g);

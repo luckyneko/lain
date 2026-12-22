@@ -16,8 +16,9 @@
 
 namespace lain::render::detail
 {
-	// A surface's descriptor set: the views (one FrameConstants each), the instances, its material, the
-	// material's texture, and the lights. A drawing pushes a ScenePush naming its view and its instance.
+	// A surface's descriptor set: the views (one FrameConstants each), the instances, the materials, its
+	// own material's texture, and the lights. A drawing pushes a ScenePush naming its view, its instance and
+	// its material.
 	class SceneProgram
 	{
 	public:

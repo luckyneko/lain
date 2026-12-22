@@ -82,8 +82,8 @@ namespace lain::gui
 		// that (gui::Texture says why), and releasing it is what keeps it for them.
 		Texture createTexture(const lain::image::Image& image);
 
-		// A texture something else draws, per frame in flight, for a pane to show (FrameTexture): a
-		// render::Target a pane keeps per frame in flight. `provider` is asked in render(), for the frame being recorded,
+		// A texture something else draws, for a pane to show (FrameTexture): a render::Target's, say, which is
+		// drawn again each frame. `provider` is asked in render(), for the frame being recorded,
 		// and what it answers is drawn where the handle's stand-in was. Each texture it answers gets
 		// a descriptor of this Context's, made once and kept while the texture is drawn in either
 		// frame in flight; the texture itself is held as long, so its address cannot come to name

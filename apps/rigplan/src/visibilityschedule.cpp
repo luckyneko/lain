@@ -143,17 +143,13 @@ namespace rigplan
 			}
 			if (camera.stage != Stage::Drawing || camera.handedOut == camera.cube.faces())
 				continue;
-			VisibilityFaceJob job;
-			job.revision = made.revision;
-			job.camera = c;
-			job.face = camera.handedOut++;
-			job.view = camera.cube.camera(job.face, made.request.cameras[c].planFromCamera);
-			return job;
+			const std::size_t face = camera.handedOut++;
+			return VisibilityFaceJob{made.revision, c, face, *camera.cube.camera(face, made.request.cameras[c].planFromCamera)};
 		}
 		return std::nullopt;
 	}
 
-	void VisibilitySchedule::deliver(const VisibilityFaceJob& job, render::RenderResult drawn)
+	void VisibilitySchedule::deliver(const VisibilityFaceJob& job, image::Image distances)
 	{
 		if (!m_making || job.revision != m_making->revision || job.camera >= m_making->cameras.size())
 			return;
@@ -163,9 +159,7 @@ namespace rigplan
 			return;
 		camera.delivered[job.face] = true;
 		++made.facesDrawn;
-		if (drawn.problems.empty())
-			drawn.problems = camera.cube.set(job.face, std::move(drawn.image));
-		for (const std::string& problem : drawn.problems)
+		for (const std::string& problem : camera.cube.set(job.face, std::move(distances)))
 			made.problems.push_back(string::format("camera '{}': a face of its map could not be drawn: {}", made.request.cameras[job.camera].name, problem));
 		if (!std::all_of(camera.delivered.begin(), camera.delivered.end(), [](bool d)
 						 { return d; }))

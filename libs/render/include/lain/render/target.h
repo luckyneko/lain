@@ -4,74 +4,65 @@
 #include <lain/image/image.h>
 
 #include <archimedes/acmDevice.h>
+#include <archimedes/acmError.h>
 #include <archimedes/acmRenderTarget.h>
-#include <archimedes/acmTexture.h>
 
+#include <cstdint>
+#include <limits>
 #include <memory>
-#include <string>
-#include <vector>
 
 namespace lain::render
 {
-	// A picture on the device that a Renderer draws into (CONTEXT.md, "Render target"): what each of its
-	// pixels holds and how it is stored, chosen once by its kind, and the texture that holds it. It owns
-	// its picture; a renderer owns only what it needs to draw into it, and lets go of that once the target
-	// is gone. So it is held by shared_ptr<const>, as Renderer::record takes it, and a pane that shows
-	// one keeps one per frame in flight.
-	//
-	// Each drawing finishes it ready to sample in a fragment shader (texture(), in shader-read layout).
-	// Its texture holds nothing before the first drawing recorded into it has run. A target is drawn into
-	// from one thread at a time, and once a command buffer: what a drawing reads (the camera's constants,
-	// a capture's sums) is written when it is recorded, so a second recording into the same target, in
-	// the same command buffer or while a submission that drew into it is still running, would change what
-	// the first reads. Its device must outlive it.
+	// What a Distance picture holds where a pixel's ray meets nothing between the near and far planes.
+	inline constexpr float kNoSurface = std::numeric_limits<float>::infinity();
+
+	// A picture on the device that a renderer draws into, and what its pixels hold. A handle: every copy
+	// names the same picture, so a pane that samples it and the renderer that draws it always agree, and one
+	// is enough for a pane however many frames are in flight. A move is a copy, so none is ever empty. The
+	// device must outlive it.
 	class Target
 	{
 	public:
 		enum class Kind
 		{
-			// The light each pixel receives from the surface it sees, or the scene's background: RGBA32F,
-			// linear light, unquantised, with alpha as coverage, 1 where a surface was drawn and 0 where
-			// none was. Read back as RGBA32F, ColorSpace::Linear, AlphaMode::Straight: a measurement.
+			// The light each pixel receives, unquantised: RGBA32F, linear, its alpha how much of the pixel the
+			// scene's surfaces, and a Draw's marks over them, cover. What a measurement or a synthetic capture reads back.
 			Light,
-			// How far the camera sees (ADR-0028), for the visibility map: the metres from its centre to the
-			// nearest surface the ray through each pixel's centre meets, along that ray, or kNoSurface.
-			// Read back as Gray32F: a distance is not light, so it states no colour space, and no op that
-			// averages light (a resize, a blur) will take it, since two surfaces' distances averaged is a
-			// distance to neither. One sample a pixel, so a pixel at a silhouette is one surface's distance
-			// and never a blend of the two either side of it.
+			// The metres from the camera to the nearest surface of the scene along each pixel's centre ray, or
+			// kNoSurface: Gray32F. Never an average of two surfaces, and never a Draw's marks, which are not
+			// surfaces.
 			Distance,
-			// The light, for someone to look at: lain's sRGB curve into 8-bit UNORM, as ImGui composes,
-			// multisampled where the device allows (up to 4 samples), and opaque. Read back as RGBA8,
-			// ColorSpace::sRGB.
+			// The light, to be looked at: sRGB in opaque RGBA8. What a pane shows.
 			Display,
 		};
 
-		// A `kind` picture of `size` on `device`: check valid().
-		Target(acm::Device& device, Kind kind, const camera::ImageGeometry& size);
-		Target(Target&&) noexcept;
-		Target& operator=(Target&&) noexcept;
-		~Target();
-
-		// Whether it can be drawn into, and why not: an empty size, or the device's refusal.
-		bool valid() const;
-		const std::vector<std::string>& problems() const;
+		// `samples` is the rays a side that a pixel's light is averaged over, as a sensor's pixel gathers
+		// light over its whole area: 4 is 16 rays a pixel, and 1 is its centre's ray alone, for a measurement
+		// at a point. A Distance is always the centre's ray, and a Display through an undistorted camera is
+		// smoothed by the device's own multisampling instead, up to 4 samples.
+		Target(acm::Device& device, Kind kind, std::uint32_t samples = 4);
+		Target(const Target&) = default;
+		Target& operator=(const Target&) = default;
+		~Target() = default;
 
 		Kind kind() const;
-		camera::ImageGeometry size() const;
+		std::uint32_t samples() const;
 
-		// The picture, for a pane or a later pass to sample: resolved, where the target is multisampled.
-		const acm::Texture& texture() const;
+		// The picture, for a host to sample: picture().texture(), ready for a fragment shader once a render
+		// into it has run. Invalid until the first render or resize(), and another one after a change of size.
+		const acm::RenderTarget& picture() const;
 
-		// What a renderer begins rendering on to draw into it.
-		const acm::RenderTarget& renderTarget() const;
+		// Makes the picture `size`, unless it is already, its pixels then nothing until it is rendered into.
+		// A render does this itself, with the size of its camera's image. When the device refuses, it returns
+		// why and the picture stays as it was.
+		[[nodiscard]] acm::Error resize(const camera::ImageGeometry& size);
 
-		// The picture read back, as its kind says, waiting for the device: invalid when the device refuses,
-		// and meaningless before a drawing into it has run.
+		// The picture read back, in the format its kind says, waiting for the device: what the last render
+		// submitted drew. Invalid when none has drawn into it, or the device refuses.
 		image::Image read() const;
 
 	private:
 		struct State;
-		std::unique_ptr<State> m;
+		std::shared_ptr<State> m;
 	};
 } // namespace lain::render

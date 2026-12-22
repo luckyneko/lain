@@ -121,8 +121,8 @@ namespace rigplan
 
 		// The Viewport is drawn into its texture in the pre-pass, outside any rendering scope, and the pane
 		// shows that texture when ImGui records the frame after it (gui::FrameTexture).
-		const acm::Error rendered = window.renderer().render([&](acm::CommandBuffer& cmd, std::uint32_t frame)
-															 { m_viewport->record(cmd, frame); },
+		const acm::Error rendered = window.renderer().render([&](acm::CommandBuffer& cmd, std::uint32_t)
+															 { m_viewport->record(cmd); },
 															 [&](acm::CommandBuffer& cmd, std::uint32_t frame)
 															 { m_gui->render(cmd, frame); });
 		if (rendered && rendered.message() != m_renderError)

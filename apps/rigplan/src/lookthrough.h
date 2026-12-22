@@ -6,7 +6,6 @@
 #include <lain/core/uuid.h>
 #include <lain/image/image.h>
 #include <lain/math/rigidtransform.h>
-#include <lain/render/types.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
 #include <lain/rigplan/scene.h>
@@ -82,17 +81,6 @@ namespace rigplan
 	// `model` at a step of 1/`divisor`: its image divided by it (at least a pixel a side), through
 	// camera::scaled, so the same scene lands at the same fraction of the picture.
 	lain::camera::ModelResult modelAtDivisor(const lain::camera::CameraModel& model, std::uint32_t divisor);
-
-	// Whether `a` and `b` are one camera, parameter for parameter: its image, intrinsics, distortion model
-	// and every coefficient, exactly. So the camera view keeps one model while it is unchanged, and its
-	// renderer builds the model's ray table again only when the model changes, not every time the plan does.
-	bool sameModel(const lain::camera::CameraModel& a, const lain::camera::CameraModel& b);
-
-	// A capture's settings at a step of 1/`divisor`: the interpolation tolerance divided by the step,
-	// which is to say multiplied by `divisor`. An interpolation error measured in pixels grows as one over
-	// the scale, since a pixel's span of rays does, so to first order this accepts exactly the cameras a
-	// capture at `settings` accepts.
-	lain::render::CaptureSettings settingsAtDivisor(const lain::render::CaptureSettings& settings, std::uint32_t divisor);
 
 	// What the look-through shows of `light`, a capture's RGBA32F linear light: the sensor's recording of
 	// it without noise (its gain, ADC and output curve), decoded by the recording's own curve and encoded

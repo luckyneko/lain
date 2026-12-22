@@ -9,12 +9,16 @@
 #include "frame.glsl"
 #include "object.glsl"
 
-layout(set = 0, binding = 2) uniform MaterialBlock
+struct Material
 {
 	vec4 diffuse;  // w: 1 when the material has a texture
 	vec4 specular; // w: Blinn-Phong's exponent
-}
-material;
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer Materials
+{
+	Material materials[]; // the scene's, each drawing pushing its own
+};
 
 // A material without a texture of its own has a white one bound here, which it never uses: a device's
 // filtering need not return exactly 1 for it (the CPU device's reads 0.99989).
@@ -22,8 +26,8 @@ layout(set = 0, binding = 3) uniform sampler2D diffuseMap;
 
 struct Light
 {
-	vec4 position; // w: 0 a point, 1 a spot
-	vec4 direction; // a spot's axis, unit length
+	vec4 position; // w: 1 a spot, 0 one that shines every way
+	vec4 direction; // its axis, unit length
 	vec4 radiance;	// colour times intensity
 	vec4 cone;		// x: the cosine of the inner angle, y: of the outer
 };
@@ -42,6 +46,7 @@ layout(location = 0) out vec4 outColour;
 void main()
 {
 	const Frame frame = frames[push.view];
+	const Material material = materials[push.material];
 	// A mesh without normals is shaded flat, by the face's own normal.
 	vec3 n = (objects[push.object].flags & 1u) != 0u ? normalize(worldNormal) : normalize(cross(dFdx(worldPosition), dFdy(worldPosition)));
 	const vec3 v = normalize(frame.eye.xyz - worldPosition);
@@ -63,7 +68,11 @@ void main()
 		const vec3 l = toLight * inversesqrt(distanceSquared);
 		float spot = 1.0;
 		if (light.position.w > 0.5)
-			spot = smoothstep(light.cone.y, light.cone.x, dot(-l, light.direction.xyz));
+		{
+			// smoothstep is undefined between equal edges: such a spot is cut off sharply.
+			const float along = dot(-l, light.direction.xyz);
+			spot = light.cone.x > light.cone.y ? smoothstep(light.cone.y, light.cone.x, along) : step(light.cone.y, along);
+		}
 		const vec3 irradiance = light.radiance.rgb * (spot / distanceSquared);
 		const float lambert = dot(n, l);
 		if (lambert <= 0.0)

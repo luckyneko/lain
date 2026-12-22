@@ -7,7 +7,7 @@
 #include <lain/gui/context.h>
 #include <lain/gui/frametexture.h>
 #include <lain/render/camera.h>
-#include <lain/render/overlay.h>
+#include <lain/render/draw.h>
 #include <lain/render/renderer.h>
 #include <lain/render/scene.h>
 #include <lain/render/target.h>
@@ -16,12 +16,9 @@
 
 #include <archimedes/acmCommandBuffer.h>
 #include <archimedes/acmDevice.h>
-#include <archimedes/acmRenderer.h>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -36,10 +33,8 @@ namespace rigplan
 	// keys it there (gizmo.h), and a drag pauses playback.
 	//
 	// A room is drawn as a dollhouse: each of its surfaces the eye is outside of is left out (cutaway()),
-	// so the rig inside is seen from any side. It owns the renderer, which holds the plan's scene on the
-	// device, and a display target for each frame in flight, and releases the targets in release(), before
-	// the device goes. It reads the
-	// plan's assets from the one set every pane shares (PlanAssets, in the AppContext), which never waits
+	// so the rig inside is seen from any side. It owns the renderer and the picture it draws,
+	// and lets go of the picture in release(), before the device goes. It reads the plan's assets from the one set every pane shares (PlanAssets, in the AppContext), which never waits
 	// on asset work (ADR-0025's rule, carried to rigplan): until a bake, a board drawn or a mesh read
 	// lands, the Viewport draws what it had, or a surface a flat mid grey.
 	class ViewportPane
@@ -54,12 +49,12 @@ namespace rigplan
 		void draw(AppContext& ctx);
 
 		// After every pane has drawn and the plan's assets are brought up to date: when the plan's or the
-		// assets' revision, the frame shown or Preview Light changed, the scene is built again and brought
-		// to the device; then the overlays for this frame.
+		// assets' revision, the frame shown or Preview Light changed, the scene is built again; then the
+		// overlays for this frame.
 		void update(AppContext& ctx);
 
 		// The frame's pre-pass: the view recorded into its texture, before the frame's draw pass shows it.
-		void record(acm::CommandBuffer& cmd, std::uint32_t frame);
+		void record(acm::CommandBuffer& cmd);
 
 		// Lets go of the GPU state, before the device goes.
 		void release();
@@ -70,12 +65,8 @@ namespace rigplan
 
 		acm::Device& m_device;
 		lain::render::Renderer m_renderer;
-		// A display for each frame in flight, by acm::Renderer's frame index, since a frame may still be
-		// showing its picture while the next is drawn. A frame's is replaced only by one recorded into, so
-		// a frame shows the last picture it drew until it draws another.
-		std::array<std::shared_ptr<const lain::render::Target>, acm::Renderer::MaxFramesInFlight> m_targets;
+		std::optional<lain::render::Target> m_target; // until release()
 		lain::gui::FrameTexture m_texture;
-		std::vector<std::string> m_problems; // why the Viewport cannot draw at all
 
 		// The revisions of the plan and its assets the scene was built from, the frame it shows, and what it
 		// drew. ~0 is no build yet: a revision starts at 0 before any plan is seen.
@@ -91,15 +82,15 @@ namespace rigplan
 		lain::rigplan::SceneResult m_scene;
 		lain::render::Scene m_drawn;
 		std::vector<bool> m_cut;
-		// Why the last frame recorded nothing (the scene refused, say), its texture still showing the
-		// picture before.
-		std::vector<std::string> m_recordProblems;
+		// Why the last frame drew nothing (the scene refused, say), its texture still showing the picture
+		// before; empty when it drew.
+		std::string m_refusal;
 
-		// The view, and what it draws over the scene: the overlays and the floor grid.
-		lain::render::Overlay m_overlay;
+		// The view this frame, none while the pane is not shown, and what is drawn over the scene: the floor
+		// grid and the overlays.
 		Orbit m_orbit;
-		lain::render::Camera m_view;
-		bool m_viewValid = false;
+		std::optional<lain::render::Camera> m_view;
+		lain::render::Draw m_over;
 		std::uint64_t m_framedFor = ~std::uint64_t(0); // the AppContext::opened it framed all of
 
 		GizmoMode m_mode = GizmoMode::Translate;

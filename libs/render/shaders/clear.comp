@@ -1,0 +1,25 @@
+#version 450
+
+// Sets a band's sums to nothing, before remap.comp adds to them (ADR-0028). On the device, not from the
+// host, so that it is ordered after whatever read them last.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform Push
+{
+	uint width; // how many pixels the band holds; must match blocks.h's ClearPush
+	uint rows;
+}
+push;
+
+layout(std430, set = 0, binding = 0) writeonly buffer Sums
+{
+	vec4 sums[];
+};
+
+void main()
+{
+	const uvec2 pixel = gl_GlobalInvocationID.xy;
+	if (pixel.x < push.width && pixel.y < push.rows)
+		sums[pixel.y * push.width + pixel.x] = vec4(0.0);
+}

@@ -185,7 +185,8 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
   target's, so two captures recorded into one command buffer keep apart. WORK.md, *`lain::render`:
   one camera, one target, one verb*.)* *(Amended 2026-12-10: the renderer builds a model's ray table
   itself, so it lowers a host's tile side to what its device draws rather than refusing a table built
-  with a larger one, and `Renderer::maxTileSide` went. WORK.md, *The ray table built by the renderer*.)*
+  with a larger one, and `Renderer::maxTileSide` went. WORK.md, *The ray table built by the renderer*.)* *(Amended 2026-12-22: the side is 4096, no host's to set, so nothing is lowered to a device: every
+  Vulkan device draws that much. The intermediate image and the sums are the renderer's, below.)*
 - **A silhouette is placed to half a texel** *(measured 2026-10-24)*. The face pass takes one sample
   a texel, so a geometric edge lands within ±0.5 texel, a quarter of a camera pixel at m = 2; at a
   square's edges the coverage differs from the exact area by up to 0.34. The claim that the remap
@@ -215,84 +216,61 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
   It has no cube or array-layer texture, so an intermediate image past 180° is six 2D textures in
   a descriptor array. Neither SwiftShader nor MoltenVK has `wideLines`, so overlay lines were 1 px
   until an overlay's strokes became quads (2026-12-08, below).
-- **The library's shape** *(amended 2026-12-05, 2026-12-07, 2026-12-08 and 2026-12-09, decided with the
-  repo owner)*.
-  `lain::render` was built as aggregates a caller filled field by field, a scene naming its meshes,
-  textures and materials by index into lists of its own, and a renderer that took them all and
-  returned `Result` structs. It read as a script, each consumer repeated the same arithmetic (a face's
-  view, a pixel's ray, an upload-else-update), and the capture's ray table showed its faces and tiles
-  to anyone. It is now a few classes over plain values, in archimedes' style:
-  - **What it draws is values, built and then drawn.** A `Scene` is a plain struct of `Instance`s and
-    `Light`s, with an ambient light and a background; an instance holds its mesh (`shared_ptr<const>`),
-    its placement and its `Material`s by value, so no scene can name a mesh it lacks. A host builds a
-    new scene whenever what it shows changes (each frame of a capture, each edit), never editing one it
-    drew, and a renderer tells what changed by comparing it with the few it drew last. `Instance`, `Material`,
-    `Light`, `DepthRange`, `CaptureSettings` and `RenderResult` are plain structs read together in
-    `types.h`, as archimedes' are in `acmTypes.h`: fields, defaults and `==`, with a constructor only
-    where a brace list would trip clang's `-Wmissing-field-initializers` (`Material`'s, `Light`'s). A
-    spot is a `Light` with a `cone`. `Scene::problems`, `Camera::problems` and `Overlay::problems` say
-    what cannot be drawn.
-    *(2026-12-07's `Instance` was a class with `hit` and `place`, a scene could be edited by index, and
-    a light had a `Kind` and factories: the repo owner found a class among structs the odd one out, and
-    a scene that was neither a value nor a handle.)*
-  - **What is not drawing lives with what it is about.** A ray is `math::Ray3d`; where a ray meets a
-    placed mesh, `mesh::hit`; the faces of a cube about a camera, `camera::CubeFace`
-    (`cameraFromFace`, `cubeFaceOf`, `inFace`); a texture in the form the device keeps it,
-    `image::convert(image, format, space)`. A camera's visibility faces are a `rigplan::DistanceCube`,
-    read by direction, since the visibility map alone reads them.
-  - **One camera, one target, one verb** *(2026-12-09)*. A `Camera` is a pose, a depth range and a
-    lens, which is a `Pinhole` or a `ModelLens` (`std::variant`): a camera model, held by
-    `shared_ptr<const camera::CameraModel>`, with the `CaptureSettings` it is captured at. So a
-    capture render is a camera like any other. A `Target` is a picture on the device of one `Kind`, chosen when it is
-    made: `Light` (RGBA32F, linear, for a measurement or a capture), `Distance` (R32F, single-sample,
-    for the visibility map) or `Display` (lain's sRGB curve into 8-bit UNORM, multisampled where the
-    device allows, opaque, for a pane). It owns its picture, has `texture()` to sample and `read()` to
-    read back, and is passed as `shared_ptr<const Target>`. `Renderer::record(cmd, target, scene,
-    camera, overlay)` is the one drawing, into a host's command buffer, and `render(scene, camera,
-    kind)` records into a target of its own, submits, waits and reads back. A camera model into a
-    distance target, or with an overlay, is refused (a capture records neither), and so is a distance
-    target with an overlay. *(Until 2026-12-09 `render(scene, pinhole, shading)`, `capture(scene,
-    table, pose)` and `Display::record(cmd, frame, scene, pinhole, overlay)` were three spellings of
-    one drawing, differing by where the picture went and what its pixels held; the repo owner asked
-    why a lens was not a camera's, and the pixel and the destination one target's.)*
-  - **No device handle.** A renderer brings what it draws to the device itself. A mesh or texture is
-    copied the first time it is drawn, and a camera model's ray table built and copied, keyed by its
-    source's pointer, and held while that source lives (a `weak_ptr`); the rest of a scene is written when it differs from the few drawn
-    last, so a scene drawn again costs nothing and a frame of movers only what moved. What it needs to
-    draw into a target (the cameras' frame constants and the descriptor sets that read them, an
-    overlay's distances, a capture's intermediate image and sums) it keeps per target, keyed weakly by
-    it, and lets go of once the target is gone, so any number of panes may share one renderer.
-    *(2026-12-05 had `GpuScene` and `GpuRayTable` handles that a host kept in step through `upload`
-    and `update`; the repo owner found that style itself part of the problem, and they went. Until
-    2026-12-08 a `View` was what is now a `Pinhole`, and a `Viewport` took its scene once (`setScene`)
-    and its lines and grid by setters; until 2026-12-09 a `Display` held a frame's drawing state for
-    each frame in flight.)*
-  - **The ray table is the renderer's** *(2026-12-10)*. A ray table is how a renderer draws through a
-    camera model, and nothing outside `lain::render` reads one, so it is private (`src/raytable.h`)
-    and the renderer's asset cache builds it: on the task pool, the first time a camera through the
-    model is asked about, once for every camera that names the model at the same settings, with tiles
-    no larger than the device draws, and held, with its device copy or its refusal, while the model
-    is. Building one is slow and can fail, so a host still chooses when to pay, through two calls:
-    `Renderer::ready(camera)` answers without waiting, starting the build if it had not started, for
-    a frame loop, which must not wait on the pool; `Renderer::prepare(camera)` waits, and returns why
-    it cannot be drawn, for a host that wants a refusal before drawing anything. `record` and `render`
-    prepare their camera themselves. A camera's ray through a pixel is the model's own `unproject`,
-    which the table interpolates. Its tests read a table through `../src`, as a capture's expected
-    picture is the table's own rays. *(2026-12-09 had it public and read-only, a camera holding a
-    `shared_ptr<const RayTable>` its host built; the repo owner found it of no use outside render, a
-    renderer's cache rather than a host's type. Until 2026-12-09 it was a handle over a private
-    `detail::RayTableData` that `Renderer` read as its friend.)*
-  - **Its insides are classes that own their state** *(2026-12-09)*. `Renderer` and `Target` keep their
-    state in a nested private `struct State`, which no other code is handed: a pImpl passed to free
-    functions, or reached by a friend, is a hole in the type (the repo owner, 2026-12-09). Behind
-    `Renderer` sit an asset cache (the device copies), three programs (the scene's, the overlay's and
-    the capture's pipelines) and three bindings a target (the scene's frame constants and sets, the
-    overlay's distances, the capture's intermediate image and sums), each a class with its own
-    interface. The public headers name no `detail::` type and grant no friend.
+- **The library's shape** *(decided 2026-12-22 with the repo owner, replacing the shapes of 2026-12-05 to
+  2026-12-10, which WORK.md's dated sections keep)*. The owner's judgement of what was there: *"the
+  absolute chaos of small structs and confusing API"*. What it is for, in their words: *"a generic
+  re-usable renderer for rendering meshes"*. So `lain::render` is what a host needs to draw meshes, in ten
+  types where there were seventeen: a `Renderer` draws a `Scene` (`Instance`, `Material`, `Light`), seen by a
+  `Camera`, into a `Target`, with a `Draw` (a list of `Mark`s) over it, and answers with a `Result`.
+  - **One verb, one answer.** `render(cmd, target, scene, camera, draw)` records into a host's frame and
+    does not wait for a ray table being built on the pool (a mesh or texture seen for the first time is
+    copied to the device there, and waited for); `render(target, scene, camera, draw)` submits, waits, and is done when it returns. Both
+    answer `Drawn`, `Building` (the camera's ray table is still being built; only the first says it) or
+    `Refused` with the first reason found. `problems()`, `ready`, `prepare`, `record` and the counts of
+    device copies went: a host learns a camera cannot be drawn by drawing through it, as rigplan's capture
+    does with an empty scene before it writes anything.
+  - **A camera is a `camera::CameraModel`**, a pose and two depths, by value. There is no lens type:
+    `CameraModel::pinhole(image, fov)` is the undistorted one a viewport or a cube face looks through, and
+    two models are one when their parameters are equal (`CameraModel::==`), however often a host makes it
+    again.
+  - **The renderer chooses the path.** An undistorted camera is rasterised directly. A distorted one, or a
+    `Light` target of several samples a pixel, is drawn through a ray table. How finely the table and the
+    intermediate image are made is no longer a host's to set; the rays a pixel are, as the target's
+    `samples`.
+  - **What costs is said by the types.** Meshes and textures are `shared_ptr<const>`, checked and copied to
+    the device once and kept while anything holds the pointer. Everything else is a value written on every
+    render, whether or not it changed. No scene is compared with an earlier one, and no cost is promised that
+    depends on it.
+  - **A `Target` is a handle** whose copies share one picture, its kind and samples fixed when it is made and
+    its size changed by a public `resize`, which the renderer calls and a host may. A pane keeps one, not one
+    per frame in flight: archimedes' target waits for the frames that sample it before it is drawn into
+    again. The renderer keeps nothing per target.
+  - **One render's own data lives as long as its command buffer.** archimedes' command buffer retains what is
+    recorded into it (2026-12-22, for this), so the frame constants, instances and descriptor sets of a render are
+    made, recorded and dropped, with no table saying which target or frame they belong to. What is large
+    and reused, the distance pre-pass, the intermediate image and the sums, is the renderer's, cleared on
+    the device by each render that uses it, so two renders in one command buffer keep apart.
+  - **One ray table.** A renderer keeps the ray table of the model it drew through last, built on the task
+    pool, or that model's refusal; another model lets it go *(as decided 2026-10-25, below: a capture
+    streams camera by camera)*. Two distorted cameras drawn by turns each want a renderer of their own: on
+    one, drawn into a host's frames, neither may ever be ready. One table is on the device at a time where
+    the renderer submits and waits, as a capture does: it waits for the last table to be freed before the
+    next is copied (unless another thread submits just then, when it goes a little later). A host's own command buffer holds the table it drew through until it is begun again, so
+    there the old one and the new one can be on the device together.
+  - **A table's tolerance follows its picture.** The interpolation error is measured in pixels, so it grows as
+    a picture shrinks: three of the six strongly distorted cameras that pass 0.01 px at 640 wide (at most
+    0.0024) reach 0.011 to 0.019 at 80 wide, the camera view's coarsest step. So the tolerance is 0.01 px for a
+    picture 640 wide or more, and in proportion looser for a narrower one: the same angle. A capture by a
+    camera narrower than 640 is held to that too.
+  - **Not built, and refused with a plain reason:** a `Draw`, or a `Distance` target, through a distorted
+    camera; and refining a ray table where it is too coarse, rather than refusing the model.
+  - **Its insides are classes that own their state** *(2026-12-09)*: no pImpl is handed around, no friend is
+    granted, and no public header names a `detail::` type.
 - **An overlay is drawn by one rule** *(decided 2026-12-08 with the repo owner, replacing 8b's grid in
   the scene's shading and the device's 1 px lines)*. What a display draws over a scene for whoever is
-  looking, and a capture never records (`Overlay`: its `strokes`, each a straight `Stroke` with its
-  colour and width, and its `grids`), is not depth tested by the device. The scene's distances are drawn first,
+  looking, and a capture never records, is not depth tested by the device. *(Since 2026-12-22 it is a `Draw`:
+  lines, triangles and grids, drawn in the order they were added, so a later one covers an earlier, each hidden
+  by the scene or always on top. A grid's major lines are a second grid.)* The scene's distances are drawn first,
   each frame an overlay is not empty, into a single-sample R32F target (the distance pass); each mark
   then compares its own distance from the eye with the scene's at its pixel, allowing the scene's
   slope across the pixel (read from its neighbours, the smaller step each way, so a silhouette beside
@@ -303,7 +281,7 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
   that reaches past them. A grid is a mark like any other: a quad on its plane, whose point at a pixel
   is where that pixel's centre ray meets the plane, as the scene's distance is where the same ray meets
   a surface, so it is compared with no slope, and a surface on its plane hides none of it while one 5 cm
-  in front hides all of it. Marks never hide each other; the scene's shading knows nothing of them.
+  in front hides all of it. The scene's shading knows nothing of marks.
   Interactive handles stay ImGuizmo's, picking the host's, and the shapes drawn (a frustum, a path)
   the host's too. Measured, a stroke on the oblique floor keeps all of its coverage on Metal and the CPU
   device (a 1 px line kept a quarter to a half), and a grid over a floor on its plane draws exactly the

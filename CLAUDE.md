@@ -51,7 +51,7 @@ One row per library, plugin family and app. Each library's CMakeLists says what 
 | `libs/editor` | `lain::editor` | undo, recent documents, session files, the unsaved-changes guard, the playback clock |
 | `libs/camera` | `lain::camera`, `::flow`, `::serialize`, `::testing` | camera models, cube faces, boards, features, calibration, registration, comparison |
 | `libs/rigplan` | `lain::rigplan`, `::serialize`, `::scene`, `::capture`, `::testing` | rig design: specifications, rig plans, realisations, render scenes, the visibility map, synthetic captures |
-| `libs/render` | `lain::render`, `::testing` | the raster renderer over archimedes: a scene seen by a camera (a pinhole, or a camera model for a capture, whose ray table it builds) into a target (light, distance or display), with an overlay |
+| `libs/render` | `lain::render`, `::testing` | the mesh renderer over archimedes: a `Scene` seen by a `Camera` (any camera model, whose ray table it builds when one is needed) into a `Target` (light, distance or display), with a `Draw` over it |
 | `libs/app` | `lain::app` | the GLFW + CLI11 harness; owns the Vulkan instance, device and task pool |
 | `libs/gui` | `lain::gui` | Dear ImGui, imnodes and ImGuizmo over archimedes |
 | `libs/testing` | `lain::testing` | test support: scratch paths, a thread pool, `skipInDebug`, rooted paths |
@@ -252,7 +252,7 @@ beside this repo) before writing:
   function about it. There are exceptions, and they are judgements rather than slips: a header of
   free functions or plain data structs (an algorithm surface, as `multi`'s are) is named for what
   they are about, a vocabulary of small values read together (`lain::math`'s types, archimedes'
-  `acmTypes.h`, `lain::render`'s `types.h`) may share one, and a private `src/` header holds whatever
+  `acmTypes.h`, `lain::render`'s `scene.h`) may share one, and a private `src/` header holds whatever
   its sources share.
 - **Wrapping externals.** An external dep gets a thin `libs/<name>` lib + matching
   `lain::<name>` namespace that fronts it; don't leak the upstream namespace (no
@@ -301,7 +301,7 @@ beside this repo) before writing:
   `struct State` that only its class's members reach: never a parameter of a free function or a
   helper class, never a `detail::` type a public header names, and never reached by a friend. What
   the class's work needs is split into internal classes that own their state and have interfaces of
-  their own (`lain::render`'s programs and bindings). A friend is allowed only where no better path
+  their own (`lain::render`'s programs and drawings). A friend is allowed only where no better path
   exists, and says which path was looked for. (The repo owner, 2026-12-09. Code from before then is
   owed a review against it: WORK.md §Every pImpl and friend, reviewed.)
 - **Tests.** Catch2 via `ctest`; `[gpu]` tests `SKIP`-aware (no driver → green),

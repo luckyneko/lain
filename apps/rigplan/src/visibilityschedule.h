@@ -1,7 +1,7 @@
 #pragma once
 
+#include <lain/image/image.h>
 #include <lain/render/camera.h>
-#include <lain/render/renderer.h>
 #include <lain/rigplan/distancecube.h>
 #include <lain/rigplan/visibility.h>
 #include <lain/task/task.h>
@@ -74,10 +74,10 @@ namespace rigplan
 		// faces are held until poll() collects a count.
 		std::optional<VisibilityFaceJob> next();
 
-		// What drawing `job` gave (a render of its view into Target::Kind::Distance). A face of an abandoned map,
-		// or one handed back twice, is not kept; one the device or the cube refused is counted as seeing
+		// What drawing `job` gave: a Distance render of its view, read back. A face of an abandoned map, or one
+		// handed back twice, is not kept; one the cube refuses (not read back, say) is counted as seeing
 		// nothing, and named in problems().
-		void deliver(const VisibilityFaceJob& job, lain::render::RenderResult drawn);
+		void deliver(const VisibilityFaceJob& job, lain::image::Image distances);
 
 		// Keeps the counts that have finished, letting go of their cameras' faces. Never waits.
 		void poll();

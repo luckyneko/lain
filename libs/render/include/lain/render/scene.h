@@ -1,55 +1,62 @@
 #pragma once
 
-#include "lain/render/types.h"
-
 #include <lain/image/color.h>
+#include <lain/image/image.h>
+#include <lain/math/types.h>
+#include <lain/mesh/mesh.h>
 
-#include <string>
+#include <memory>
 #include <vector>
 
 namespace lain::render
 {
-	// What a renderer draws (ADR-0028; CONTEXT.md, "Render scene"): its instances, meshes placed in a
-	// world with the materials their surfaces show, drawn in order; the lights that light them; the
-	// ambient light every surface reflects whatever lights it; and the background a pixel no surface
-	// covers shows. It knows nothing of where a scene came from; a rig plan's realisation at one frame is
-	// turned into one, and so could anything else that wants a picture.
+	// How a surface reflects light: Lambert's diffuse plus Blinn-Phong's highlight, lit from either side.
+	struct Material
+	{
+		image::ColorRGBf diffuse{0.8f, 0.8f, 0.8f};
+		// Multiplies the diffuse colour, at the mesh's texture coordinates (v up), repeated outside [0, 1].
+		// It must say its colour space. One in 8-bit sRGB RGBA is copied to the device as it is; any other is
+		// converted first, on the thread that renders it.
+		std::shared_ptr<const image::Image> texture = nullptr;
+		image::ColorRGBf specular{0.0f, 0.0f, 0.0f};
+		float shininess = 0; // the highlight's exponent: larger is smaller and sharper, 0 is none
+	};
+
+	// One mesh placed in the world.
+	struct Instance
+	{
+		std::shared_ptr<const mesh::Mesh> mesh = nullptr;
+		math::Mat4d worldFromMesh{1.0}; // need not be rigid
+		// materials[i] is what the mesh's material i is drawn with, in place of what its file says. One the
+		// list does not reach is drawn as Material{}.
+		std::vector<Material> materials = {};
+	};
+
+	// A light at a point, falling with the square of the distance: a surface facing it 1 m away receives
+	// colour x intensity. It shines at full strength within innerDegrees of its direction and falls smoothly
+	// to nothing at outerDegrees, so the default shines every way and anything narrower is a spot.
+	struct Light
+	{
+		math::Vec3d position{0.0};
+		image::ColorRGBf colour{1.0f, 1.0f, 1.0f};
+		double intensity = 1;
+		math::Vec3d direction{0.0, 0.0, 1.0}; // any length but zero
+		double innerDegrees = 180;			  // 0 <= inner <= outer <= 180
+		double outerDegrees = 180;
+	};
+
+	// What a renderer draws: meshes with their materials, and the lights on them. Metres, in whatever axes
+	// the camera's pose is in too; colours are linear RGB.
 	//
-	// World coordinates are metres, in whatever axes the scene's author chose: a camera states where it
-	// is in the same axes, so the renderer needs no convention of its own. Colours and light are linear
-	// RGB.
-	//
-	// A plain value, built and then drawn: a host makes a new one whenever what it shows changes (each
-	// frame of a capture, each edit in an editor) rather than editing one it drew, and a renderer tells
-	// what changed by comparing it with the scenes it drew last.
-	//
-	// Everything a scene draws it holds by value or by shared pointer, never by an index into another
-	// list: a mesh and a texture are held shared and immutable, since one loaded asset backs every
-	// frame's scene and a mesh clip's frames are swapped in without a copy. A renderer keeps one device
-	// copy of each mesh and texture however many instances, and however many scenes, name it.
+	// What a render costs is said by the types. A mesh or a texture is held by shared_ptr<const>: it is
+	// checked and copied to the device the first time it is drawn, and that copy is kept for as long as
+	// anything holds the pointer. Everything else is a plain value, written to the device on every render,
+	// whether or not it changed: a few hundred bytes an instance.
 	struct Scene
 	{
-		std::vector<Instance> instances;
-		std::vector<Light> lights;
-		image::ColorRGBf ambient{0.0f, 0.0f, 0.0f};
-		image::ColorRGBf background{0.0f, 0.0f, 0.0f};
-
-		// Why it cannot be drawn, numbered by instance and light: an instance's mesh missing or not usable
-		// (mesh::validate, each mesh once however many instances share it), not one material for each of
-		// its mesh's, or its transform not finite; a material's colour or shininess negative or not
-		// finite, or its texture empty or not saying what colour space its values are in; a light's
-		// position not finite, its colour or intensity negative or not finite, or a cone with no direction
-		// or that is not 0 <= inner < outer <= 180 degrees; and an ambient light or a background that is
-		// negative or not finite. Empty when it can be; a scene with nothing in it can, and draws its
-		// background.
-		std::vector<std::string> problems() const;
-
-		// The same instances in the same order, the same lights, ambient light and background: what a
-		// renderer draws the same.
-		bool operator==(const Scene& rhs) const
-		{
-			return instances == rhs.instances && lights == rhs.lights && ambient == rhs.ambient && background == rhs.background;
-		}
-		bool operator!=(const Scene& rhs) const { return !(*this == rhs); }
+		std::vector<Instance> instances = {};
+		std::vector<Light> lights = {};
+		image::ColorRGBf ambient{0.0f, 0.0f, 0.0f};	   // reflected by every surface, whatever lights it
+		image::ColorRGBf background{0.0f, 0.0f, 0.0f}; // where no surface is
 	};
 } // namespace lain::render

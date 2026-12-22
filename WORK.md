@@ -21942,6 +21942,159 @@ On the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on, 2026-12-10:
   saved, and the log holds no warning.
 - **Not run:** MSVC, GCC, a Debug build, CI.
 
+*(Redesigned on 2026-12-22: §`lain::render` as a mesh renderer.)*
+
+## `lain::render` as a mesh renderer: ten types, one answer (built 2026-12-22)
+
+The repo owner, on the shape the five changes before this left: *"the absolute chaos of small structs and
+confusing API"*. What it should be, in their words: *"a generic re-usable renderer for rendering meshes"*.
+The public headers were designed first and agreed, then built. ADR-0028's *The library's shape* is rewritten,
+and CONTEXT.md's *Draw* (which was *Overlay*), *Ray table*, *Render scene*, *Render camera* and *Render
+target* follow it.
+
+### What it is now
+
+- **Ten public types where there were seventeen**: `Renderer`, `Target`, `Scene`, `Camera`, `Draw` (and its
+  `Mark`), `Instance`, `Material`, `Light`, `Result`. Gone: `Pinhole`, `ModelLens`, `DepthRange`,
+  `CaptureSettings`, `RenderResult`, `Overlay`, `Stroke`, `Grid`, `Light::Cone`, `Renderer::DeviceCopies`,
+  and every `problems()`.
+- **`Renderer::render`, twice**: into a host's command buffer, never waiting, or submitted and waited for.
+  Both answer a `Result`: `Drawn`, `Building` or `Refused` with a reason.
+- **`Camera`** is a `camera::CameraModel`, a pose and two depths. `CameraModel::pinhole(image, fov)` and
+  `CameraModel::==` are new in `lain::camera`; rigplan's `sameModel` went.
+- **The renderer picks the path**: an undistorted camera directly, a distorted one or a `Light` target of
+  several samples through a ray table. One ray table is kept, the last model's.
+- **`Target`** is a handle whose copies share a picture, with a public `resize` that the renderer calls.
+- **Inside**, a render's own buffers and descriptor sets are made, recorded and dropped, since the command
+  buffer keeps them. Only identity caches are left (`Assets`, by `shared_ptr`; `ModelRays`, by the model's
+  parameters), and the large scratch the renderer reuses. There is no table keyed by target and no comparing
+  of scenes.
+
+### archimedes, four changes (`27dc61b` on its `develop`, which lain's pin now names)
+
+lain's pin moves from `50aef09`, the first commit of archimedes' push-constants pull request (#5), to `27dc61b`. That
+pull request merged into `develop` on 2026-12-22 (`6a4ddb4`) with four later commits: every pipeline layout shares
+one push-constant range, and a draw or dispatch is refused until its pipeline's declared bytes are pushed, which
+lain's render already did at all five of its pushes. The four changes below are one commit on top of it, merged
+into `develop` without a pull request at the repo owner's word.
+
+- A `CommandBuffer` retains what is recorded into it until its next `begin()`, in a private class of its own that is
+  not Vulkan's, `acm::RetainList`.
+- `Texture::download(void*, size_t)` returns an `acm::Error`, reading into the caller's memory. A texture that
+  no submission has written has no contents and no layout, and is refused.
+- `RenderTarget::texture()`, its picture, to sample.
+- One collection frees a whole dropped chain: a command buffer, the sets only it held, the buffers only they
+  named. It was one link a collection. Each link still waits for every submission made before its own release, so
+  where frames are in flight a chain takes a frame a link; only an idle device frees it at once. Asked for by the
+  repo owner (*"Change archimedes"*) after the review below had needed three waits.
+
+### Measured
+
+- **The tolerance at the camera view's coarsest step.** Interpolation error in pixels, by picture width, for
+  the strongly distorted camera of each model:
+
+  | model | 640 | 320 | 160 | 80 |
+  |---|---|---|---|---|
+  | Brown-Conrady | 0.0015 | 0.0029 | 0.0058 | 0.0113 |
+  | modified Brown-Conrady | 0.0015 | 0.0029 | 0.0058 | 0.0113 |
+  | rational | 0.0024 | 0.0047 | 0.0095 | 0.0189 |
+  | inverse Brown-Conrady | 0.0005 | 0.0010 | 0.0020 | 0.0041 |
+  | Kannala-Brandt | 0.0003 | 0.0005 | 0.0010 | 0.0020 |
+  | none | 0.0003 | 0.0006 | 0.0013 | 0.0025 |
+
+  So a fixed 0.01 px would refuse three of the six at 1/8. The smallest change that keeps the pane drawing:
+  the tolerance is 0.01 px at 640 wide or more and grows in proportion below that. It is internal. A capture
+  by a camera narrower than 640 is held to the looser bound too.
+- **A capture's frame** takes 4.4 ms on Metal after its camera's first (138 frames of `three-poles.json`), as
+  before (0.7 s for 144). `CaptureReport::captureSeconds` reads higher, 1.0 to 1.3 s, because each camera's ray
+  table, 40 to 140 ms, is now built inside its first frame's render rather than by a `prepare` before the clock.
+
+### Consumers ported
+
+- **rigplan's scene**: `DistanceCube::camera` answers an optional `render::Camera`, and the depths a cube sees
+  are its own constants, which `seenBy` reads.
+- **rigplan's capture**: each camera is drawn through once, seeing an empty scene, before anything is written.
+  One target is reused for the whole capture. `CaptureOptions::settings` and `CaptureReport::peakRayTables`
+  went.
+- **The editor**: the Viewport keeps one target, not one per frame in flight, and draws its floor as two
+  grids. The camera view records into a command buffer of its own and submits it only when something was drawn,
+  so while a table is being built the last picture stays and the queue is left alone. The visibility pane stops a map at the first face refused, saying why.
+  `settingsAtDivisor` went. ImGuizmo stays, its matrices read from the camera model's intrinsics.
+- **The camera plugin's capture test**: the hidden sweep varies the rays a pixel only, since the oversampling is
+  no longer a host's.
+
+### Tests
+
+- Ported, through the production path. **Removed**, their subject gone: scene equality, settings refused, the
+  device's tile limit, and counts of device copies (replaced by cases on `Assets` and `ModelRays`).
+- **Sabotages caught**: the sums not cleared between two renders of one command buffer; marks of one shape not
+  split by order; a ray table kept until the next is built; the tolerance not following the width. And, with the
+  review's fixes below: a render's sets kept after it; the freed table not waited for; assets never pruned; an
+  undrawn picture read; a tile's seam counted twice; the remap half a texel off; the distances that hide marks
+  not drawn again.
+- **Not caught**: a light whose two cone angles are equal through `smoothstep`, whose result is then undefined
+  and happens to be right on both devices.
+
+### Reviewed and fixed the same day
+
+An independent read of the build found these.
+
+- **Ray tables stayed on the device.** Three models drawn in turn left three there, for two reasons. The
+  renderer's scratch held the last render's descriptor sets, and so its table: a render's sets are now a value of
+  that render (`RemapDrawing`), apart from the scratch (`RemapScratch`). And archimedes frees what was dropped
+  only at its next collection, which copying a table never causes: a render that waits now waits for an idle
+  device before the next table is made. That took three waits, one a link of command buffer, set and buffer,
+  until archimedes' collection followed the chain to its end (the fourth change above). A host's own command
+  buffer still holds the old table until it is begun again.
+- **`ModelRays`**: a finished build that nobody wants is dropped unread, where it was copied to the device first;
+  and a build that could not start is asked for again, where every later render answered `Building`. Both by
+  reading; no test covers either. Two distorted models taking turns on one renderer may never be served, which
+  `renderer.h` now says.
+- **The camera view** submitted, and waited for the queue, on every update while a table was built. It no longer
+  does.
+- **`Target::read()`** on a picture nothing was drawn into gave undefined content. It is invalid now.
+- **A renderer made on an invalid device** says so at every render. What such a device makes is invalid and
+  carries no error, which the renderer read as success. Two capture tests that hand it one crashed on that
+  while these fixes were made; it was there before, unseen.
+- **Comments that claimed too much**: what a failed recording leaves in a target, what the recording verb waits
+  for, a `Light`'s alpha under marks, and what sharing a renderer costs.
+- **Tests made deterministic**: the two that needed a build not to have finished hold the pool's only worker
+  meanwhile, rather than count on its being slow.
+- **Tests added**: a distortion of no strength against the camera drawn directly, at one ray a pixel; a cube-faced
+  picture of several tiles a face; marks over targets of two sizes in one command buffer; one ray table on the
+  device whatever the number of models; a texture let go once no scene holds it. The last two read archimedes'
+  `memoryBlockCount`, the most memory ever needed at once.
+
+### Verified
+
+On the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on, 2026-12-22:
+
+- Every target builds warning-clean, and `format-check` exits 0.
+- `ctest -j8` passes **1751/1751**, 13 of them skipped as before (1745 before the review's fixes). With `LAIN_GUI_SMOKE=1` the app, gui,
+  flowview and rigplan cases that are not `[comprehensive]`, 353 of them, pass, one skipped (the targetless
+  backend this build lacks).
+- **archimedes**, standalone: `ctest` **119/119**, three validation cases skipped (no layer installed),
+  `format-check` exits 0. With its fourth change alone taken back, the case that keeps one ray table on the
+  device fails, a second table beside the first. A temporary check that no collection starts inside another
+  passed its whole suite. What retaining costs a recording, and what the finer collection costs a frame, were not
+  measured. Its CI was green on all eight jobs at `27dc61b`
+  ([run 50962405837](https://github.com/luckyneko/archimedes/actions/runs/50962405837)): Linux Release and Debug,
+  macOS and Windows Release, Linux with the validation layer required, and Linux TSan, 119/119 each.
+- **The real binary**: `rigplan render` of `three-poles.json` wrote 144 frames of 6 cameras and exited 0, and a
+  frame looked at by eye shows the room, its walls and the board as before. After the review's fixes, and again after
+  archimedes' fourth change, it writes the same bytes. The editor ran 420 and
+  480 frames under a scratch `HOME`, a camera selected by a temporary edit since reverted, and exited 0 with no warning;
+  the pictures its Viewport, camera view and visibility map drew were read back and looked at. Run again after the
+  fixes, the camera view found its table still being built twice, submitting nothing, and drew ten pictures.
+- **Not run, for lain:** MSVC, GCC, a Debug build, CI, Vulkan's validation layer (which archimedes' own suite has
+  now run under, and lain's has not), and the editor by hand: a drag, a pane resized, a lens dragged, the panes as
+  ImGui shows them.
+
+### Not built, each refused with a plain reason
+
+- A `Draw`, or a `Distance` target, through a distorted camera.
+- Refining a ray table where it is too coarse, rather than refusing the model.
+
 ## Every pImpl and friend, reviewed (owed, raised 2026-12-09)
 
 The repo owner's rule, from the review of the reshape above: **code that passes a pImpl's insides
@@ -22269,13 +22422,17 @@ M12 §Not in this milestone.)*
   target surface actually forces sRGB. *(ADR-0002.)*
 - **The editor's panes share no renderer.** The Viewport, the camera view and the visibility pane
   each own a `Renderer`, which holds its own copies, so a plan's meshes are on the device up to three
-  times and its textures twice (the visibility pane's static scene has none). Since 2026-12-07 one
-  renderer would hold one copy of each for all three, since it keeps a copy while any scene names its
-  source, and its last four scenes cover the three panes'; since 2026-12-09 it keeps what it needs to
-  draw per target, so sharing one is only the app's to arrange. **Trigger:** device memory short with the
-  panes open, or a fourth pane that draws the plan. *(§`lain::render` as classes that answer for
-  themselves.)*
-- **An overlay's hidden marks drawn dimmed**, rather than not at all: a `Stroke` field, discussed on
+  times and its textures twice (the visibility pane's static scene has none). The Viewport and the
+  visibility pane draw undistorted cameras and could share one; the camera view keeps a ray table, and could
+  join them, since neither of the others needs one. It is only the app's to arrange. **Trigger:** device
+  memory short with the panes open, or a fourth pane that draws the plan. *(§`lain::render` as a mesh
+  renderer.)*
+- **A draw or a distance through a distorted camera**, refused today with a plain reason. **Trigger:** a host
+  that wants a frustum or a gizmo over a camera's own view, or a depth picture as a lens sees it.
+  *(§`lain::render` as a mesh renderer.)*
+- **A ray table refined where it is too coarse**, rather than the model refused. **Trigger:** a real lens
+  refused. *(§`lain::render` as a mesh renderer.)*
+- **A draw's hidden marks drawn dimmed**, rather than not at all: a third `Draw::Depth`, discussed on
   2026-12-08 and not built. **Trigger:** a designer needing to see a frustum or a path behind a wall.
   *(§`lain::render` reshaped again; ADR-0028, *An overlay is drawn by one rule*.)*
 - **MSAA in a capture's face pass.** Without it a silhouette is placed to ±0.5 / m camera px; a texture

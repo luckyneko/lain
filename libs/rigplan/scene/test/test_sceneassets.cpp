@@ -201,7 +201,6 @@ TEST_CASE("a surface waiting on its asset is drawn a matte mid grey, never white
 	sceneGeometry(plan, nothing);
 	const SceneResult scene = nominalScene(plan, nothing);
 	CHECK(scene.problems.size() == 6); // five bakes, and the picture
-	CHECK(scene.scene().problems().empty());
 	int awaited = 0;
 	for (std::size_t i = 0; i < scene.instances.size(); ++i)
 	{
@@ -292,7 +291,6 @@ TEST_CASE("a plan's nominal scene leaves out a pole whose mount has no pose, and
 	AssetsResult assets = loadSceneAssets(plan);
 	const SceneResult scene = nominalScene(plan, assets.assets);
 	CHECK(scene.problems.empty()); // check() is what says why the pole is missing
-	CHECK(scene.scene().problems().empty());
 	CHECK(std::none_of(scene.instances.begin(), scene.instances.end(), [](const SceneInstance& drawn)
 					   { return drawn.owner.object == SceneObject::Pole; }));
 	CHECK(scene.instances.size() == 6 + 1 + 6);

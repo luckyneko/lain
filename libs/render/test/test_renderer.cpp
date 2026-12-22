@@ -1,10 +1,14 @@
 // Integration: scenes drawn on a real device and read back, each judged against what lain's own
 // geometry and the shading model say the picture must be. SKIPs where the machine has no device.
 
+#include "assets.h"
+
+#include <lain/camera/projection.h>
 #include <lain/image/convert.h>
 #include <lain/image/pixelformat.h>
 #include <lain/render/renderer.h>
 #include <lain/render/testing/gpu.h>
+#include <lain/render/testing/rendered.h>
 #include <lain/render/testing/testscene.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -15,29 +19,22 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace lain;
 using namespace lain::render;
 
 // The renderer under test, on each kind of device this machine offers (testing::device()).
-#define REQUIRE_RENDERER(name)                \
+#define DEVICE_AND_RENDERER(name)             \
 	acm::Device* device = &testing::device(); \
-	Renderer name(*device);                   \
-	REQUIRE(name.problems().empty())
-
-static image::Image draw(Renderer& renderer, const Scene& scene, const Camera& view)
-{
-	RenderResult drawn = renderer.render(scene, view);
-	REQUIRE(drawn.problems.empty());
-	REQUIRE(drawn.image.valid());
-	return std::move(drawn.image);
-}
+	Renderer name(*device)
 
 // The point a pixel's centre sees on the plane Z = depth, for a camera at rest.
 static math::Vec3d onPlane(const Camera& view, int x, int y, double depth)
 {
-	const camera::Intrinsics& k = testing::pinholeOf(view).intrinsics;
+	const camera::Intrinsics& k = view.model.intrinsics();
 	return math::Vec3d{(x - k.cx) / k.fx, (y - k.cy) / k.fy, 1.0} * depth;
 }
 
@@ -48,7 +45,7 @@ static double relativeError(double actual, double expected)
 
 TEST_CASE("a surface covers exactly the pixel centres its projected outline encloses", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	// A tilted, stretched square off the axis, so its outline is a general quadrilateral, seen
 	// through a pinhole whose principal point is not the image's centre.
@@ -62,14 +59,14 @@ TEST_CASE("a surface covers exactly the pixel centres its projected outline encl
 	scene.background = {0.1f, 0.2f, 0.3f};
 	const Camera view = testing::pinhole(96, 72, 80, 47.3, 35.6);
 
-	const image::Image picture = draw(renderer, scene, view);
+	const image::Image picture = testing::rendered(*device, renderer, scene, view);
 	REQUIRE(picture.width() == 96);
 	REQUIRE(picture.height() == 72);
 
 	// The outline lain's projection gives the corners. A pixel's centre is covered when it lies inside;
 	// those within a thousandth of a pixel of an edge are left out, since a rasteriser's tie rule and
 	// float arithmetic decide them.
-	const camera::CameraModel model = testing::modelOf(view);
+	const camera::CameraModel model = view.model;
 	std::array<math::Vec2d, 4> outline;
 	const std::array<math::Vec3d, 4> corners = testing::squareCorners();
 	for (std::size_t c = 0; c < 4; ++c)
@@ -118,7 +115,7 @@ TEST_CASE("a surface covers exactly the pixel centres its projected outline encl
 
 TEST_CASE("a nearer surface hides a farther one whichever is drawn first", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const Instance nearer{testing::square(), math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 2.0}), math::Vec3d{0.5}), {Material{{1.0f, 0.0f, 0.0f}}}};
 	const Instance farther{testing::square(), math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 4.0}), math::Vec3d{3.0}), {Material{{0.0f, 1.0f, 0.0f}}}};
@@ -130,7 +127,7 @@ TEST_CASE("a nearer surface hides a farther one whichever is drawn first", "[ren
 		scene.ambient = {1.0f, 1.0f, 1.0f};
 		for (const Instance& instance : order)
 			scene.instances.push_back(instance);
-		const image::Image picture = draw(renderer, scene, view);
+		const image::Image picture = testing::rendered(*device, renderer, scene, view);
 		const image::ColorRGBAf centre = testing::pixel(picture, 32, 32);
 		CHECK(centre.r == 1.0f);
 		CHECK(centre.g == 0.0f);
@@ -142,7 +139,7 @@ TEST_CASE("a nearer surface hides a farther one whichever is drawn first", "[ren
 
 TEST_CASE("a surface reaching into the camera's own plane hides nothing in front of it", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	// A floor whose near edge lies at the camera's plane, or within a hair of it, as a wall's corners do
 	// for a camera mounted flush on it, and a red square standing on the floor 3 m ahead. The CPU device
@@ -156,14 +153,14 @@ TEST_CASE("a surface reaching into the camera's own plane hides nothing in front
 			INFO("a floor " << 2 * width << " m wide, its near edge " << edge << " m from the camera's plane");
 			const double half = (20.0 - edge) / 2;
 			math::Mat4d floor = math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.55, edge + half});
-			floor = math::rotate(floor, 3.14159265358979323846 / 2, math::Vec3d{1.0, 0.0, 0.0});
+			floor = math::rotate(floor, math::pi<double>() / 2, math::Vec3d{1.0, 0.0, 0.0});
 			floor = math::scale(floor, math::Vec3d{width, half, 1.0});
 			const math::Mat4d square = math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.3, 3.0}), math::Vec3d{0.3});
 			Scene scene;
 			scene.instances.push_back(Instance{testing::square(), floor, {Material{{0.5f, 0.5f, 0.5f}}}});
 			scene.instances.push_back(Instance{testing::square(), square, {Material{{1.0f, 0.0f, 0.0f}}}});
 			scene.ambient = {1.0f, 1.0f, 1.0f};
-			const image::Image picture = draw(renderer, scene, view);
+			const image::Image picture = testing::rendered(*device, renderer, scene, view);
 			const image::ColorRGBAf ahead = testing::pixel(picture, 64, 72); // the square's middle
 			CHECK(ahead.r == 1.0f);
 			CHECK(ahead.g == 0.0f);
@@ -174,11 +171,11 @@ TEST_CASE("a surface reaching into the camera's own plane hides nothing in front
 
 TEST_CASE("a surface is lit as the inverse square and the angle of incidence say", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const double depth = 2.0;
 	const image::ColorRGBf albedo{0.6f, 0.5f, 0.4f};
-	const Light light = Light({0.5, -0.4, 1.0}, {1.0f, 0.8f, 0.6f}, 3);
+	const Light light{{0.5, -0.4, 1.0}, {1.0f, 0.8f, 0.6f}, 3};
 	const Camera view = testing::pinhole(64, 48, 40, 31.5, 23.5);
 
 	// The light a pixel's centre should receive from the plane Z = depth facing the camera, from a
@@ -215,7 +212,7 @@ TEST_CASE("a surface is lit as the inverse square and the angle of incidence say
 		Scene scene;
 		scene.instances.push_back(Instance{std::move(mesh), placement, {Material{albedo}}});
 		scene.lights.push_back(by);
-		return draw(renderer, scene, view);
+		return testing::rendered(*device, renderer, scene, view);
 	};
 
 	SECTION("with the mesh's own normals")
@@ -232,7 +229,7 @@ TEST_CASE("a surface is lit as the inverse square and the angle of incidence say
 	}
 	SECTION("not at all, by a light behind it")
 	{
-		const image::Image picture = litPlane(testing::square(), Light({0.0, 0.0, 3.0}, light.colour, light.intensity));
+		const image::Image picture = litPlane(testing::square(), Light{{0.0, 0.0, 3.0}, light.colour, light.intensity});
 		for (int y = 0; y < 48; y += 7)
 		{
 			for (int x = 0; x < 64; x += 7)
@@ -243,23 +240,23 @@ TEST_CASE("a surface is lit as the inverse square and the angle of incidence say
 
 TEST_CASE("a spot lights its cone, and its highlight is Blinn-Phong's", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const double depth = 2.0;
 	const Camera view = testing::pinhole(96, 96, 60, 47.5, 47.5);
 	// Its direction not unit length: the renderer normalises it.
-	const Light spot = Light({0.0, 0.0, 0.0}, {1.0f, 1.0f, 1.0f}, 2, Light::Cone{{0.0, 0.0, 3.0}, 10, 20});
+	const Light spot{{0.0, 0.0, 0.0}, {1.0f, 1.0f, 1.0f}, 2, {0.0, 0.0, 3.0}, 10, 20};
 
-	Material shiny({0.5f, 0.5f, 0.5f});
+	Material shiny{{0.5f, 0.5f, 0.5f}};
 	shiny.specular = {0.25f, 0.25f, 0.25f};
 	shiny.shininess = 20;
 	Scene scene;
 	scene.instances.push_back(Instance{testing::square(), math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, depth}), math::Vec3d{4.0}), {shiny}});
 	scene.lights.push_back(spot);
-	const image::Image picture = draw(renderer, scene, view);
+	const image::Image picture = testing::rendered(*device, renderer, scene, view);
 
-	const double cosInner = std::cos(10 * 3.14159265358979323846 / 180);
-	const double cosOuter = std::cos(20 * 3.14159265358979323846 / 180);
+	const double cosInner = std::cos(math::radians(10.0));
+	const double cosOuter = std::cos(math::radians(20.0));
 	int full = 0, dark = 0, between = 0;
 	double worst = 0;
 	for (int y = 0; y < 96; ++y)
@@ -290,9 +287,64 @@ TEST_CASE("a spot lights its cone, and its highlight is Blinn-Phong's", "[render
 	CHECK(worst < 1e-4);
 }
 
+TEST_CASE("a light shines every way unless narrowed, and a cone of one angle is cut off sharply", "[render][gpu]")
+{
+	DEVICE_AND_RENDERER(renderer);
+
+	// A light at the camera, pointed straight away from the wall ahead.
+	const double depth = 2.0;
+	const Camera view = testing::pinhole(96, 96, 60, 47.5, 47.5);
+	Scene scene;
+	scene.instances.push_back(Instance{testing::square(), math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, depth}), math::Vec3d{4.0}), {Material{{1.0f, 1.0f, 1.0f}}}});
+	scene.lights.push_back(Light{{0.0, 0.0, 0.0}, {1.0f, 1.0f, 1.0f}, 2, {0.0, 0.0, -1.0}});
+	const image::Image everyWay = testing::rendered(*device, renderer, scene, view);
+	CHECK(testing::pixel(everyWay, 47, 47).r > 0.49f);
+
+	// Turned to it, with one angle: all its light within, none without.
+	scene.lights[0].direction = {0.0, 0.0, 1.0};
+	scene.lights[0].innerDegrees = scene.lights[0].outerDegrees = 15;
+	const image::Image sharp = testing::rendered(*device, renderer, scene, view);
+	int wrong = 0, lit = 0, dark = 0;
+	for (int y = 0; y < 96; ++y)
+	{
+		for (int x = 0; x < 96; ++x)
+		{
+			const double angle = math::degrees(std::acos(math::normalize(onPlane(view, x, y, depth)).z));
+			if (std::abs(angle - 15) < 0.01)
+				continue;
+			const float expected = angle < 15 ? testing::pixel(everyWay, x, y).r : 0.0f;
+			(angle < 15 ? lit : dark) += 1;
+			wrong += testing::pixel(sharp, x, y).r == expected ? 0 : 1;
+		}
+	}
+	CHECK(lit > 500);
+	CHECK(dark > 500);
+	CHECK(wrong == 0);
+}
+
+TEST_CASE("a part whose material the instance does not list is drawn as the default", "[render][gpu]")
+{
+	DEVICE_AND_RENDERER(renderer);
+
+	// Two halves of one square, of materials 0 and 1, and a list that reaches only the first.
+	mesh::Mesh halves = *testing::square();
+	halves.materials.push_back(mesh::Material{});
+	halves.parts = {{0, 0, 3}, {1, 3, 3}};
+	Scene scene;
+	scene.instances.push_back(Instance{std::make_shared<const mesh::Mesh>(halves), math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 2.0}), {Material{{1.0f, 0.0f, 0.0f}}}});
+	scene.ambient = {1.0f, 1.0f, 1.0f};
+	const image::Image picture = testing::rendered(*device, renderer, scene, testing::pinhole(64, 64, 32, 31.5, 31.5));
+	const image::ColorRGBAf listed = testing::pixel(picture, 44, 20);
+	CHECK(listed.r == 1.0f);
+	CHECK(listed.g == 0.0f);
+	const image::ColorRGBAf unlisted = testing::pixel(picture, 20, 44);
+	CHECK(unlisted.r == Material{}.diffuse.r);
+	CHECK(unlisted.g == Material{}.diffuse.g);
+}
+
 TEST_CASE("a texture is sampled where the mesh's coordinates say, in linear light", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	// Four 2 x 2 blocks of 8-bit sRGB: 128 decodes to 0.2158605, so a value that came back encoded
 	// would read 0.502.
@@ -320,7 +372,7 @@ TEST_CASE("a texture is sampled where the mesh's coordinates say, in linear ligh
 		Scene scene;
 		scene.instances.push_back(Instance{std::move(mesh), math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 2.0}), {Material{{1.0f, 1.0f, 1.0f}, std::move(picture)}}});
 		scene.ambient = {1.0f, 1.0f, 1.0f};
-		return draw(renderer, scene, view);
+		return testing::rendered(*device, renderer, scene, view);
 	};
 
 	SECTION("upright, its top-left block at the top left")
@@ -380,25 +432,63 @@ TEST_CASE("a texture is sampled where the mesh's coordinates say, in linear ligh
 
 TEST_CASE("the renderer refuses what it cannot draw, and says why", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 	const Camera sighted = testing::pinhole(64, 48, 40, 31.5, 23.5);
+	Target target(*device, Target::Kind::Light, 1);
+	const auto refusal = [&](const Scene& scene, const Camera& camera, Target& into)
+	{
+		const Result result = renderer.render(into, scene, camera);
+		CHECK(result.status == Result::Status::Refused);
+		return result.reason;
+	};
 
-	Scene broken;
-	broken.instances.push_back(Instance{nullptr, math::Mat4d{1.0}, {}});
-	const RenderResult undrawn = renderer.render(broken, sighted);
-	CHECK_FALSE(undrawn.image.valid());
-	CHECK(undrawn.problems.size() == 1);
+	Scene missing;
+	missing.instances.push_back(Instance{});
+	CHECK(refusal(missing, sighted, target).find("mesh") != std::string::npos);
 
-	camera::Intrinsics backwards = testing::pinholeOf(sighted).intrinsics;
-	backwards.fx = -1;
-	const RenderResult unseen = renderer.render(Scene{}, Camera(sighted.worldFromCamera(), Pinhole{sighted.image(), backwards}, sighted.depth()));
-	CHECK_FALSE(unseen.image.valid());
-	CHECK(unseen.problems.size() == 1);
+	// A mesh's own faults are found when it is first copied, not by the scene's check.
+	mesh::Mesh ragged = *testing::square();
+	ragged.indices.pop_back(); // not whole triangles
+	Scene unusable;
+	unusable.instances.push_back(Instance{std::make_shared<const mesh::Mesh>(ragged)});
+	CHECK(refusal(unusable, sighted, target).find("mesh") != std::string::npos);
+
+	Camera blind = sighted;
+	blind.nearPlane = blind.farPlane;
+	CHECK(refusal(Scene{}, blind, target).find("near") != std::string::npos);
+
+	Target sampleless(*device, Target::Kind::Light, 0);
+	CHECK(refusal(Scene{}, sighted, sampleless).find("samples") != std::string::npos);
+	CHECK_FALSE(target.picture().valid()); // a refusal does not touch its target
+	CHECK_FALSE(target.read().valid());
 
 	// Nothing in it draws the background, with no coverage.
-	const RenderResult nothing = renderer.render(Scene{}, testing::pinhole(8, 8, 8, 3.5, 3.5));
-	REQUIRE(nothing.image.valid());
-	CHECK(testing::pixel(nothing.image, 3, 3).a == 0.0f);
+	const image::Image nothing = testing::rendered(*device, renderer, Scene{}, testing::pinhole(8, 8, 8, 3.5, 3.5));
+	CHECK(testing::pixel(nothing, 3, 3).a == 0.0f);
+}
+
+TEST_CASE("a renderer made on no device refuses, saying so", "[render]")
+{
+	acm::Device none;
+	Renderer renderer(none);
+	Target target(none, Target::Kind::Light);
+	const Result result = renderer.render(target, Scene{}, testing::pinhole(16, 16, 16, 7.5, 7.5));
+	CHECK(result.status == Result::Status::Refused);
+	CHECK(result.reason.find("no device") != std::string::npos);
+	CHECK_FALSE(target.read().valid());
+}
+
+TEST_CASE("a renderer that was moved from refuses, and one moved to draws", "[render][gpu]")
+{
+	DEVICE_AND_RENDERER(renderer);
+	const Camera view = testing::pinhole(8, 8, 8, 3.5, 3.5);
+	Renderer moved(std::move(renderer));
+	testing::rendered(*device, moved, Scene{}, view);
+	Target target(*device, Target::Kind::Light, 1);
+	CHECK(renderer.render(target, Scene{}, view).status == Result::Status::Refused); // NOLINT: asked on purpose
+	const acm::Error error = device->submitSync([&](acm::CommandBuffer& cmd)
+												{ CHECK(renderer.render(cmd, target, Scene{}, view).status == Result::Status::Refused); });
+	CHECK_FALSE(error);
 }
 
 // Where a square of the two below sits: `x` metres across, 3 m ahead.
@@ -437,90 +527,88 @@ static bool samePicture(const image::Image& a, const image::Image& b)
 	return a.byteSize() == b.byteSize() && std::memcmp(a.data(), b.data(), a.byteSize()) == 0;
 }
 
-TEST_CASE("a scene drawn again copies nothing, and one that only moves an instance copies no asset", "[render][gpu]")
+TEST_CASE("a renderer draws what a scene holds now, whatever it drew before", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 	const Camera view = testing::pinhole(96, 48, 48, 47.5, 23.5);
 	const std::shared_ptr<const mesh::Mesh> left = testing::square();
 	const std::shared_ptr<const mesh::Mesh> right = testing::square();
-	const std::shared_ptr<const image::Image> texture = flatTexture(200);
-	const Scene first = twoSquares(left, right, texture);
-	const image::Image firstPicture = draw(renderer, first, view);
-	CHECK(renderer.uploaded().meshes == 2);
-	CHECK(renderer.uploaded().textures == 1);
+	const Scene first = twoSquares(left, right, flatTexture(200));
+	const image::Image firstPicture = testing::rendered(*device, renderer, first, view);
+	CHECK(samePicture(testing::rendered(*device, renderer, first, view), firstPicture));
 
-	// The same scene again, and then a frame in which a mover moved, built anew from the same meshes
-	// and texture.
-	CHECK(samePicture(draw(renderer, first, view), firstPicture));
-	const Scene moved = twoSquares(left, right, texture, -0.5);
-	const image::Image movedPicture = draw(renderer, moved, view);
-	CHECK(renderer.uploaded().meshes == 2);
-	CHECK(renderer.uploaded().textures == 1);
-
-	// What a renderer that never drew `first` draws of it, and it did move.
-	Renderer fresh(*device);
-	CHECK(samePicture(movedPicture, draw(fresh, moved, view)));
-	CHECK_FALSE(samePicture(movedPicture, firstPicture));
-}
-
-TEST_CASE("a renderer copies what it does not already hold, once however often it is named", "[render][gpu]")
-{
-	REQUIRE_RENDERER(renderer);
-	const Camera view = testing::pinhole(96, 48, 48, 47.5, 23.5);
-	const std::shared_ptr<const mesh::Mesh> left = testing::square();
-	const std::shared_ptr<const mesh::Mesh> right = testing::square();
-	draw(renderer, twoSquares(left, right, flatTexture(200)), view);
-	CHECK(renderer.uploaded().meshes == 2);
-	CHECK(renderer.uploaded().textures == 1);
-
-	// Another texture, of other codes, under its own pointer; and a mesh the scene did not have.
-	Scene next = twoSquares(left, right, flatTexture(40));
-	next.instances.push_back(Instance{testing::square(false), math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 6.0}), {Material{{0.2f, 0.4f, 0.8f}}}});
-	const image::Image nextPicture = draw(renderer, next, view);
-	CHECK(renderer.uploaded().meshes == 3);
-	CHECK(renderer.uploaded().textures == 2);
-	Renderer fresh(*device);
-	CHECK(samePicture(nextPicture, draw(fresh, next, view)));
-
-	// A mesh named twice by one scene is one copy.
-	Renderer once(*device);
-	draw(once, twoSquares(left, left, flatTexture(200)), view);
-	CHECK(once.uploaded().meshes == 1);
-}
-
-TEST_CASE("a renderer lets go of a copy once nothing holds its source", "[render][gpu]")
-{
-	REQUIRE_RENDERER(renderer);
-	const Camera view = testing::pinhole(96, 48, 48, 47.5, 23.5);
+	// One that moved, one with another texture and a mesh more, each as a renderer that never drew the
+	// first draws it.
+	Scene more = twoSquares(left, right, flatTexture(40));
+	more.instances.push_back(Instance{testing::square(false), math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 6.0}), {Material{{0.2f, 0.4f, 0.8f}}}});
+	for (const Scene& next : {twoSquares(left, right, flatTexture(200), -0.5), more})
 	{
-		const Scene gone = twoSquares(testing::square(), testing::square(), flatTexture(200));
-		draw(renderer, gone, view);
+		const image::Image picture = testing::rendered(*device, renderer, next, view);
+		CHECK_FALSE(samePicture(picture, firstPicture));
+		Renderer fresh(*device);
+		CHECK(samePicture(picture, testing::rendered(*device, fresh, next, view)));
 	}
-	// Still held: the renderer keeps the few scenes it drew last, each holding its assets.
-	CHECK(renderer.held().meshes == 2);
-	CHECK(renderer.held().textures == 1);
 
-	// Enough other scenes later, nothing holds them.
-	for (int i = 0; i < 8; ++i)
-	{
-		Scene other;
-		other.background = {0.1f * float(i), 0.0f, 0.0f};
-		draw(renderer, other, view);
-	}
-	CHECK(renderer.held().meshes == 0);
-	CHECK(renderer.held().textures == 0);
-	CHECK(renderer.uploaded().meshes == 2);
-}
-
-TEST_CASE("a scene the renderer refuses leaves what it draws as it was", "[render][gpu]")
-{
-	REQUIRE_RENDERER(renderer);
-	const Camera view = testing::pinhole(96, 48, 48, 47.5, 23.5);
-	const Scene first = twoSquares(testing::square(), testing::square(), flatTexture(200));
-	const image::Image before = draw(renderer, first, view);
-
+	// And one it refused changes nothing.
 	Scene broken = first;
-	broken.instances.push_back(Instance{nullptr, math::Mat4d{1.0}, {}}); // no mesh
-	CHECK(renderer.render(broken, view).problems.size() == 1);
-	CHECK(samePicture(draw(renderer, first, view), before));
+	broken.instances.push_back(Instance{});
+	Target target(*device, Target::Kind::Light, 1);
+	CHECK_FALSE(renderer.render(target, broken, view).drawn());
+	CHECK(samePicture(testing::rendered(*device, renderer, first, view), firstPicture));
+}
+
+TEST_CASE("a mesh or a texture is copied to the device once, and let go once nothing holds it", "[render][gpu]")
+{
+	acm::Device& device = testing::device();
+	detail::Assets assets(device);
+	REQUIRE_FALSE(assets.error());
+	std::string problem;
+
+	std::shared_ptr<const mesh::Mesh> square = testing::square();
+	std::shared_ptr<const image::Image> texture = flatTexture(200);
+	const detail::MeshBuffers* mesh = assets.mesh(square, problem);
+	const acm::Texture* copy = assets.texture(texture, problem);
+	REQUIRE(mesh);
+	REQUIRE(copy);
+	assets.prune(); // held still, by this case
+	CHECK(assets.mesh(square, problem) == mesh);
+	CHECK(assets.texture(texture, problem) == copy);
+	CHECK(assets.mesh(testing::square(), problem) != mesh); // the same mesh made again is another
+
+	// The device gets their memory back: nothing of the renderer's holds the copies.
+	const acm::Buffer vertices = mesh->vertices;
+	square.reset();
+	texture.reset();
+	assets.prune();
+	CHECK(assets.size() == 0);
+	CHECK(vertices.valid()); // what a drawing still holds lives on
+}
+
+TEST_CASE("a renderer lets go of a texture once no scene holds it", "[render][gpu]")
+{
+	// Each texture takes over half a block of the device's memory, so one kept beside the next would need
+	// another block, and blocks are never given back: the count is the most ever needed at once.
+	acm::Device& device = testing::device();
+	Renderer renderer(device);
+	Target target(device, Target::Kind::Light, 1);
+	const Camera view = testing::pinhole(16, 16, 16, 7.5, 7.5);
+	std::size_t blocks = 0;
+	for (int i = 0; i < 3; ++i)
+	{
+		Scene textured;
+		Material material;
+		material.texture = std::make_shared<image::Image>(2600, 2600, image::PixelFormat::RGBA8, image::ColorSpace::sRGB);
+		textured.instances.push_back(Instance{testing::square(), math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 2.0}), {material}});
+		REQUIRE(renderer.render(target, textured, view).drawn());
+		if (i == 0)
+			blocks = device.memoryBlockCount();
+		CHECK(device.memoryBlockCount() == blocks);
+
+		// The next render of anything else lets it go, and the wait frees it with the command buffer and the
+		// set that held it.
+		textured = {};
+		material = {};
+		REQUIRE(renderer.render(target, Scene{}, view).drawn());
+		device.waitIdle();
+	}
 }

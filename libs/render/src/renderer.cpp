@@ -2,145 +2,111 @@
 
 #include "assets.h"
 #include "blocks.h"
-#include "capturebinding.h"
-#include "captureprogram.h"
-#include "markbinding.h"
+#include "checks.h"
+#include "markdrawing.h"
 #include "markprogram.h"
-#include "raytable.h"
-#include "scenebinding.h"
+#include "modelrays.h"
+#include "remapdrawing.h"
+#include "remapprogram.h"
+#include "scenedrawing.h"
 #include "sceneprogram.h"
+#include "view.h"
 
 #include <lain/image/transfercurve.h>
-#include <lain/string/format.h>
 
 #include <archimedes/acmCommandPool.h>
+#include <archimedes/acmError.h>
 
 #include <algorithm>
 #include <array>
-#include <map>
 #include <optional>
-#include <utility>
 #include <variant>
+#include <vector>
 
 namespace lain::render
 {
 	struct Renderer::State
 	{
-		// What the renderer holds to draw into one target, and lets go of once the target is gone.
-		struct Drawing
-		{
-			std::weak_ptr<const Target> target; // tells the target from another made where it stood
-			detail::SceneBinding scene;
-			detail::MarkBinding marks;
-			detail::CaptureBinding capture;
-		};
+		explicit State(acm::Device& device);
 
-		acm::Device* device = nullptr;
-		std::vector<std::string> problems;
-		std::optional<detail::SceneProgram> surfaces;
-		std::optional<detail::MarkProgram> marks;
-		std::optional<detail::CaptureProgram> capture;
-		std::optional<detail::AssetCache> assets;
-		std::map<const Target*, Drawing> drawings;
+		// Records a render into `cmd`, waiting for the camera's ray table when `wait`.
+		Result record(acm::CommandBuffer& cmd, Target& target, const Scene& scene, const Camera& camera, const Draw& draw, bool wait);
 
-		// What render() records into, and the target it drew into last, used again while the next is the
-		// same kind and size, so a run of measurements makes no picture and no drawing state anew.
-		acm::CommandPool pool;
-		std::shared_ptr<Target> rendered;
+		acm::Device* device;
+		detail::SceneProgram surfaces;
+		detail::MarkProgram marks;
+		detail::RemapProgram remap;
+		detail::Assets assets;
+		detail::ModelRays rays;
+
+		// Scratch, each used again by the next render that wants it the same size.
+		detail::RemapScratch tiles;
+		Target distances; // how far the scene is, which hides a Draw's marks
+
+		acm::CommandPool pool; // what a render that submits itself records into
+		std::string problem;   // why it can draw nothing; empty when it can
 	};
 
-	Renderer::Renderer(acm::Device& device)
-		: m(std::make_unique<State>())
+	static Result refused(std::string reason)
 	{
-		m->device = &device;
-		if (!device.valid())
+		return {Result::Status::Refused, std::move(reason)};
+	}
+
+	static Result deviceRefused(const std::string& what, const acm::Error& error)
+	{
+		return refused("the device refused " + what + ": " + error.message());
+	}
+
+	Renderer::State::State(acm::Device& of)
+		: device(&of)
+		, surfaces(of)
+		, marks(of)
+		, remap(of)
+		, assets(of)
+		, rays(of)
+		, distances(of, Target::Kind::Distance)
+		, pool(of.createCommandPool())
+	{
+		if (!of.valid()) // what an invalid device makes is invalid too, and says no more than that
+			problem = "the renderer was made on no device";
+		for (const acm::Error& error : {surfaces.error(), marks.error(), remap.error(), assets.error(), pool.error()})
 		{
-			m->problems.push_back("the device is not usable");
-			return;
+			if (error && problem.empty())
+				problem = "the device refused the renderer: " + error.message();
 		}
-		m->surfaces.emplace(device);
-		m->marks.emplace(device);
-		m->capture.emplace(device);
-		m->assets.emplace(device);
-		m->pool = device.createCommandPool();
-		for (const acm::Error& error : {m->surfaces->error(), m->marks->error(), m->capture->error(), m->pool.error()})
-		{
-			if (error)
-			{
-				m->problems.push_back("the device refused the renderer: " + error.message());
-				return;
-			}
-		}
+	}
+
+	Renderer::Renderer(acm::Device& device)
+		: m(std::make_unique<State>(device))
+	{
 	}
 
 	Renderer::Renderer(Renderer&&) noexcept = default;
 	Renderer& Renderer::operator=(Renderer&&) noexcept = default;
 	Renderer::~Renderer() = default;
 
-	bool Renderer::valid() const
+	static bool distorted(const Camera& camera)
 	{
-		return m && m->problems.empty(); // false once moved from
+		return !std::holds_alternative<camera::NoDistortion>(camera.model.distortion());
 	}
 
-	const std::vector<std::string>& Renderer::problems() const
+	// Why `camera`'s picture with `draw` cannot go into `target`, whatever the scene, or empty.
+	static std::string pairingProblem(const Target& target, const Camera& camera, const Draw& draw)
 	{
-		return m->problems;
+		if (target.samples() == 0)
+			return "the target takes no samples a pixel";
+		if (distorted(camera) && target.kind() == Target::Kind::Distance)
+			return "distances are not drawn through a distorted camera yet";
+		if (distorted(camera) && !draw.marks().empty())
+			return "marks are not drawn over what a distorted camera sees yet";
+		return {};
 	}
 
-	bool Renderer::ready(const Camera& camera)
-	{
-		const ModelLens* lens = std::get_if<ModelLens>(&camera.lens());
-		if (!valid() || !lens || !camera.problems().empty())
-			return true;
-		return m->assets->ready(*lens);
-	}
-
-	std::vector<std::string> Renderer::prepare(const Camera& camera)
-	{
-		if (!valid())
-			return m ? m->problems : std::vector<std::string>{"the renderer was moved from"};
-		std::vector<std::string> problems = camera.problems();
-		const ModelLens* lens = std::get_if<ModelLens>(&camera.lens());
-		if (!problems.empty() || !lens)
-			return problems;
-		return m->assets->prepare(*lens);
-	}
-
-	Renderer::DeviceCopies Renderer::uploaded() const
-	{
-		return m->assets ? m->assets->uploaded() : DeviceCopies{};
-	}
-
-	Renderer::DeviceCopies Renderer::held() const
-	{
-		return m->assets ? m->assets->held() : DeviceCopies{};
-	}
-
-	// Why `target` cannot take `camera`'s picture with `overlay`, or empty.
-	static std::vector<std::string> pairingProblems(const Target& target, const Camera& camera, const Overlay& overlay)
-	{
-		std::vector<std::string> problems;
-		const camera::ImageGeometry size = target.size();
-		const camera::ImageGeometry image = camera.image();
-		if (!(size == image))
-			problems.push_back(string::format("the target is {} x {}, and the camera's image {} x {}", size.width, size.height, image.width, image.height));
-		const bool model = std::holds_alternative<ModelLens>(camera.lens());
-		const bool distances = target.kind() == Target::Kind::Distance;
-		if (model && distances)
-			problems.push_back("a capture through a camera model records light, not distances");
-		if (model && !overlay.empty())
-			problems.push_back("a capture through a camera model takes no overlay");
-		if (distances && !overlay.empty())
-			problems.push_back("a target of distances takes no overlay");
-		return problems;
-	}
-
-	// What a `kind` target is cleared to before `scene` is drawn into it: the background, with alpha 0 so
+	// What a `kind` target is cleared to before a scene is drawn into it: the background, with alpha 0 so
 	// coverage reads back; or no surface, for distances; or, for a display, the background as the shaders
-	// encode, opaque.
-	static std::array<float, 4> clearOf(Target::Kind kind, const detail::DeviceScene& scene)
+	// encode it, opaque.
+	static std::array<float, 4> clearOf(Target::Kind kind, const image::ColorRGBf& background)
 	{
-		const image::ColorRGBf& b = scene.background;
 		switch (kind)
 		{
 			case Target::Kind::Distance:
@@ -150,167 +116,125 @@ namespace lain::render
 				const image::TransferCurve srgb = image::transferCurve(image::ColorSpace::sRGB);
 				const auto encoded = [&](float c)
 				{ return srgb.fromLinear(std::clamp(c, 0.0f, 1.0f)); };
-				return {encoded(b.r), encoded(b.g), encoded(b.b), 1.0f};
+				return {encoded(background.r), encoded(background.g), encoded(background.b), 1.0f};
 			}
 			case Target::Kind::Light:
 				break;
 		}
-		return {b.r, b.g, b.b, 0.0f};
+		return {background.r, background.g, background.b, 0.0f};
 	}
 
-	// Records what `bound` and `overlaid` were bound to, seen through a pinhole, into `target`: the scene's
-	// distances first when there is an overlay, which hide its marks, then the scene and the overlay over
-	// it.
-	static acm::Error recordPinhole(acm::CommandBuffer& cmd, const detail::SceneProgram& surfaces, const detail::MarkProgram& marks,
-									const detail::SceneBinding& bound, const detail::MarkBinding& overlaid, const detail::DeviceScene& scene,
-									const Overlay& overlay, const Target& target)
+	// Opens a rendering scope over the whole of `target`.
+	static void beginDrawing(acm::CommandBuffer& cmd, const Target& target, const image::ColorRGBf& background)
 	{
-		const camera::ImageGeometry size = target.size();
-		const acm::Extent2D extent{size.width, size.height};
+		const std::array<float, 4> clear = clearOf(target.kind(), background);
+		cmd.beginRendering(target.picture(), clear[0], clear[1], clear[2], clear[3]);
+		cmd.setViewportAndScissor(target.picture().extent());
+	}
+
+	Result Renderer::State::record(acm::CommandBuffer& cmd, Target& target, const Scene& scene, const Camera& camera, const Draw& draw, bool wait)
+	{
+		// Everything that can be refused comes before a command is recorded or the target is touched.
+		if (!problem.empty())
+			return refused(problem);
+		if (const acm::Error error = cmd.error())
+			return refused("the command buffer has already failed: " + error.message());
+		for (std::string& found : std::array<std::string, 4>{detail::cameraProblem(camera), pairingProblem(target, camera, draw), detail::sceneProblem(scene),
+															 detail::drawProblem(draw)})
+		{
+			if (!found.empty())
+				return refused(std::move(found));
+		}
+		assets.prune();
 		const Target::Kind kind = target.kind();
-		if (!overlay.empty())
-		{
-			if (acm::Error error = cmd.beginRendering(overlaid.distances(), kNoSurface, 0.0f, 0.0f, 0.0f))
-				return error;
-			acm::Error drawn = cmd.setViewportAndScissor(extent);
-			if (!drawn)
-				drawn = bound.record(cmd, surfaces.pipeline(Target::Kind::Distance), 0);
-			// Closed whatever happened, so a refusal leaves no scope open.
-			const acm::Error ended = cmd.endRendering();
-			if (drawn || ended)
-				return drawn ? drawn : ended;
-		}
+		const camera::ImageGeometry image = camera.model.image();
 
-		const std::array<float, 4> clear = clearOf(kind, scene);
-		if (acm::Error error = cmd.beginRendering(target.renderTarget(), clear[0], clear[1], clear[2], clear[3]))
-			return error;
-		acm::Error drawn = cmd.setViewportAndScissor(extent);
-		if (!drawn)
-			drawn = bound.record(cmd, surfaces.pipeline(kind), 0);
-		if (!drawn && !overlay.empty())
-			drawn = overlaid.record(cmd, marks, kind, overlay);
-		const acm::Error ended = cmd.endRendering();
-		return drawn ? drawn : ended;
-	}
-
-	std::vector<std::string> Renderer::record(acm::CommandBuffer& cmd, const std::shared_ptr<const Target>& target, const Scene& scene,
-											  const Camera& camera, const Overlay& overlay)
-	{
-		if (!valid())
-			return m ? m->problems : std::vector<std::string>{"the renderer was moved from"};
-		if (!target)
-			return {"the target is missing"};
-		std::vector<std::string> problems;
-		for (const std::string& problem : target->problems())
-			problems.push_back("the target: " + problem);
-		for (const std::string& problem : camera.problems())
-			problems.push_back(problem);
-		for (const std::string& problem : overlay.problems())
-			problems.push_back("the overlay's " + problem);
-		if (!problems.empty())
-			return problems;
-		problems = pairingProblems(*target, camera, overlay);
-		if (!problems.empty())
-			return problems;
-
-		acm::Device& device = *m->device;
-		detail::AssetCache::SceneResult uploaded = m->assets->upload(scene);
-		if (!uploaded.scene)
-			return std::move(uploaded.problems);
-		const detail::DeviceScene& gpu = *uploaded.scene;
-
-		// The drawing state of targets that are gone goes with them; the target's own is made the first
-		// time it is drawn into.
-		for (auto at = m->drawings.begin(); at != m->drawings.end();)
-		{
-			if (at->second.target.expired())
-				at = m->drawings.erase(at);
-			else
-				++at;
-		}
-		State::Drawing& drawing = m->drawings[target.get()];
-		drawing.target = target;
-
-		// Everything that can be refused before a command is recorded, so a refusal records nothing.
-		if (const Pinhole* pinhole = std::get_if<Pinhole>(&camera.lens()))
-		{
-			const bool display = target->kind() == Target::Kind::Display;
-			problems = drawing.scene.bind(device, *m->surfaces, uploaded.scene, {detail::frameConstants(gpu, camera, *pinhole, display)});
-			if (!problems.empty())
-				return problems;
-			if (!overlay.empty())
-			{
-				const camera::ImageGeometry size = target->size();
-				problems = drawing.marks.bind(device, *m->marks, overlay, drawing.scene.views(), acm::Extent2D{size.width, size.height});
-				if (!problems.empty())
-					return problems;
-			}
-			if (const acm::Error error = recordPinhole(cmd, *m->surfaces, *m->marks, drawing.scene, drawing.marks, gpu, overlay, *target))
-				return {"the device refused the drawing: " + error.message()};
-			return {};
-		}
-
-		detail::AssetCache::DeviceRayTableResult rays = m->assets->upload(std::get<ModelLens>(camera.lens()));
-		if (!rays.table)
-			return std::move(rays.problems);
-		const detail::RayTable& table = *rays.table->source;
-		// One view a tile, each the pinhole of its face that sees it.
+		// The views the scene is seen from: a ray table's tiles, or the camera's own.
+		std::optional<detail::RemapDrawing> remapped;
 		std::vector<detail::FrameConstants> views;
-		views.reserve(table.tiles().size());
-		for (const detail::RayTable::Tile& tile : table.tiles())
+		if (distorted(camera) || (kind == Target::Kind::Light && target.samples() > 1))
 		{
-			const Camera tileCamera = table.faces()[tile.face].camera(camera.worldFromCamera(), camera.depth(), tile.first, tile.last);
-			views.push_back(detail::frameConstants(gpu, tileCamera, std::get<Pinhole>(tileCamera.lens()), false));
+			std::string why;
+			const std::shared_ptr<const detail::DeviceRayTable> table = rays.of(camera.model, wait, why);
+			if (!table)
+				return why.empty() ? Result{Result::Status::Building} : refused("the camera cannot be drawn through: " + why);
+			for (const detail::RayTable::Tile& tile : table->tiles)
+			{
+				const detail::View view = table->faces[tile.face].view(camera.worldFromCamera, camera.nearPlane, camera.farPlane, tile.first, tile.last);
+				views.push_back(detail::frameConstants(view, scene.ambient, scene.lights.size(), false));
+			}
+			if (const acm::Error error = tiles.fit(*device, *table))
+				return deviceRefused("the drawing", error);
+			remapped.emplace(*device, remap, tiles, table);
+			if (remapped->error())
+				return deviceRefused("the drawing", remapped->error());
 		}
-		problems = drawing.scene.bind(device, *m->surfaces, uploaded.scene, views);
-		if (!problems.empty())
-			return problems;
-		problems = drawing.capture.bind(device, *m->capture, std::move(rays.table));
-		if (!problems.empty())
-			return problems;
-		if (const acm::Error error = drawing.capture.record(cmd, *m->capture, m->surfaces->pipeline(Target::Kind::Light), drawing.scene, table,
-															gpu.background, *target))
-			return {"the device refused the capture: " + error.message()};
-		return {};
+		const detail::View own{camera.worldFromCamera, image, camera.model.intrinsics(), camera.nearPlane, camera.farPlane};
+		const std::uint32_t ownView = std::uint32_t(views.size()); // after the tiles'
+		views.push_back(detail::frameConstants(own, scene.ambient, scene.lights.size(), kind == Target::Kind::Display));
+
+		const detail::SceneDrawing surfacesDrawn(*device, surfaces, assets, scene, views);
+		if (!surfacesDrawn.problem().empty())
+			return refused(surfacesDrawn.problem());
+
+		std::optional<detail::MarkDrawing> marksDrawn;
+		if (!draw.marks().empty() && kind != Target::Kind::Distance)
+		{
+			if (const acm::Error error = distances.resize(image))
+				return deviceRefused("the scene's distances", error);
+			marksDrawn.emplace(*device, marks, draw, surfacesDrawn.views(), ownView, distances.picture().texture());
+			if (!marksDrawn->problem().empty())
+				return refused(marksDrawn->problem());
+		}
+		if (const acm::Error error = target.resize(image))
+			return deviceRefused("the target's picture", error);
+
+		// Recorded without checking each call: the command buffer keeps the first error.
+		if (marksDrawn)
+		{
+			beginDrawing(cmd, distances, scene.background);
+			surfacesDrawn.record(cmd, surfaces.pipeline(Target::Kind::Distance), ownView);
+			cmd.endRendering();
+		}
+		if (remapped)
+			remapped->record(cmd, remap, surfacesDrawn, surfaces.pipeline(Target::Kind::Light), scene.background, target.samples());
+		beginDrawing(cmd, target, scene.background);
+		if (remapped)
+			remapped->resolve(cmd, remap, kind, target.samples());
+		else
+			surfacesDrawn.record(cmd, surfaces.pipeline(kind), ownView);
+		if (marksDrawn)
+			marksDrawn->record(cmd, marks, kind);
+		cmd.endRendering();
+		if (const acm::Error error = cmd.error())
+			return deviceRefused("the drawing", error);
+		return {Result::Status::Drawn};
 	}
 
-	RenderResult Renderer::render(const Scene& scene, const Camera& camera, Target::Kind kind)
+	Result Renderer::render(acm::CommandBuffer& cmd, Target& target, const Scene& scene, const Camera& camera, const Draw& draw)
 	{
-		if (!valid())
-			return {{}, m ? m->problems : std::vector<std::string>{"the renderer was moved from"}};
-		// Its ray table first, if it has one, so a refused one allocates no target.
-		std::vector<std::string> problems = prepare(camera);
-		if (!problems.empty())
-			return {{}, std::move(problems)};
+		if (!m)
+			return refused("the renderer was moved from");
+		return m->record(cmd, target, scene, camera, draw, false);
+	}
 
-		acm::Device& device = *m->device;
-		const camera::ImageGeometry size = camera.image();
-		if (!m->rendered || m->rendered->kind() != kind || !(m->rendered->size() == size))
-		{
-			m->rendered.reset();
-			auto target = std::make_shared<Target>(device, kind, size);
-			if (!target->valid())
-				return {{}, target->problems()};
-			m->rendered = std::move(target);
-		}
-
+	Result Renderer::render(Target& target, const Scene& scene, const Camera& camera, const Draw& draw)
+	{
+		if (!m)
+			return refused("the renderer was moved from");
+		if (!m->problem.empty())
+			return refused(m->problem);
 		acm::CommandBuffer cmd = m->pool.allocate();
-		if (!cmd.valid())
-			return {{}, {"the device refused a command buffer: " + cmd.error().message()}};
-		if (const acm::Error error = cmd.begin())
-			return {{}, {"the device refused a command buffer: " + error.message()}};
-		problems = record(cmd, m->rendered, scene, camera);
+		if (const acm::Error error = cmd.valid() ? cmd.begin() : cmd.error())
+			return deviceRefused("a command buffer", error);
+		Result result = m->record(cmd, target, scene, camera, draw, true);
 		const acm::Error ended = cmd.end();
-		if (!problems.empty())
-			return {{}, std::move(problems)};
+		if (!result.drawn())
+			return result;
 		if (ended)
-			return {{}, {"the device refused the drawing: " + ended.message()}};
-		if (const acm::Error error = device.submitSync(cmd))
-			return {{}, {"the device failed the drawing: " + error.message()}};
-
-		image::Image picture = m->rendered->read();
-		if (!picture.valid())
-			return {{}, {"the picture could not be read back"}};
-		return {std::move(picture), {}};
+			return deviceRefused("the drawing", ended);
+		if (const acm::Error error = m->device->submitSync(cmd))
+			return refused("the device failed the drawing: " + error.message());
+		return result;
 	}
 } // namespace lain::render

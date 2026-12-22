@@ -16,7 +16,7 @@
 namespace lain::render::detail
 {
 	// Light is float, so a picture read back is the light the shaders computed, unquantised; a
-	// capture's intermediate image is stored so too. Distance is one float, the distance itself. Display
+	// remap's intermediate image is stored so too. Distance is one float, the distance itself. Display
 	// is what ImGui composes: sRGB-encoded values in UNORM, so the shaders write lain's curve themselves.
 	inline acm::Format formatOf(Target::Kind kind)
 	{

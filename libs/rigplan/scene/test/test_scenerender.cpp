@@ -3,6 +3,8 @@
 
 #include <lain/render/renderer.h>
 #include <lain/render/testing/gpu.h>
+#include <lain/render/testing/rendered.h>
+#include <lain/render/testing/testscene.h>
 #include <lain/rigplan/scene.h>
 
 #include <catch2/catch_approx.hpp>
@@ -15,8 +17,8 @@ using namespace lain::rigplan;
 
 TEST_CASE("a camera at rest in a room sees its north wall ahead and its floor below", "[rigplan][scene][gpu]")
 {
-	render::Renderer renderer(render::testing::device());
-	REQUIRE(renderer.problems().empty());
+	acm::Device& device = render::testing::device();
+	render::Renderer renderer(device);
 
 	// An 8 m room with no ceiling: a red north wall, a green floor, and a bulb where the camera stands.
 	RigPlan plan;
@@ -50,12 +52,12 @@ TEST_CASE("a camera at rest in a room sees its north wall ahead and its floor be
 	REQUIRE(scene.problems.empty());
 
 	// A camera at rest on the same hook, as a rig plan places one: looking north, image down along -Z.
-	const render::Camera view(mountFromPlacement({0.0, 0.0, 1.5}, {}), render::Pinhole{{64, 64}, {32.0, 32.0, 31.5, 31.5}}); // 90 degrees across
-	const render::RenderResult drawn = renderer.render(scene.scene(), view);
-	REQUIRE(drawn.problems.empty());
+	render::Camera view = render::testing::pinhole(64, 64, 32.0, 31.5, 31.5); // 90 degrees across
+	view.worldFromCamera = mountFromPlacement({0.0, 0.0, 1.5}, {});
+	const image::Image drawn = render::testing::rendered(device, renderer, scene.scene(), view);
 	auto at = [&](int x, int y)
 	{
-		const float* p = reinterpret_cast<const float*>(drawn.image.data()) + 4 * (y * 64 + x);
+		const float* p = reinterpret_cast<const float*>(drawn.data()) + 4 * (y * 64 + x);
 		return std::array<float, 4>{p[0], p[1], p[2], p[3]};
 	};
 
@@ -72,8 +74,8 @@ TEST_CASE("a camera at rest in a room sees its north wall ahead and its floor be
 
 TEST_CASE("a pole hides what is behind it", "[rigplan][scene][gpu]")
 {
-	render::Renderer renderer(render::testing::device());
-	REQUIRE(renderer.problems().empty());
+	acm::Device& device = render::testing::device();
+	render::Renderer renderer(device);
 
 	// A red wall 4 m north of a bulb, and a pole 20 cm across standing 2 m north of it, between them.
 	RigPlan plan;
@@ -108,12 +110,12 @@ TEST_CASE("a pole hides what is behind it", "[rigplan][scene][gpu]")
 	REQUIRE(scene.problems.empty());
 
 	// Pixel (32, 32) looks straight along the axis.
-	const render::Camera view(mountFromPlacement({0.0, 0.0, 1.5}, {}), render::Pinhole{{64, 64}, {32.0, 32.0, 32.0, 32.0}});
-	const render::RenderResult drawn = renderer.render(scene.scene(), view);
-	REQUIRE(drawn.problems.empty());
+	render::Camera view = render::testing::pinhole(64, 64, 32.0, 32.0, 32.0);
+	view.worldFromCamera = mountFromPlacement({0.0, 0.0, 1.5}, {});
+	const image::Image drawn = render::testing::rendered(device, renderer, scene.scene(), view);
 	auto at = [&](int x, int y)
 	{
-		const float* p = reinterpret_cast<const float*>(drawn.image.data()) + 4 * (y * 64 + x);
+		const float* p = reinterpret_cast<const float*>(drawn.data()) + 4 * (y * 64 + x);
 		return std::array<float, 4>{p[0], p[1], p[2], p[3]};
 	};
 

@@ -56,12 +56,12 @@ TEST_CASE("a point under ImGuizmo's matrices lands on the pixel lain's projectio
 		orbit.pitchDegrees = 28;
 		const lain::render::Camera view = rigplan::viewOf(orbit, image);
 		const rigplan::GizmoMatrices matrices = rigplan::gizmoMatrices(view);
-		const lain::camera::Intrinsics& k = std::get<lain::render::Pinhole>(view.lens()).intrinsics;
+		const lain::camera::Intrinsics& k = view.model.intrinsics();
 		const ImVec2 rectPosition{37.0f, 52.0f};
 		const ImVec2 rectSize{float(image.width) / 2.0f, float(image.height) / 2.0f};
 		for (const math::Vec3d point : {math::Vec3d{0.3, -0.4, 1.1}, math::Vec3d{2.0, 1.0, 0.0}, math::Vec3d{-1.5, 2.5, 2.4}, math::Vec3d{1.0, -2.0, 0.5}})
 		{
-			const math::Vec3d c = view.worldFromCamera().inverse().apply(point);
+			const math::Vec3d c = view.worldFromCamera.inverse().apply(point);
 			const double u = k.fx * c.x / c.z + k.cx;
 			const double v = k.fy * c.y / c.z + k.cy;
 			const ImVec2 mouse{rectPosition.x + float((u + 0.5) / double(image.width)) * rectSize.x,

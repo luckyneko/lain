@@ -103,7 +103,6 @@ namespace lain::rigplan
 	std::vector<bool> seenBy(const VisibilityGrid& grid, const VisibilityCamera& camera, const DistanceCube& distances)
 	{
 		std::vector<bool> seen(grid.cells(), false);
-		const render::DepthRange range;
 		const double grazing = std::cos(kGrazingDegrees * kPi / 180);
 		const math::RigidTransformd cameraFromPlan = camera.planFromCamera.inverse();
 		const math::Vec3d eye = camera.planFromCamera.translation();
@@ -113,7 +112,7 @@ namespace lain::rigplan
 			{
 				const math::Vec3d toCell = grid.centre(column, row) - eye;
 				const double r = math::length(toCell);
-				if (!(r >= range.nearPlane && r <= range.farPlane))
+				if (!(r >= DistanceCube::kNearest && r <= DistanceCube::kFarthest))
 					continue;
 				const double cosine = std::abs(toCell.z) / r; // the plane's normal is the plan's +Z
 				if (cosine < grazing)

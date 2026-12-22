@@ -1,40 +1,45 @@
-// Integration: capture renders (ADR-0028) drawn on a real device and read back, each judged against
-// what lain's own camera geometry and the shading model say the picture must be: the ray table's
-// own sub-sample rays cast on the CPU, never stored pixels; it looks inside a table through what the
-// table shows of itself, built here from the model and settings the renderer builds its own from. And
-// how a renderer builds a model's table: once a model and settings, waited for or not. SKIPs where the
-// machine has no device.
+// Integration: scenes drawn through a camera model's ray table (ADR-0028) on a real device and read back,
+// each judged against what lain's own camera geometry and the shading model say the picture must be: the
+// ray table's own sub-sample rays cast on the CPU, never stored pixels; it looks inside a table through
+// what the table shows of itself, built here from the model the renderer builds its own from. And how a
+// renderer builds a model's table: once while the model stays, waited for or not. SKIPs where the machine
+// has no device.
 
-#include "assets.h"
+#include "modelrays.h"
 #include "raytable.h"
 
 #include <lain/image/transfercurve.h>
 #include <lain/render/renderer.h>
 #include <lain/render/testing/gpu.h>
+#include <lain/render/testing/rendered.h>
 #include <lain/render/testing/testcameras.h>
 #include <lain/render/testing/testscene.h>
+#include <lain/testing/threadpool.h>
 
+#include <archimedes/acmCommandPool.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <future>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using namespace lain;
 using namespace lain::render;
 
-#define REQUIRE_RENDERER(name)                \
-	acm::Device* device = &testing::device(); \
-	Renderer name(*device);                   \
-	REQUIRE(name.problems().empty())
+#define DEVICE_AND_RENDERER(name)                     \
+	acm::Device* device = &render::testing::device(); \
+	Renderer name(*device)
 
 static camera::CameraModel modelOf(const camera::CameraModelParameters& parameters)
 {
@@ -43,35 +48,52 @@ static camera::CameraModel modelOf(const camera::CameraModelParameters& paramete
 	return *result.model;
 }
 
-// A model as a capture draws through it, and its ray table as it shows what is inside it: the renderer
-// builds its own from the same model and settings, so a capture's rays are this table's.
-struct Table
-{
-	ModelLens lens;
-	std::shared_ptr<const detail::RayTable> rays;
+// A camera model and its ray table as it shows what is inside it: the renderer builds its own from the
+// same model, so its rays are this table's.
+using Table = std::shared_ptr<const detail::RayTable>;
 
-	const detail::RayTable* operator->() const { return rays.get(); }
-};
-
-static Table tableOf(const camera::CameraModel& model, const CaptureSettings& settings = {})
+static Table tableOf(const camera::CameraModel& model)
 {
-	detail::RayTableResult result = detail::RayTable::build(model, settings);
-	for (const std::string& problem : result.problems)
-		UNSCOPED_INFO(problem);
+	detail::RayTableResult result = detail::RayTable::build(model);
+	UNSCOPED_INFO(result.problem);
 	REQUIRE(result.table);
-	return Table{ModelLens(std::make_shared<const camera::CameraModel>(model), settings), std::move(result.table)};
+	return std::move(result.table);
 }
 
-// `scene` as `table`'s camera records it from `worldFromCamera`, as deep as `depth`.
-static image::Image capture(Renderer& renderer, const Scene& scene, const Table& table, const math::RigidTransformd& worldFromCamera = {},
-							const DepthRange& depth = {})
+// Keeps the pool's one worker busy until let go, so what is handed to the pool meanwhile has not begun: a
+// ray table asked for then is still being built however fast the machine is.
+class HeldWorker
 {
-	RenderResult captured = renderer.render(scene, Camera(worldFromCamera, table.lens, depth));
-	for (const std::string& problem : captured.problems)
-		UNSCOPED_INFO(problem);
-	REQUIRE(captured.problems.empty());
-	REQUIRE(captured.image.valid());
-	return std::move(captured.image);
+public:
+	HeldWorker()
+		: m_held(task::async([this]()
+							 {
+								 m_begun.set_value();
+								 m_release.get_future().wait(); }))
+	{
+		m_begun.get_future().wait();
+	}
+	HeldWorker(const HeldWorker&) = delete;
+	HeldWorker& operator=(const HeldWorker&) = delete;
+	~HeldWorker()
+	{
+		m_release.set_value();
+		task::waitAll(m_held);
+	}
+
+private:
+	std::promise<void> m_begun;
+	std::promise<void> m_release;
+	task::Handle<void> m_held; // last: it uses the two above
+};
+
+static constexpr int kSamples = 4; // rays a side per pixel, a target's own default
+
+// `scene` as `table`'s camera records it from `worldFromCamera`, `samples` rays a side per pixel.
+static image::Image capture(acm::Device& device, Renderer& renderer, const Scene& scene, const Table& table, const math::RigidTransformd& worldFromCamera = {},
+							int samples = kSamples)
+{
+	return render::testing::rendered(device, renderer, scene, Camera{table->model(), worldFromCamera}, Target::Kind::Light, std::uint32_t(samples));
 }
 
 // `square` (testscene.h's square(), two metres across) placed by columns, matte white: its X across `b`,
@@ -102,7 +124,7 @@ struct Lighting
 
 	void into(Scene& scene) const
 	{
-		scene.lights.push_back(Light(light, {1.0f, 1.0f, 1.0f}, radiance));
+		scene.lights.push_back(Light{light, {1.0f, 1.0f, 1.0f}, radiance});
 		scene.ambient = image::ColorRGBf{float(ambient), float(ambient), float(ambient)};
 	}
 };
@@ -111,7 +133,7 @@ struct Lighting
 static Scene litPlane(const Lighting& lighting, double depth = 2)
 {
 	Scene scene;
-	scene.instances.push_back(placed(testing::square(), {0.0, 0.0, depth}, {100.0, 0.0, 0.0}, {0.0, 100.0, 0.0}, {0.0, 0.0, 1.0}));
+	scene.instances.push_back(placed(render::testing::square(), {0.0, 0.0, depth}, {100.0, 0.0, 0.0}, {0.0, 100.0, 0.0}, {0.0, 0.0, 1.0}));
 	lighting.into(scene);
 	return scene;
 }
@@ -120,7 +142,7 @@ static Scene litPlane(const Lighting& lighting, double depth = 2)
 static Scene boxRoom(const Lighting& lighting, double half, const math::Mat3d& turn)
 {
 	Scene scene;
-	const std::shared_ptr<const mesh::Mesh> square = testing::square();
+	const std::shared_ptr<const mesh::Mesh> square = render::testing::square();
 	for (int axis = 0; axis < 3; ++axis)
 	{
 		for (double sign : {-1.0, 1.0})
@@ -144,9 +166,9 @@ struct Expected
 	std::vector<int> surface; // the surface the pixel's rays met, or -1 when they met more than one
 };
 
-static Expected expect(const Table& table, const std::function<std::pair<double, int>(const math::Vec3d&)>& ray)
+static Expected expect(const Table& table, const std::function<std::pair<double, int>(const math::Vec3d&)>& ray, int s = kSamples)
 {
-	const int w = int(table->model().image().width), h = int(table->model().image().height), s = int(table->settings().samples);
+	const int w = int(table->model().image().width), h = int(table->model().image().height);
 	Expected expected{std::vector<double>(std::size_t(w) * h, 0.0), std::vector<int>(std::size_t(w) * h, -1)};
 	for (int y = 0; y < h; ++y)
 	{
@@ -196,52 +218,70 @@ static double worstRelative(const image::Image& picture, const Expected& expecte
 			if (nearCrease)
 				continue;
 			const double want = expected.value[std::size_t(y) * w + x];
-			worst = std::max(worst, std::abs(testing::pixel(picture, x, y).r - want) / want);
+			worst = std::max(worst, std::abs(render::testing::pixel(picture, x, y).r - want) / want);
 		}
 	}
 	return worst;
 }
 
-TEST_CASE("a capture through a pinhole at one ray a pixel is what the pinhole renders", "[render][capture][gpu]")
+// What a ray from the middle of boxRoom(lighting, half, turn) sees, and which wall it met.
+static std::function<std::pair<double, int>(const math::Vec3d&)> roomRay(const Lighting& lighting, double half, const math::Mat3d& turn)
+{
+	return [=](const math::Vec3d& d)
+	{
+		const math::Vec3d inBox = math::transpose(turn) * d;
+		int axis = 0;
+		for (int a = 1; a < 3; ++a)
+		{
+			if (std::abs(inBox[a]) > std::abs(inBox[axis]))
+				axis = a;
+		}
+		math::Vec3d normal{0.0};
+		normal[axis] = inBox[axis] > 0 ? -1 : 1;
+		const math::Vec3d hit = d * (half / std::abs(inBox[axis]));
+		return std::pair{lighting.at(hit, turn * normal), 2 * axis + (inBox[axis] > 0)};
+	};
+}
+
+TEST_CASE("an undistorted camera of many samples a pixel is the mean of one drawn that much finer", "[render][capture][gpu]")
 {
 	// The remap's texel convention, bilinear weights and front face, held against the renderer's own
-	// pinhole: where the picture is smooth they must agree, a half texel's slip apart showing as the
-	// light's gradient.
-	REQUIRE_RENDERER(renderer);
-	const camera::CameraModel model = modelOf(testing::strongCamera(0, 0.25));
-	CaptureSettings settings;
-	settings.samples = 1;
-	const Table table = tableOf(model, settings);
+	// rasterising: where the picture is smooth a pixel of 4 x 4 rays is the mean of the 4 x 4 pixels that a
+	// camera four times as fine sees there, a half texel's slip apart showing as the light's gradient.
+	DEVICE_AND_RENDERER(renderer);
+	const camera::CameraModel model = modelOf(render::testing::strongCamera(0, 0.25));
 	const Scene scene = litPlane(Lighting{});
-	const image::Image captured = capture(renderer, scene, table);
-
-	const RenderResult rendered = renderer.render(scene, Camera(math::RigidTransformd{}, Pinhole{model.image(), model.intrinsics()}));
-	REQUIRE(rendered.problems.empty());
+	const image::Image captured = capture(*device, renderer, scene, tableOf(model));
+	const image::Image finer =
+		render::testing::rendered(*device, renderer, scene, Camera{*camera::scaled(model, {model.image().width * kSamples, model.image().height * kSamples}).model});
 
 	double worst = 0;
 	for (int y = 0; y < captured.height(); ++y)
 	{
 		for (int x = 0; x < captured.width(); ++x)
 		{
-			const double want = testing::pixel(rendered.image, x, y).r;
-			worst = std::max(worst, std::abs(testing::pixel(captured, x, y).r - want) / want);
+			double want = 0;
+			for (int j = 0; j < kSamples; ++j)
+			{
+				for (int k = 0; k < kSamples; ++k)
+					want += render::testing::pixel(finer, kSamples * x + k, kSamples * y + j).r / double(kSamples * kSamples);
+			}
+			worst = std::max(worst, std::abs(render::testing::pixel(captured, x, y).r - want) / want);
 		}
 	}
-	// Measured: 9.8e-5 and 1.1e-4 on the two devices, the bilinear blend of a curved light between
-	// texels half a pixel apart.
 	INFO("worst relative difference: " << worst);
 	CHECK(worst < 3e-4);
 }
 
 TEST_CASE("a lit plane through every model is the shading where each of its rays meets it", "[render][capture][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 	const Lighting lighting;
 	const Scene scene = litPlane(lighting);
-	for (int i = 0; i < testing::kStrongModelCount; ++i)
+	for (int i = 0; i < render::testing::kStrongModelCount; ++i)
 	{
-		const Table table = tableOf(modelOf(testing::strongCamera(i, 0.25)));
-		const image::Image captured = capture(renderer, scene, table);
+		const Table table = tableOf(modelOf(render::testing::strongCamera(i, 0.25)));
+		const image::Image captured = capture(*device, renderer, scene, table);
 		const Expected expected = expect(table,
 										 [&](const math::Vec3d& d)
 										 { return std::pair{lighting.at(d * (2 / d.z), {0.0, 0.0, -1.0}), 0}; });
@@ -253,7 +293,7 @@ TEST_CASE("a lit plane through every model is the shading where each of its rays
 		for (int y = 0; y < captured.height(); ++y)
 		{
 			for (int x = 0; x < captured.width(); ++x)
-				uncovered += testing::pixel(captured, x, y).a != 1.0f;
+				uncovered += render::testing::pixel(captured, x, y).a != 1.0f;
 		}
 		CHECK(uncovered == 0); // every ray met the plane, so every pixel is covered exactly
 	}
@@ -263,36 +303,19 @@ TEST_CASE("a fisheye in a lit room shows no seam where the intermediate image's 
 {
 	// The room is turned against the camera, so its creases cross the cube's seams rather than lying
 	// on them: every seam runs through the middle of a wall, where the picture must be smooth.
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 	const Lighting lighting{{0.3, -0.2, 0.1}, 3.0, 0.05};
 	const math::Mat3d turn = math::mat3_cast(math::angleAxis(0.35, math::Vec3d{0, 1, 0}) * math::angleAxis(0.2, math::Vec3d{1, 0, 0}));
 	const double half = 2;
 	const Scene scene = boxRoom(lighting, half, turn);
-	for (std::uint32_t side : {std::uint32_t{4096}, std::uint32_t{64}})
 	{
-		CaptureSettings settings;
-		settings.maxTileSide = side;
-		const Table table = tableOf(modelOf(testing::strongCamera(5, 0.25)), settings);
+		const Table table = tableOf(modelOf(render::testing::strongCamera(5, 0.25)));
 		REQUIRE(table->cube());
-		const image::Image captured = capture(renderer, scene, table);
-		const Expected expected = expect(table,
-										 [&](const math::Vec3d& d)
-										 {
-											 const math::Vec3d inBox = math::transpose(turn) * d;
-											 int axis = 0;
-											 for (int a = 1; a < 3; ++a)
-											 {
-												 if (std::abs(inBox[a]) > std::abs(inBox[axis]))
-													 axis = a;
-											 }
-											 math::Vec3d normal{0.0};
-											 normal[axis] = inBox[axis] > 0 ? -1 : 1;
-											 const math::Vec3d hit = d * (half / std::abs(inBox[axis]));
-											 return std::pair{lighting.at(hit, turn * normal), 2 * axis + (inBox[axis] > 0)};
-										 });
+		const image::Image captured = capture(*device, renderer, scene, table);
+		const Expected expected = expect(table, roomRay(lighting, half, turn));
 		const double worst = worstRelative(captured, expected);
-		// Measured: 3.1e-5 to 3.6e-5, the same whether its five faces are five tiles or 102.
-		INFO("tiles at most " << side << " a side (" << table->tiles().size() << "): worst relative difference " << worst);
+		// Measured: 3.1e-5 to 3.6e-5.
+		INFO("worst relative difference " << worst);
 		CHECK(worst < 2e-4);
 	}
 }
@@ -302,14 +325,16 @@ TEST_CASE("a capture draws everything farther than its near plane, at any angle 
 	// A room nearer than the near plane in the middle of each wall and farther toward its corners. A face
 	// measures depth along its own axis, so what lies 54 degrees off it is only 0.58 of its distance
 	// deep there: drawn with the capture's near plane unscaled, it would be cut away.
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 	const Lighting lighting{{0.1, 0.1, 0.1}, 1.0, 0.5};
 	const math::Mat3d turn = math::mat3_cast(math::angleAxis(0.35, math::Vec3d{0, 1, 0}));
 	const double half = 0.9;
-	const Table table = tableOf(modelOf(testing::strongCamera(5, 0.25)));
-	const image::Image captured = capture(renderer, boxRoom(lighting, half, turn), table, math::RigidTransformd{}, DepthRange{1.0, 100});
+	const Table table = tableOf(modelOf(render::testing::strongCamera(5, 0.25)));
+	Camera camera{table->model()};
+	camera.nearPlane = 1;
+	const image::Image captured = render::testing::rendered(*device, renderer, boxRoom(lighting, half, turn), camera, Target::Kind::Light, kSamples);
 
-	const int w = captured.width(), h = captured.height(), s = int(table->settings().samples);
+	const int w = captured.width(), h = captured.height(), s = kSamples;
 	std::size_t far = 0, missing = 0;
 	for (int y = 0; y < h; ++y)
 	{
@@ -327,7 +352,7 @@ TEST_CASE("a capture draws everything farther than its near plane, at any angle 
 			if (nearest < 1.05)
 				continue;
 			++far;
-			missing += testing::pixel(captured, x, y).a != 1.0f;
+			missing += render::testing::pixel(captured, x, y).a != 1.0f;
 		}
 	}
 	INFO(far << " pixels see only walls farther than 1.05 m");
@@ -341,16 +366,16 @@ TEST_CASE("a square's coverage is exact wherever its edges are more than a texel
 	// rays are all on it or all off it, and its light and coverage are exactly the surface's or exactly
 	// the background's. At its edges the face pass's single sample a texel places the edge to half a
 	// texel, which is measured.
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 	Scene scene;
-	scene.instances.push_back(placed(testing::square(), {0.1, -0.05, 2.0}, {0.5, 0.0, 0.0}, {0.0, 0.5, 0.0}, {0.0, 0.0, 1.0}));
+	scene.instances.push_back(placed(render::testing::square(), {0.1, -0.05, 2.0}, {0.5, 0.0, 0.0}, {0.0, 0.5, 0.0}, {0.0, 0.0, 1.0}));
 	scene.ambient = image::ColorRGBf{1.0f, 1.0f, 1.0f};
 	scene.background = image::ColorRGBf{0.25f, 0.5f, 0.75f};
-	for (int i = 0; i < testing::kStrongModelCount - 1; ++i) // the front-face cameras: the square is one convex shape on it
+	for (int i = 0; i < render::testing::kStrongModelCount - 1; ++i) // the front-face cameras: the square is one convex shape on it
 	{
-		const Table table = tableOf(modelOf(testing::strongCamera(i, 0.25)));
+		const Table table = tableOf(modelOf(render::testing::strongCamera(i, 0.25)));
 		REQUIRE_FALSE(table->cube());
-		const image::Image captured = capture(renderer, scene, table);
+		const image::Image captured = capture(*device, renderer, scene, table);
 
 		// The square's corners on the face, where its edges are straight.
 		std::array<math::Vec2d, 4> corner;
@@ -370,7 +395,7 @@ TEST_CASE("a square's coverage is exact wherever its edges are more than a texel
 			return least;
 		};
 
-		const int w = captured.width(), h = captured.height(), s = int(table->settings().samples);
+		const int w = captured.width(), h = captured.height(), s = kSamples;
 		std::size_t clear = 0, wrong = 0, edges = 0;
 		double worstEdge = 0;
 		for (int y = 0; y < h; ++y)
@@ -387,7 +412,7 @@ TEST_CASE("a square's coverage is exact wherever its edges are more than a texel
 						coverage += depth > 0 ? 1.0 / (s * s) : 0.0;
 					}
 				}
-				const image::ColorRGBAf p = testing::pixel(captured, x, y);
+				const image::ColorRGBAf p = render::testing::pixel(captured, x, y);
 				if (least > 2)
 				{
 					++clear;
@@ -412,164 +437,183 @@ TEST_CASE("a square's coverage is exact wherever its edges are more than a texel
 	}
 }
 
-TEST_CASE("a capture tiled finely is the capture tiled coarsely", "[render][capture][gpu]")
+TEST_CASE("a picture whose intermediate image takes many tiles shows no seam between them", "[render][capture][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	// Four times the resolution, so its one face is wider than a tile both ways. One ray a pixel, which the
+	// tiles' seams run between whatever the samples.
+	DEVICE_AND_RENDERER(renderer);
+	const Lighting lighting;
+	const Table table = tableOf(modelOf(render::testing::strongCamera(1, 4)));
+	REQUIRE_FALSE(table->cube());
+	REQUIRE(table->tiles().size() >= 4);
+	const image::Image captured = capture(*device, renderer, litPlane(lighting), table, {}, 1);
+	const Expected expected = expect(table, [&](const math::Vec3d& d)
+									 { return std::pair{lighting.at(d * (2 / d.z), {0.0, 0.0, -1.0}), 0}; }, 1);
+	const double worst = worstRelative(captured, expected);
+	INFO(table->tiles().size() << " tiles, worst relative difference " << worst);
+	CHECK(worst < 3e-4);
+}
+
+TEST_CASE("a cube-faced picture whose faces take several tiles shows no seam between them", "[render][capture][gpu]")
+{
+	// A fisheye strip, so wide that its front face takes more than one tile across, and low, so there is
+	// little of it to draw: its picture crosses seams between tiles and between faces.
+	DEVICE_AND_RENDERER(renderer);
+	camera::CameraModelParameters p = render::testing::strongCamera(5);
+	p.image = {2560, 240};
+	p.intrinsics = {1040, 1050, 1290.25, 116.75};
+	const Table table = tableOf(modelOf(p));
+	REQUIRE(table->cube());
+	std::array<int, 6> tilesOf{};
+	for (const detail::RayTable::Tile& tile : table->tiles())
+		++tilesOf[tile.face];
+	REQUIRE(*std::max_element(tilesOf.begin(), tilesOf.end()) >= 2);
+	const Lighting lighting{{0.3, -0.2, 0.1}, 3.0, 0.05};
+	const math::Mat3d turn = math::mat3_cast(math::angleAxis(0.35, math::Vec3d{0, 1, 0}) * math::angleAxis(0.2, math::Vec3d{1, 0, 0}));
+	const image::Image captured = capture(*device, renderer, boxRoom(lighting, 2, turn), table, {}, 1);
+	const double worst = worstRelative(captured, expect(table, roomRay(lighting, 2, turn), 1));
+	INFO(table->tiles().size() << " tiles, worst relative difference " << worst);
+	CHECK(worst < 3e-4);
+}
+
+TEST_CASE("a distortion of no strength, through a ray table, is the camera drawn directly", "[render][capture][gpu]")
+{
+	// One ray a pixel: the remap's own picture, with no averaging to hide where each ray lands.
+	DEVICE_AND_RENDERER(renderer);
 	const Scene scene = litPlane(Lighting{});
-	for (int i : {1, 5})
+	camera::CameraModelParameters p = render::testing::strongCamera(0, 0.5);
+	const image::Image direct = render::testing::rendered(*device, renderer, scene, Camera{modelOf(p)});
+	p.distortion = camera::BrownConrady5{};
+	const image::Image remapped = render::testing::rendered(*device, renderer, scene, Camera{modelOf(p)});
+	REQUIRE(remapped.byteSize() == direct.byteSize());
+	double worst = 0;
+	bool covered = true;
+	for (int y = 0; y < direct.height(); ++y)
 	{
-		const camera::CameraModel model = modelOf(testing::strongCamera(i, 0.25));
-		CaptureSettings fine;
-		fine.maxTileSide = 64;
-		const Table coarseTable = tableOf(model);
-		const Table fineTable = tableOf(model, fine);
-		REQUIRE(fineTable->tiles().size() > coarseTable->tiles().size());
-		const image::Image coarse = capture(renderer, scene, coarseTable);
-		const image::Image tiled = capture(renderer, scene, fineTable);
-		double worst = 0;
-		for (int y = 0; y < coarse.height(); ++y)
+		for (int x = 0; x < direct.width(); ++x)
 		{
-			for (int x = 0; x < coarse.width(); ++x)
-			{
-				const double a = testing::pixel(coarse, x, y).r, b = testing::pixel(tiled, x, y).r;
-				worst = std::max(worst, std::abs(a - b) / a);
-			}
+			const image::ColorRGBAf want = render::testing::pixel(direct, x, y), got = render::testing::pixel(remapped, x, y);
+			worst = std::max(worst, std::abs(double(got.r) - want.r) / want.r);
+			covered = covered && got.a == 1.0f && want.a == 1.0f;
 		}
-		// Measured: 1.4e-5 to 4.8e-5. Each tile draws the plane's two triangles, 200 m across, through
-		// its own clip mapping, so the float interpolation of where a texel lands differs a little.
-		INFO(camera::displayName(model.distortion()) << ": " << fineTable->tiles().size() << " tiles against "
-													 << coarseTable->tiles().size() << ", worst relative difference " << worst);
-		CHECK(worst < 1e-4);
 	}
+	INFO("worst relative difference: " << worst);
+	CHECK(worst < 3e-4);
+	CHECK(covered);
 }
 
-TEST_CASE("a capture's tiles are no larger than its device draws, whatever its settings allow", "[render][capture][gpu]")
+TEST_CASE("a renderer drawing through one model after another keeps one ray table on the device", "[render][capture][gpu]")
 {
-	acm::Device& device = testing::device();
-	detail::AssetCache cache(device);
-	const std::uint32_t most = cache.maxTileSide();
-	const acm::DeviceLimits& limits = device.deviceInfo().limits;
-	INFO("a tile at most " << most << " a side on " << device.deviceInfo().name);
-	CHECK(most >= 4096);
-	CHECK(most <= limits.maxImageDimension2D);
-	CHECK(most <= std::min(limits.maxFramebufferWidth, limits.maxFramebufferHeight));
-	CHECK(most <= std::min(limits.maxViewportDimensions[0], limits.maxViewportDimensions[1]));
-
-	// A small pinhole, oversampled until its one face is twice as wide as the device draws, its settings
-	// allowing a tile four times as wide: built as asked, it would be one tile the device cannot draw.
+	// Each model's corners take over half a block of the device's memory, so a second table beside the first
+	// would need another block, and blocks are never given back: the count is the most ever needed at once.
+	// The models differ by too little to change a tile, so nothing else is made anew.
+	DEVICE_AND_RENDERER(renderer);
 	camera::CameraModelParameters p;
-	p.image = {160, 120};
-	p.intrinsics = {150.0, 150.0, 79.5, 59.5};
-	p.distortion = camera::NoDistortion{};
-	CaptureSettings settings;
-	settings.oversampling = 2.0 * most / 160;
-	settings.maxTileSide = 4 * most;
-	REQUIRE(tableOf(modelOf(p), settings)->tiles().size() == 1);
-
-	const ModelLens lens(std::make_shared<const camera::CameraModel>(modelOf(p)), settings);
-	const detail::AssetCache::DeviceRayTableResult uploaded = cache.upload(lens);
-	for (const std::string& problem : uploaded.problems)
-		UNSCOPED_INFO(problem);
-	REQUIRE(uploaded.table);
-	CHECK(uploaded.table->source->tiles().size() > 1);
-	CHECK(std::max(uploaded.table->largest.width, uploaded.table->largest.height) <= most);
-}
-
-TEST_CASE("a model's ray table is built once for every camera through it, and let go with it", "[render][capture][gpu]")
-{
-	REQUIRE_RENDERER(renderer);
-	const Scene scene = litPlane(Lighting{});
-	CHECK(renderer.ready(testing::pinhole(64, 48, 40, 31.5, 23.5))); // a pinhole always is
+	p.image = {1920, 1200};
+	p.intrinsics = {1500, 1510, 961.25, 598.75};
+	Target target(*device, Target::Kind::Light, 1);
+	std::size_t blocks = 0;
+	for (int i = 0; i < 3; ++i)
 	{
-		const auto model = std::make_shared<const camera::CameraModel>(modelOf(testing::strongCamera(5, 0.125)));
-		const Camera through(math::RigidTransformd{}, ModelLens(model));
-		const Camera turned(math::RigidTransformd{math::angleAxis(0.4, math::Vec3d{0.0, 1.0, 0.0}), {0.0, 0.0, 0.5}}, ModelLens(model));
-
-		// Ready once prepared, for every camera through the model.
-		CHECK(renderer.prepare(through).empty());
-		CHECK(renderer.ready(through));
-		CHECK(renderer.ready(turned));
-
-		// Two cameras through one model, at one setting, draw from one device copy.
-		CHECK(renderer.render(scene, through).problems.empty());
-		CHECK(renderer.render(scene, turned).problems.empty());
-		CHECK(renderer.uploaded().rayTables == 1);
-
-		// Another setting is another table.
-		CaptureSettings fewer;
-		fewer.samples = 2;
-		CHECK(renderer.render(scene, Camera(math::RigidTransformd{}, ModelLens(model, fewer))).problems.empty());
-		CHECK(renderer.uploaded().rayTables == 2);
-		CHECK(renderer.held().rayTables == 2);
+		p.distortion = camera::BrownConrady5{-0.01 - 1e-12 * i, 0.0, 0.0, 0.0, 0.0};
+		const Result result = renderer.render(target, Scene{}, Camera{modelOf(p)});
+		INFO("model " << i << " " << result.reason);
+		REQUIRE(result.drawn());
+		if (i == 0)
+			blocks = device->memoryBlockCount();
+		CHECK(device->memoryBlockCount() == blocks);
 	}
-
-	// Nothing holds the model now, so its tables are let go when the next one is copied.
-	const auto other = std::make_shared<const camera::CameraModel>(modelOf(testing::strongCamera(0, 0.125)));
-	const RenderResult drawn = renderer.render(scene, Camera(math::RigidTransformd{}, ModelLens(other)));
-	for (const std::string& problem : drawn.problems)
-		UNSCOPED_INFO(problem);
-	CHECK(drawn.problems.empty());
-	CHECK(renderer.uploaded().rayTables == 3);
-	CHECK(renderer.held().rayTables == 1);
 }
 
-TEST_CASE("a model whose ray table is refused is ready, and says why each time it is drawn", "[render][capture][gpu]")
+TEST_CASE("a renderer holds one model's ray table, whoever made the model, until another is drawn through", "[render][capture][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
-	CaptureSettings exacting; // a tolerance no interpolation meets
-	exacting.interpolationTolerance = 1e-12;
-	const Camera refused(math::RigidTransformd{}, ModelLens(std::make_shared<const camera::CameraModel>(modelOf(testing::strongCamera(5, 0.125))), exacting));
-	CHECK(refused.problems().empty()); // the settings are drawable; the table is what is refused
+	acm::Device& device = render::testing::device();
+	detail::ModelRays rays(device);
+	const camera::CameraModel fisheye = modelOf(render::testing::strongCamera(5, 0.125));
+	std::string problem;
+	std::shared_ptr<const detail::DeviceRayTable> first = rays.of(fisheye, true, problem);
+	REQUIRE(first);
+	CHECK(rays.of(modelOf(render::testing::strongCamera(5, 0.125)), false, problem) == first); // made again, the same
 
-	const std::vector<std::string> why = renderer.prepare(refused);
-	for (const std::string& problem : why)
-		UNSCOPED_INFO(problem);
-	REQUIRE(why.size() == 1);
-	CHECK(why[0].find("interpolate") != std::string::npos);
-	CHECK(renderer.ready(refused));
-	CHECK(renderer.prepare(refused) == why);
-
-	const RenderResult drawn = renderer.render(litPlane(Lighting{}), refused);
-	CHECK_FALSE(drawn.image.valid());
-	CHECK(drawn.problems == why);
-	CHECK(renderer.uploaded().rayTables == 0);
-}
-
-TEST_CASE("a capture refuses a scene, depth range or pose it cannot draw", "[render][capture][gpu]")
-{
-	REQUIRE_RENDERER(renderer);
-	const Table table = tableOf(modelOf(testing::strongCamera(0, 0.125)));
-	const Scene scene = litPlane(Lighting{});
-
-	const math::RigidTransformd atRest;
-	CHECK(renderer.render(scene, Camera(atRest, table.lens)).problems.empty());
-	const auto refusal = [](const RenderResult& result)
+	// Asking for another model's lets it go before that one is built: nothing but this case holds it now.
+	lain::testing::ThreadPool pool(1);
+	const camera::CameraModel other = modelOf(render::testing::strongCamera(1, 0.125));
 	{
-		CHECK_FALSE(result.image.valid());
-		REQUIRE(result.problems.size() == 1);
-		return result.problems[0];
+		const HeldWorker held;
+		CHECK_FALSE(rays.of(other, false, problem));
+		CHECK(problem.empty());
+		CHECK(first.use_count() == 1);
+	}
+	CHECK(rays.of(other, true, problem));
+}
+
+TEST_CASE("a host with a frame to draw is told a camera's ray table is being built, and never waits", "[render][capture][gpu]")
+{
+	DEVICE_AND_RENDERER(renderer);
+	lain::testing::ThreadPool pool(1);
+	const Scene scene = litPlane(Lighting{});
+	const Camera camera{modelOf(render::testing::strongCamera(5, 0.5))};
+	Target target(*device, Target::Kind::Light, 1);
+	const auto frame = [&](const Camera& through)
+	{
+		Result result;
+		const acm::Error error = device->submitSync([&](acm::CommandBuffer& cmd)
+													{ result = renderer.render(cmd, target, scene, through); });
+		REQUIRE_FALSE(error);
+		INFO(result.reason);
+		REQUIRE(result.status != Result::Status::Refused);
+		return result.status;
 	};
-	Scene broken = scene;
-	broken.instances.push_back(Instance{nullptr, math::Mat4d{1.0}, {}});
-	CHECK(refusal(renderer.render(broken, Camera(atRest, table.lens))).find("mesh") != std::string::npos);
-	CHECK(refusal(renderer.render(scene, Camera(atRest, table.lens, DepthRange{0, 100}))).find("depth range") != std::string::npos);
-	const math::RigidTransformd lost{math::Quatd{1, 0, 0, 0}, math::Vec3d{std::nan(""), 0, 0}};
-	CHECK(refusal(renderer.render(scene, Camera(lost, table.lens))).find("pose") != std::string::npos);
+	{
+		const HeldWorker held; // so its build has not begun, whichever frame asks
+		CHECK(frame(camera) == Result::Status::Building);
+		CHECK(frame(camera) == Result::Status::Building);
+		CHECK_FALSE(target.picture().valid());
+	}
+	while (frame(camera) == Result::Status::Building)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	CHECK(target.picture().extent().width == 320);
+
+	// Built, it serves the camera wherever it moves; and a render that waits needs no second frame.
+	Camera moved = camera;
+	moved.worldFromCamera = math::RigidTransformd{math::angleAxis(0.4, math::Vec3d{0.0, 1.0, 0.0}), {0.0, 0.0, 0.5}};
+	CHECK(frame(moved) == Result::Status::Drawn);
+	CHECK(renderer.render(target, scene, Camera{modelOf(render::testing::strongCamera(1, 0.25))}).drawn());
+	const HeldWorker held;
+	CHECK(frame(camera) == Result::Status::Building); // the one it held was let go
+}
+
+TEST_CASE("a model whose ray table is refused says why each time it is drawn through", "[render][capture][gpu]")
+{
+	// Near its fold, as test_raytable.cpp has it: accepted as a camera, but misplaced by 0.017 px.
+	DEVICE_AND_RENDERER(renderer);
+	camera::CameraModelParameters p = render::testing::strongCamera(1);
+	p.intrinsics.fx = 534.5;
+	p.intrinsics.fy = 1.01 * 534.5;
+	p.distortion = camera::BrownConrady5{-0.25, 0.0, 0.0, 0.0, 0.0};
+	Target target(*device, Target::Kind::Light);
+	for (int i = 0; i < 2; ++i)
+	{
+		const Result result = renderer.render(target, litPlane(Lighting{}), Camera{modelOf(p)});
+		CHECK(result.status == Result::Status::Refused);
+		INFO(result.reason);
+		CHECK(result.reason.find("distorted") != std::string::npos);
+	}
+	// And the next camera is drawn.
+	CHECK(renderer.render(target, litPlane(Lighting{}), Camera{modelOf(render::testing::strongCamera(1, 0.125))}).drawn());
 }
 
 TEST_CASE("a capture into a display is the capture of light through lain's sRGB curve, opaque", "[render][capture][gpu]")
 {
 	// The resolve divides each pixel's sum on the device, into whatever the target holds: a display
 	// gets the same light encoded, as its pane shows it.
-	REQUIRE_RENDERER(renderer);
-	const Table table = tableOf(modelOf(testing::strongCamera(5, 0.25)));
+	DEVICE_AND_RENDERER(renderer);
+	const Table table = tableOf(modelOf(render::testing::strongCamera(5, 0.25)));
 	const Scene scene = boxRoom(Lighting{}, 3, math::Mat3d{1.0});
-	const Camera camera(math::RigidTransformd{}, table.lens);
-	const image::Image light = capture(renderer, scene, table);
-	const RenderResult shown = renderer.render(scene, camera, Target::Kind::Display);
-	REQUIRE(shown.problems.empty());
-	REQUIRE(shown.image.pixelFormat() == image::PixelFormat::RGBA8);
-	CHECK(shown.image.colorSpace() == image::ColorSpace::sRGB);
+	const image::Image light = capture(*device, renderer, scene, table);
+	const image::Image shown = render::testing::rendered(*device, renderer, scene, Camera{table->model()}, Target::Kind::Display, kSamples);
+	REQUIRE(shown.pixelFormat() == image::PixelFormat::RGBA8);
+	CHECK(shown.colorSpace() == image::ColorSpace::sRGB);
 
 	const image::TransferCurve srgb = image::transferCurve(image::ColorSpace::sRGB);
 	int worst = 0;
@@ -578,8 +622,8 @@ TEST_CASE("a capture into a display is the capture of light through lain's sRGB 
 	{
 		for (int x = 0; x < light.width(); ++x)
 		{
-			const image::ColorRGBAf linear = testing::pixel(light, x, y);
-			const std::uint8_t* code = shown.image.data() + 4 * (std::size_t(y) * shown.image.width() + x);
+			const image::ColorRGBAf linear = render::testing::pixel(light, x, y);
+			const std::uint8_t* code = shown.data() + 4 * (std::size_t(y) * shown.width() + x);
 			const float channels[3] = {linear.r, linear.g, linear.b};
 			for (int c = 0; c < 3; ++c)
 			{
@@ -594,36 +638,41 @@ TEST_CASE("a capture into a display is the capture of light through lain's sRGB 
 	CHECK(opaque);
 }
 
-TEST_CASE("two targets captured through one model in one command buffer each keep their own picture", "[render][capture][gpu]")
+TEST_CASE("renders through ray tables in one command buffer each keep their own picture", "[render][capture][gpu]")
 {
-	// Each target gathers its own sums, so two captures through one model recorded together, as two
-	// panes or two frames in flight would be, add nothing to each other.
-	REQUIRE_RENDERER(renderer);
-	const Table table = tableOf(modelOf(testing::strongCamera(1, 0.25)));
+	// They share the renderer's intermediate image and sums, so each must clear what the one before added
+	// and not overtake its reads: two through one model, as two panes would be, then one of another size,
+	// whose scratch replaces theirs while the command buffer still needs it.
+	DEVICE_AND_RENDERER(renderer);
+	const Table table = tableOf(modelOf(render::testing::strongCamera(1, 0.25)));
 	const Scene scene = litPlane(Lighting{});
-	const Camera near(math::RigidTransformd{}, table.lens);
-	const Camera turned(math::RigidTransformd{math::angleAxis(0.3, math::Vec3d{0.0, 1.0, 0.0}), math::Vec3d{0.0, 0.0, 0.5}}, table.lens);
-	const image::Image nearAlone = capture(renderer, scene, table);
-	const image::Image turnedAlone = capture(renderer, scene, table, turned.worldFromCamera());
+	const Camera near{table->model()};
+	Camera turned = near;
+	turned.worldFromCamera = math::RigidTransformd{math::angleAxis(0.3, math::Vec3d{0.0, 1.0, 0.0}), math::Vec3d{0.0, 0.0, 0.5}};
+	const Camera undistorted{modelOf(render::testing::strongCamera(0, 0.125))};
+	const std::array<Camera, 3> cameras{near, turned, undistorted};
+	std::array<image::Image, 3> alone;
+	for (std::size_t i = 0; i < cameras.size(); ++i)
+		alone[i] = render::testing::rendered(*device, renderer, scene, cameras[i], Target::Kind::Light, kSamples);
 
-	const auto first = std::make_shared<const Target>(*device, Target::Kind::Light, near.image());
-	const auto second = std::make_shared<const Target>(*device, Target::Kind::Light, turned.image());
-	std::vector<std::string> problems;
-	const acm::Error error = device->submitSync(
-		[&](acm::CommandBuffer& cmd)
-		{
-			for (std::string& problem : renderer.record(cmd, first, scene, near))
-				problems.push_back(std::move(problem));
-			for (std::string& problem : renderer.record(cmd, second, scene, turned))
-				problems.push_back(std::move(problem));
-		});
-	REQUIRE_FALSE(error);
-	REQUIRE(problems.empty());
-
-	const image::Image a = first->read();
-	const image::Image b = second->read();
-	REQUIRE(a.byteSize() == nearAlone.byteSize());
-	REQUIRE(b.byteSize() == turnedAlone.byteSize());
-	CHECK(std::memcmp(a.data(), nearAlone.data(), a.byteSize()) == 0);
-	CHECK(std::memcmp(b.data(), turnedAlone.data(), b.byteSize()) == 0);
+	std::array<Target, 3> targets{Target(*device, Target::Kind::Light), Target(*device, Target::Kind::Light), Target(*device, Target::Kind::Light)};
+	acm::CommandPool pool = device->createCommandPool();
+	acm::CommandBuffer cmd = pool.allocate();
+	REQUIRE_FALSE(cmd.begin());
+	for (std::size_t i = 0; i < cameras.size(); ++i)
+	{
+		Result result = renderer.render(cmd, targets[i], scene, cameras[i]);
+		while (result.status == Result::Status::Building)
+			result = renderer.render(cmd, targets[i], scene, cameras[i]);
+		INFO(result.reason);
+		REQUIRE(result.drawn());
+	}
+	REQUIRE_FALSE(cmd.end());
+	REQUIRE_FALSE(device->submitSync(cmd));
+	for (std::size_t i = 0; i < cameras.size(); ++i)
+	{
+		const image::Image together = targets[i].read();
+		REQUIRE(together.byteSize() == alone[i].byteSize());
+		CHECK(std::memcmp(together.data(), alone[i].data(), together.byteSize()) == 0);
+	}
 }

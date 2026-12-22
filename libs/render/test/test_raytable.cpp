@@ -1,4 +1,4 @@
-// The capture pass's ray table (ADR-0028), on the CPU: lain's unprojection at every pixel corner, how
+// A camera model's ray table (ADR-0028), on the CPU: lain's unprojection at every pixel corner, how
 // well a blend of four of them stands for the model, and the faces and tiles of an intermediate image
 // every sub-sample can be remapped from. Each case is judged against lain's own camera geometry, and
 // looks inside the table through what it shows of itself.
@@ -7,7 +7,6 @@
 
 #include <lain/camera/cubeface.h>
 #include <lain/camera/projection.h>
-#include <lain/render/camera.h>
 #include <lain/render/testing/testcameras.h>
 #include <lain/testing/threadpool.h>
 
@@ -19,16 +18,19 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
-#include <variant>
 #include <vector>
 
 using namespace lain;
 using namespace lain::render;
 using detail::RayTable;
 using detail::RayTableResult;
+using detail::RayTableSettings;
 
 static constexpr std::array<camera::CubeFace, 5> kAxes = {camera::CubeFace::Front, camera::CubeFace::Right, camera::CubeFace::Left, camera::CubeFace::Down, camera::CubeFace::Up};
+
+static constexpr int kSamples = 4; // rays a side, a target's own default
 
 static camera::CameraModel modelOf(const camera::CameraModelParameters& parameters)
 {
@@ -37,11 +39,10 @@ static camera::CameraModel modelOf(const camera::CameraModelParameters& paramete
 	return *result.model;
 }
 
-static RayTable tableOf(const camera::CameraModel& model, const CaptureSettings& settings = {})
+static RayTable tableOf(const camera::CameraModel& model, const RayTableSettings& settings = {})
 {
 	const RayTableResult result = RayTable::build(model, settings);
-	for (const std::string& problem : result.problems)
-		UNSCOPED_INFO(problem);
+	UNSCOPED_INFO(result.problem);
 	REQUIRE(result.table);
 	return *result.table;
 }
@@ -130,17 +131,16 @@ static bool coveredEverywhere(const RayTable& table, const math::Vec3d& d, const
 TEST_CASE("a direction lands on a face where a pinhole turned to the face's axis draws it", "[render][capture]")
 {
 	// What a visibility map relies on: a face drawn as its camera, its distance looked up at its texel.
-	// So texel must agree with how the renderer projects (Pinhole::clipFromCamera), from a camera that is
+	// So texel must agree with how the renderer projects (View::clipFromView), from a camera that is
 	// not at rest, on every face.
 	const math::RigidTransformd worldFromCamera{math::angleAxis(0.7, math::normalize(math::Vec3d{0.3, -1.0, 0.4})), {1.5, -0.25, 2.0}};
 	for (camera::CubeFace axis : kAxes)
 	{
 		const RayTable::Face face(axis, 310.5, {201.25, 177.75}, {0, 0}, {399, 359}, 1);
-		const Camera faceCamera = face.camera(worldFromCamera);
-		REQUIRE(faceCamera.image().width == 400);
-		REQUIRE(faceCamera.image().height == 360);
-		const Pinhole& lens = std::get<Pinhole>(faceCamera.lens());
-		const math::Mat4d clipFromWorld = lens.clipFromCamera(faceCamera.depth()) * faceCamera.worldFromCamera().inverse().matrix();
+		const detail::View view = face.view(worldFromCamera, 0.05, 100, face.first(), face.last());
+		REQUIRE(view.image.width == 400);
+		REQUIRE(view.image.height == 360);
+		const math::Mat4d clipFromWorld = view.clipFromView() * view.worldFromView.inverse().matrix();
 		for (const math::Vec2d& slope : {math::Vec2d{0.0, 0.0}, math::Vec2d{0.4, -0.3}, math::Vec2d{-0.6, 0.55}, math::Vec2d{0.9, 0.95}})
 		{
 			const math::Vec3d d = camera::cameraFromFace(axis) * math::normalize(math::Vec3d{slope, 1.0});
@@ -179,14 +179,13 @@ TEST_CASE("every model's interpolation error is measured, and no sub-sample is w
 	{
 		const camera::CameraModel model = modelOf(render::testing::strongCamera(i));
 		const RayTable table = tableOf(model);
-		INFO(camera::displayName(model.distortion()) << ": interpolation error " << table.interpolationError() << " px");
 		// Measured at 640x480: none 3.3e-4 px, Brown-Conrady 5 1.5e-3, inverse 5.3e-4, modified 1.5e-3,
 		// rational 2.4e-3, Kannala-Brandt 2.5e-4, all 30x or more under a detector's 0.07 px.
 		INFO(camera::displayName(model.distortion()) << ": interpolation error " << table.interpolationError() << " px");
 		CHECK(table.interpolationError() < 3e-3);
 
 		// Every 4th row and column, plus the edges, at the default 4 x 4 rays a pixel.
-		const int w = int(model.image().width), h = int(model.image().height), s = int(table.settings().samples);
+		const int w = int(model.image().width), h = int(model.image().height), s = kSamples;
 		double worst = 0;
 		std::size_t unprojectable = 0;
 		for (int y = 0; y < h; ++y)
@@ -228,8 +227,8 @@ TEST_CASE("a model whose lattice interpolates it too coarsely is refused, saying
 	p.distortion = camera::BrownConrady5{-0.25, 0.0, 0.0, 0.0, 0.0};
 	const camera::CameraModel model = modelOf(p);
 
-	CaptureSettings loose;
-	loose.interpolationTolerance = 1;
+	RayTableSettings loose;
+	loose.tolerance = 1;
 	const RayTable table = tableOf(model, loose);
 	const double nearFold = table.interpolationError();
 	const double clear = tableOf(modelOf(render::testing::strongCamera(1))).interpolationError();
@@ -237,12 +236,12 @@ TEST_CASE("a model whose lattice interpolates it too coarsely is refused, saying
 	INFO("near the fold: " << nearFold << " px; clear of it: " << clear << " px");
 	CHECK(nearFold > 2 * clear);
 
-	CaptureSettings strict;
-	strict.interpolationTolerance = nearFold / 2;
+	RayTableSettings strict;
+	strict.tolerance = nearFold / 2;
 	const RayTableResult refused = RayTable::build(model, strict);
 	CHECK_FALSE(refused.table);
-	REQUIRE(refused.problems.size() == 1);
-	CHECK(refused.problems[0].find("interpolate") != std::string::npos);
+	CHECK(refused.problem.find("interpolate") != std::string::npos);
+	CHECK_FALSE(RayTable::build(model).table); // and so do a renderer's own settings
 }
 
 TEST_CASE("a narrow lens is one front face; a fisheye is the cube's", "[render][capture]")
@@ -280,7 +279,7 @@ TEST_CASE("every step of a pixel spans at least m texels of the face its centre 
 	{
 		const camera::CameraModel model = modelOf(render::testing::strongCamera(i, 0.5));
 		const RayTable table = tableOf(model);
-		const double m = table.settings().oversampling;
+		const double m = RayTableSettings{}.oversampling;
 		const std::size_t w = model.image().width, h = model.image().height, row = w + 1;
 		double least = std::numeric_limits<double>::infinity();
 		std::size_t faceless = 0;
@@ -320,7 +319,7 @@ TEST_CASE("every sub-sample belongs to exactly one tile of any face it may be gi
 		for (int i = 0; i < render::testing::kStrongModelCount; ++i)
 		{
 			const camera::CameraModel model = modelOf(render::testing::strongCamera(i, 0.5));
-			CaptureSettings settings;
+			RayTableSettings settings;
 			settings.maxTileSide = side;
 			const RayTable table = tableOf(model, settings);
 			INFO(camera::displayName(model.distortion()) << ", tiles at most " << side << " a side: " << table.tiles().size()
@@ -333,7 +332,7 @@ TEST_CASE("every sub-sample belongs to exactly one tile of any face it may be gi
 			}
 			CHECK(oversized == 0);
 
-			const int w = int(model.image().width), h = int(model.image().height), s = int(settings.samples);
+			const int w = int(model.image().width), h = int(model.image().height), s = kSamples;
 			std::size_t failures = 0;
 			std::string first;
 			for (int y = 0; y < h; ++y)
@@ -367,7 +366,7 @@ TEST_CASE("a ray on a seam between faces, or where three meet, is drawn by each 
 	const camera::CameraModel model = modelOf(render::testing::strongCamera(5, 0.5));
 	for (std::uint32_t side : {std::uint32_t{4096}, std::uint32_t{64}})
 	{
-		CaptureSettings settings;
+		RayTableSettings settings;
 		settings.maxTileSide = side;
 		const RayTable table = tableOf(model, settings);
 		REQUIRE(table.cube());
@@ -419,7 +418,7 @@ TEST_CASE("a band of the ray table fits the least storage buffer", "[render][cap
 TEST_CASE("a ray table is the same however many threads build it", "[render][capture]")
 {
 	const camera::CameraModel model = modelOf(render::testing::strongCamera(5, 0.5));
-	CaptureSettings settings;
+	RayTableSettings settings;
 	settings.maxTileSide = 64;
 	const RayTable serial = tableOf(model, settings);
 	lain::testing::ThreadPool pool(4);
@@ -441,28 +440,17 @@ TEST_CASE("a ray table is the same however many threads build it", "[render][cap
 	}
 }
 
-TEST_CASE("a ray table refuses settings it cannot work with, naming them", "[render][capture]")
+TEST_CASE("a camera a renderer draws through is drawn through at an eighth of its resolution too", "[render][capture]")
 {
-	const camera::CameraModel model = modelOf(render::testing::strongCamera(0, 0.25));
-	const auto refusal = [&](CaptureSettings settings)
+	// The error grows as one over the resolution: at 80 pixels wide it is up to 0.019 px (rational), past the
+	// 0.01 px a full picture is held to. The rays are no less right, so what is allowed grows with it.
+	for (int i = 0; i < render::testing::kStrongModelCount; ++i)
 	{
-		const RayTableResult result = RayTable::build(model, settings);
-		CHECK_FALSE(result.table);
-		REQUIRE(result.problems.size() == 1);
-		return result.problems[0];
-	};
-	CaptureSettings settings;
-	settings.samples = 0;
-	CHECK(refusal(settings).find("ray a pixel") != std::string::npos);
-	settings = {};
-	settings.oversampling = 0.5;
-	CHECK(refusal(settings).find("oversampling") != std::string::npos);
-	settings.oversampling = std::numeric_limits<double>::quiet_NaN();
-	CHECK(refusal(settings).find("oversampling") != std::string::npos);
-	settings = {};
-	settings.interpolationTolerance = 0;
-	CHECK(refusal(settings).find("tolerance") != std::string::npos);
-	settings = {};
-	settings.maxTileSide = 4;
-	CHECK(refusal(settings).find("tiles") != std::string::npos);
+		for (const double scale : {1.0, 0.5, 0.25, 0.125})
+		{
+			const RayTable table = tableOf(modelOf(render::testing::strongCamera(i, scale)));
+			INFO(camera::displayName(table.model().distortion()) << " at " << scale << ": " << table.interpolationError() << " px");
+			CHECK(table.interpolationError() * scale <= RayTableSettings{}.tolerance / 4);
+		}
+	}
 }

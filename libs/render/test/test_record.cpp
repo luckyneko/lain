@@ -1,11 +1,13 @@
-// Integration: Renderer::record into targets of each kind, as a window's pre-pass records a pane's
-// picture, with an overlay over the scene, then read back as the pane would show it. SKIPs where the
-// machine has no device.
+// Integration: renders recorded into a host's command buffer, as a window's pre-pass records a pane's
+// picture, into targets of each kind and with marks over the scene, then read back as the pane would show
+// them. SKIPs where the machine has no device.
 
+#include <lain/camera/projection.h>
 #include <lain/image/transfercurve.h>
 #include <lain/render/renderer.h>
 #include <lain/render/target.h>
 #include <lain/render/testing/gpu.h>
+#include <lain/render/testing/rendered.h>
 #include <lain/render/testing/testcameras.h>
 #include <lain/render/testing/testscene.h>
 
@@ -16,82 +18,65 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
-#include <memory>
+#include <cstring>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace lain;
 using namespace lain::render;
 
 // The renderer under test, on each kind of device this machine offers (testing::device()).
-#define REQUIRE_RENDERER(name)                \
+#define DEVICE_AND_RENDERER(name)             \
 	acm::Device* device = &testing::device(); \
-	Renderer name(*device);                   \
-	REQUIRE(name.problems().empty())
+	Renderer name(*device)
 
-// A `kind` target the size of `view`'s picture.
-static std::shared_ptr<const Target> targetFor(acm::Device& device, const Camera& view, Target::Kind kind = Target::Kind::Display)
-{
-	auto target = std::make_shared<const Target>(device, kind, view.image());
-	REQUIRE(target->valid());
-	return target;
-}
-
-// One command buffer recording each (target, camera, overlay) of `scene`, as one window frame would,
+// One command buffer recording each (target, camera, marks) of `scene`, as one window frame would,
 // then submitted.
 struct Recording
 {
-	std::shared_ptr<const Target> target;
-	const Camera* camera;
-	Overlay overlay;
+	Target target; // a handle: the picture is the caller's too
+	Camera camera;
+	Draw draw = {};
 };
-static void submit(acm::Device& device, Renderer& renderer, const Scene& scene, const std::vector<Recording>& recordings)
+static void submit(acm::Device& device, Renderer& renderer, const Scene& scene, std::vector<Recording> recordings)
 {
-	std::vector<std::string> problems;
 	const acm::Error error = device.submitSync(
 		[&](acm::CommandBuffer& cmd)
 		{
-			for (const Recording& r : recordings)
+			for (Recording& r : recordings)
 			{
-				for (std::string& problem : renderer.record(cmd, r.target, scene, *r.camera, r.overlay))
-					problems.push_back(std::move(problem));
+				const Result result = renderer.render(cmd, r.target, scene, r.camera, r.draw);
+				INFO(result.reason);
+				REQUIRE(result.drawn());
 			}
 		});
-	for (const std::string& problem : problems)
-		UNSCOPED_INFO(problem);
-	REQUIRE(problems.empty());
 	REQUIRE_FALSE(error);
 }
 
-// `scene` seen by `view` with `overlay` over it, into a new display: recorded, submitted and read back.
-static image::Image shown(acm::Device& device, Renderer& renderer, const Scene& scene, const Camera& view, const Overlay& overlay = {})
+// `scene` seen by `view` with `draw` over it, into a new display: recorded, submitted and read back.
+static image::Image shown(acm::Device& device, Renderer& renderer, const Scene& scene, const Camera& view, const Draw& draw = {})
 {
-	const std::shared_ptr<const Target> target = targetFor(device, view);
-	submit(device, renderer, scene, {{target, &view, overlay}});
-	return target->read();
+	const Target target(device, Target::Kind::Display);
+	submit(device, renderer, scene, {{target, view, draw}});
+	return target.read();
 }
 
-// A test's straight marks: each a stroke `width` pixels wide in its own colour.
+// A test's lines: each `width` pixels wide in its own colour.
 struct Line
 {
 	math::Vec3d from;
 	math::Vec3d to;
-	image::ColorRGBf colour;
+	image::ColorRGBAf colour;
 	float width = 1;
 };
-static Overlay overlayOf(const std::vector<Line>& lines)
+static Draw drawOf(const std::vector<Line>& lines)
 {
-	Overlay overlay;
+	Draw draw;
 	for (const Line& line : lines)
-		overlay.strokes.push_back(Stroke{line.from, line.to, line.colour, line.width});
-	return overlay;
-}
-static Overlay overlayOf(const Grid& grid)
-{
-	Overlay overlay;
-	overlay.grids.push_back(grid);
-	return overlay;
+		draw.line(line.from, line.to, line.colour, line.width);
+	return draw;
 }
 
 static std::array<int, 4> pixel(const image::Image& picture, int x, int y)
@@ -123,14 +108,14 @@ static Scene wall(image::ColorRGBf colour = {0.5f, 0.5f, 0.5f})
 
 TEST_CASE("a display shows its scene through lain's sRGB curve", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const Scene scene = wall({0.2f, 0.5f, 0.05f});
 	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
-	const std::shared_ptr<const Target> display = targetFor(*device, view);
-	submit(*device, renderer, scene, {{display, &view, {}}});
-	CHECK(display->texture().valid());
-	const image::Image picture = display->read();
+	const Target display(*device, Target::Kind::Display);
+	submit(*device, renderer, scene, {{display, view}});
+	CHECK(display.picture().texture().valid());
+	const image::Image picture = display.read();
 	REQUIRE(picture.valid());
 	CHECK(picture.colorSpace() == image::ColorSpace::sRGB);
 
@@ -146,25 +131,25 @@ TEST_CASE("a display shows its scene through lain's sRGB curve", "[render][gpu]"
 	CHECK(corner[3] == 255);
 }
 
-TEST_CASE("a stroke in front of a surface is drawn, one behind it hidden, and one on it drawn", "[render][gpu]")
+TEST_CASE("a line in front of a surface is drawn, one behind it hidden, and one on it drawn", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const Scene scene = wall();
 	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
 	// A horizontal line across the whole view at `depth`, along pixel row `row`.
-	auto across = [&](double depth, int row, image::ColorRGBf colour)
+	auto across = [&](double depth, int row, image::ColorRGBAf colour)
 	{
 		const double y = (row - 31.5) * depth / 64;
 		const double x = 32 * depth / 64;
 		return Line{{-x, y, depth}, {x, y, depth}, colour};
 	};
 	const std::vector<Line> lines = {
-		across(1.5, 24, {1.0f, 0.0f, 0.0f}),  // in front of the wall
-		across(2.05, 32, {0.0f, 1.0f, 0.0f}), // 5 cm behind it
-		across(2.0, 40, {0.0f, 0.0f, 1.0f}),  // on it
+		across(1.5, 24, {1.0f, 0.0f, 0.0f, 1.0f}),	// in front of the wall
+		across(2.05, 32, {0.0f, 1.0f, 0.0f, 1.0f}), // 5 cm behind it
+		across(2.0, 40, {0.0f, 0.0f, 1.0f, 1.0f}),	// on it
 	};
-	const image::Image picture = shown(*device, renderer, scene, view, overlayOf(lines));
+	const image::Image picture = shown(*device, renderer, scene, view, drawOf(lines));
 	REQUIRE(picture.valid());
 
 	const int grey = encoded(0.5f);
@@ -181,23 +166,23 @@ TEST_CASE("a stroke in front of a surface is drawn, one behind it hidden, and on
 	const std::array<int, 4> on = pixel(picture, 31, 40);
 	CHECK(on[2] == 255);
 	CHECK(on[0] == 0);
-	const std::array<int, 4> below = pixel(picture, 31, 41); // a stroke is as wide as asked: one pixel
+	const std::array<int, 4> below = pixel(picture, 31, 41); // a line is as wide as asked: one pixel
 	CHECK(near(below[2], grey));
 }
 
-TEST_CASE("a stroke lying on a surface seen obliquely keeps its coverage", "[render][gpu]")
+TEST_CASE("a line lying on a surface seen obliquely keeps its coverage", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
-	// A floor `drop` metres below strokes 0.5 m below the camera, running away from it and across it.
+	// A floor `drop` metres below lines 0.5 m below the camera, running away from it and across it.
 	// Unlit, so it is one grey everywhere.
 	auto floorAt = [&](double drop)
 	{
 		Scene scene;
-		// 8 m across and from 1 m to 12 m ahead, so its edges are pixels away from the strokes in the
+		// 8 m across and from 1 m to 12 m ahead, so its edges are pixels away from the lines in the
 		// picture and the drop moves none of them through a pixel compared.
 		math::Mat4d placement = math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.5 + drop, 6.5});
-		placement = math::rotate(placement, 3.14159265358979323846 / 2, math::Vec3d{1.0, 0.0, 0.0});
+		placement = math::rotate(placement, math::pi<double>() / 2, math::Vec3d{1.0, 0.0, 0.0});
 		placement = math::scale(placement, math::Vec3d{4.0, 5.5, 1.0});
 		scene.instances.push_back(Instance{testing::square(), placement, {Material{{0.5f, 0.5f, 0.5f}}}});
 		scene.ambient = {1.0f, 1.0f, 1.0f};
@@ -205,14 +190,14 @@ TEST_CASE("a stroke lying on a surface seen obliquely keeps its coverage", "[ren
 	};
 	const Camera view = testing::pinhole(128, 128, 96, 63.5, 63.5);
 	const std::vector<Line> lines = {
-		{{0.3, 0.5, 1.2}, {0.3, 0.5, 6.8}, {1.0f, 0.0f, 0.0f}},	 // away from the camera
-		{{-2.5, 0.5, 2.5}, {2.5, 0.5, 2.5}, {1.0f, 0.0f, 0.0f}}, // across
+		{{0.3, 0.5, 1.2}, {0.3, 0.5, 6.8}, {1.0f, 0.0f, 0.0f, 1.0f}},  // away from the camera
+		{{-2.5, 0.5, 2.5}, {2.5, 0.5, 2.5}, {1.0f, 0.0f, 0.0f, 1.0f}}, // across
 	};
 	auto drawn = [&](double drop)
 	{
-		return shown(*device, renderer, floorAt(drop), view, overlayOf(lines));
+		return shown(*device, renderer, floorAt(drop), view, drawOf(lines));
 	};
-	// The floor under the strokes, and 5 cm below them, where it cannot hide any part of them.
+	// The floor under the lines, and 5 cm below them, where it cannot hide any part of them.
 	const image::Image on = drawn(0.0);
 	const image::Image clear = drawn(0.05);
 	REQUIRE(on.valid());
@@ -222,11 +207,11 @@ TEST_CASE("a stroke lying on a surface seen obliquely keeps its coverage", "[ren
 	// surface at that sample, and a 1 px line's depth is the same across its width while an oblique
 	// floor's is not, so the floor won up to half a pixel's coverage on Metal and three quarters on the
 	// CPU device. A mark compares its own distance with the scene's instead, allowing for the scene's
-	// slope across the pixel (overlay.glsl), so a stroke on the floor is the stroke with the floor out of
-	// its way. Coverage is read from the green channel, which the red stroke lacks: blended in the
-	// encoding, a pixel the stroke covers a fraction c of is (1 - c) of the floor's green. Compared over
+	// slope across the pixel (hidden.glsl), so a line on the floor is the line with the floor out of
+	// its way. Coverage is read from the green channel, which the red line lacks: blended in the
+	// encoding, a pixel the line covers a fraction c of is (1 - c) of the floor's green. Compared over
 	// the 3 x 3 pixels round each point along it.
-	const camera::CameraModel model = testing::modelOf(view);
+	const camera::CameraModel model = view.model;
 	const double floorGreen = encoded(0.5f);
 	auto coverage = [&](const image::Image& picture, int x, int y)
 	{ return 1 - pixel(picture, x, y)[1] / floorGreen; };
@@ -263,9 +248,9 @@ TEST_CASE("a stroke lying on a surface seen obliquely keeps its coverage", "[ren
 	CHECK(worstKept >= 0.99); // measured 1 on Metal and on the CPU device
 }
 
-TEST_CASE("a stroke is as wide as asked, whatever the device draws a line as", "[render][gpu]")
+TEST_CASE("a line is as wide as asked, whatever the device draws a line as", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	// Five pixels wide along pixel row 32, over nothing: rows 30 to 34 lie within its half width, rows
 	// 29 and 35 a pixel and a half out, past its fade.
@@ -273,7 +258,7 @@ TEST_CASE("a stroke is as wide as asked, whatever the device draws a line as", "
 	scene.background = {0.0f, 0.0f, 0.0f};
 	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
 	const double y = 0.5 * 2.0 / 64; // pixel row 32 at 2 m
-	const image::Image picture = shown(*device, renderer, scene, view, overlayOf({{{-1.0, y, 2.0}, {1.0, y, 2.0}, {1.0f, 0.0f, 0.0f}, 5.0f}}));
+	const image::Image picture = shown(*device, renderer, scene, view, drawOf({{{-1.0, y, 2.0}, {1.0, y, 2.0}, {1.0f, 0.0f, 0.0f, 1.0f}, 5.0f}}));
 	REQUIRE(picture.valid());
 	for (int row = 26; row <= 38; ++row)
 	{
@@ -282,9 +267,9 @@ TEST_CASE("a stroke is as wide as asked, whatever the device draws a line as", "
 	}
 }
 
-TEST_CASE("a stroke reaching behind the camera is drawn from where it crosses the near plane", "[render][gpu]")
+TEST_CASE("a line reaching behind the camera is drawn from where it crosses the near plane", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	// From 1 m behind the camera to 3 m ahead, 0.2 m to the right, on the plane through the camera that
 	// pixel row 32 sees. Ahead it runs from off the picture's right edge in to column 35.8, where it
@@ -294,7 +279,7 @@ TEST_CASE("a stroke reaching behind the camera is drawn from where it crosses th
 	scene.background = {0.0f, 0.0f, 0.0f};
 	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
 	const double k = 0.5 / 64; // y / z on that plane
-	const image::Image picture = shown(*device, renderer, scene, view, overlayOf({{{0.2, -k, -1.0}, {0.2, 3 * k, 3.0}, {1.0f, 0.0f, 0.0f}}}));
+	const image::Image picture = shown(*device, renderer, scene, view, drawOf({{{0.2, -k, -1.0}, {0.2, 3 * k, 3.0}, {1.0f, 0.0f, 0.0f, 1.0f}}}));
 	REQUIRE(picture.valid());
 	for (int column = 0; column < 64; ++column)
 	{
@@ -313,26 +298,28 @@ TEST_CASE("a stroke reaching behind the camera is drawn from where it crosses th
 
 TEST_CASE("targets recorded in one command buffer each keep their own picture", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const Scene scene = wall();
 	const Camera facing = testing::pinhole(64, 64, 64, 31.5, 31.5);
 	const Camera small = testing::pinhole(32, 32, 32, 15.5, 15.5);
 	const math::RigidTransformd away{math::Quatd{1.0, 0.0, 0.0, 0.0}, math::Vec3d{10.0, 0.0, 0.0}};
-	const Camera aside(away, small.lens(), small.depth());
-	const Camera asideFacing(away, facing.lens(), facing.depth());
+	Camera aside = small;
+	aside.worldFromCamera = away;
+	Camera asideFacing = facing;
+	asideFacing.worldFromCamera = away;
 	// Every one in one command buffer, as a window's two frames in flight would overlap, and as two
 	// panes would draw in one frame: two of one size and camera, one of another size, one of another camera.
-	const std::shared_ptr<const Target> first = targetFor(*device, facing);
-	const std::shared_ptr<const Target> again = targetFor(*device, facing);
-	const std::shared_ptr<const Target> smaller = targetFor(*device, aside);
-	const std::shared_ptr<const Target> moved = targetFor(*device, asideFacing);
-	submit(*device, renderer, scene, {{first, &facing, {}}, {again, &facing, {}}, {smaller, &aside, {}}, {moved, &asideFacing, {}}});
+	const Target first(*device, Target::Kind::Display);
+	const Target again(*device, Target::Kind::Display);
+	const Target smaller(*device, Target::Kind::Display);
+	const Target moved(*device, Target::Kind::Display);
+	submit(*device, renderer, scene, {{first, facing}, {again, facing}, {smaller, aside}, {moved, asideFacing}});
 
-	const image::Image a = first->read();
-	const image::Image b = again->read();
-	const image::Image c = smaller->read();
-	const image::Image d = moved->read();
+	const image::Image a = first.read();
+	const image::Image b = again.read();
+	const image::Image c = smaller.read();
+	const image::Image d = moved.read();
 	REQUIRE(a.width() == 64);
 	REQUIRE(c.width() == 32);
 	CHECK(near(pixel(a, 32, 32)[0], encoded(0.5f))); // the wall
@@ -342,33 +329,62 @@ TEST_CASE("targets recorded in one command buffer each keep their own picture", 
 	CHECK(near(pixel(d, 32, 32)[0], encoded(0.05f)));
 }
 
+TEST_CASE("targets with marks recorded in one command buffer are each as drawn alone", "[render][gpu]")
+{
+	// They share the renderer's picture of how far the scene is, which hides their marks: each from a place
+	// of its own, so another's distances would hide other marks, and of two sizes, so it is made again
+	// while the command buffer still needs the last.
+	DEVICE_AND_RENDERER(renderer);
+	const Scene scene = wall();
+	Draw draw;
+	for (int i = -8; i <= 8; ++i) // through the wall, from in front of it to behind it
+		draw.line({0.1 * i, -0.6, 1.5}, {0.1 * i, 0.6, 2.5}, {1.0f, 0.0f, 0.0f, 1.0f}, 2.0f);
+	const Camera facing = testing::pinhole(64, 64, 64, 31.5, 31.5);
+	Camera beside = facing;
+	beside.worldFromCamera = math::RigidTransformd{math::Quatd{1.0, 0.0, 0.0, 0.0}, math::Vec3d{0.3, 0.2, -0.5}};
+	const Camera small = testing::pinhole(32, 48, 40, 15.5, 23.5);
+	const std::vector<Camera> cameras{facing, beside, small, facing};
+	std::vector<Recording> recordings;
+	for (const Camera& camera : cameras)
+		recordings.push_back({Target(*device, Target::Kind::Display), camera, draw});
+	submit(*device, renderer, scene, recordings);
+	for (std::size_t i = 0; i < cameras.size(); ++i)
+	{
+		INFO("target " << i);
+		const image::Image together = recordings[i].target.read();
+		Renderer fresh(*device); // which shares nothing with the others
+		const image::Image alone = shown(*device, fresh, scene, cameras[i], draw);
+		REQUIRE(together.byteSize() == alone.byteSize());
+		CHECK(std::memcmp(together.data(), alone.data(), alone.byteSize()) == 0);
+	}
+}
+
 TEST_CASE("a target shows the scene it is given, not the one it last showed", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
-	const std::shared_ptr<const Target> display = targetFor(*device, view);
-	submit(*device, renderer, wall({1.0f, 0.0f, 0.0f}), {{display, &view, {}}});
-	CHECK(pixel(display->read(), 32, 32)[0] == 255);
-	submit(*device, renderer, wall({0.0f, 1.0f, 0.0f}), {{display, &view, {}}});
-	const std::array<int, 4> now = pixel(display->read(), 32, 32);
+	const Target display(*device, Target::Kind::Display);
+	submit(*device, renderer, wall({1.0f, 0.0f, 0.0f}), {{display, view}});
+	CHECK(pixel(display.read(), 32, 32)[0] == 255);
+	submit(*device, renderer, wall({0.0f, 1.0f, 0.0f}), {{display, view}});
+	const std::array<int, 4> now = pixel(display.read(), 32, 32);
 	CHECK(now[0] == 0);
 	CHECK(now[1] == 255);
 }
 
 TEST_CASE("a target holds what its kind says, read back as its kind says", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const Scene scene = wall({0.2f, 0.5f, 0.05f});
 	const Camera view = testing::pinhole(64, 48, 64, 31.5, 23.5);
-	const std::shared_ptr<const Target> light = targetFor(*device, view, Target::Kind::Light);
-	const std::shared_ptr<const Target> distances = targetFor(*device, view, Target::Kind::Distance);
-	const std::shared_ptr<const Target> display = targetFor(*device, view, Target::Kind::Display);
-	CHECK(light->size() == view.image());
-	submit(*device, renderer, scene, {{light, &view, {}}, {distances, &view, {}}, {display, &view, {}}});
+	const Target light(*device, Target::Kind::Light, 1);
+	const Target distances(*device, Target::Kind::Distance, 1);
+	const Target display(*device, Target::Kind::Display, 1);
+	submit(*device, renderer, scene, {{light, view}, {distances, view}, {display, view}});
 
-	const image::Image lit = light->read();
+	const image::Image lit = light.read();
 	REQUIRE(lit.pixelFormat() == image::PixelFormat::RGBA32F);
 	CHECK(lit.colorSpace() == image::ColorSpace::Linear);
 	CHECK(lit.alphaMode() == image::AlphaMode::Straight);
@@ -380,117 +396,150 @@ TEST_CASE("a target holds what its kind says, read back as its kind says", "[ren
 	CHECK(std::abs(corner.b - 0.8f) < 1e-6f); // the background, linear
 	CHECK(corner.a == 0.0f);				  // and nothing drawn there
 
-	const image::Image far = distances->read();
+	const image::Image far = distances.read();
 	REQUIRE(far.pixelFormat() == image::PixelFormat::Gray32F);
 	const float* metres = reinterpret_cast<const float*>(far.data());
 	CHECK(std::abs(metres[24 * 64 + 32] - 2.0f) < 2e-3f); // the wall 2 m ahead, the pixel just off its axis
 	CHECK(metres[1 * 64 + 1] == kNoSurface);
 
-	const image::Image encodedPicture = display->read();
+	const image::Image encodedPicture = display.read();
 	REQUIRE(encodedPicture.pixelFormat() == image::PixelFormat::RGBA8);
 	CHECK(encodedPicture.colorSpace() == image::ColorSpace::sRGB);
 	CHECK(near(pixel(encodedPicture, 32, 24)[1], encoded(0.5f)));
 	CHECK(pixel(encodedPicture, 1, 1)[3] == 255); // opaque
 }
 
-TEST_CASE("a stroke into a target of light is its own colour, linear", "[render][gpu]")
+TEST_CASE("a line into a target of light is its own colour, linear", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	Scene scene; // nothing but the background
 	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
 	const double y = 0.5 * 2.0 / 64; // pixel row 32 at 2 m
-	const std::shared_ptr<const Target> light = targetFor(*device, view, Target::Kind::Light);
-	submit(*device, renderer, scene, {{light, &view, overlayOf({{{-1.0, y, 2.0}, {1.0, y, 2.0}, {0.25f, 0.5f, 0.75f}, 3.0f}})}});
-	const image::ColorRGBAf on = testing::pixel(light->read(), 20, 32);
+	const Target light(*device, Target::Kind::Light, 1);
+	submit(*device, renderer, scene, {{light, view, drawOf({{{-1.0, y, 2.0}, {1.0, y, 2.0}, {0.25f, 0.5f, 0.75f, 1.0f}, 3.0f}})}});
+	const image::ColorRGBAf on = testing::pixel(light.read(), 20, 32);
 	CHECK(std::abs(on.r - 0.25f) < 1e-6f);
 	CHECK(std::abs(on.g - 0.5f) < 1e-6f);
 	CHECK(std::abs(on.b - 0.75f) < 1e-6f);
 }
 
-TEST_CASE("a target and a camera that cannot be recorded together are refused, saying why", "[render][gpu]")
+TEST_CASE("a target changes its picture only when it is drawn into, and with its camera's size", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
-	const Scene scene = wall();
 	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
-	const Camera blind(view.worldFromCamera(), view.lens(), DepthRange{0, 20});
+	const Target display(*device, Target::Kind::Display);
+	const Target copy = display; // one picture, whoever holds it
+	CHECK_FALSE(display.picture().valid());
+	submit(*device, renderer, wall({1.0f, 0.0f, 0.0f}), {{display, view}});
+	CHECK(copy.picture().backend() == display.picture().backend());
+	CHECK(pixel(copy.read(), 32, 32)[0] == 255);
+
+	// Each refused, recording nothing, whichever part of it is at fault.
+	Camera blind = view;
+	blind.nearPlane = 0;
+	Camera wide = testing::pinhole(80, 64, 64, 39.5, 31.5);
 	Scene broken = wall();
-	broken.instances.push_back(Instance{nullptr, math::Mat4d{1.0}, {}}); // no mesh
-	Grid unspaced;
-	unspaced.spacing = 0;
-	const Overlay hairless = overlayOf({{{0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, {1.0f, 1.0f, 1.0f}, 0.0f}});
-	const Overlay mark = overlayOf({{{0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, {1.0f, 1.0f, 1.0f}, 1.0f}});
-	const auto fisheyeModel = std::make_shared<const camera::CameraModel>(*camera::CameraModel::create(testing::strongCamera(5, 0.125)).model);
-	const Camera fisheye(math::RigidTransformd{}, ModelLens(fisheyeModel));
-	CaptureSettings exacting; // a tolerance no interpolation meets, so the model's ray table is refused
-	exacting.interpolationTolerance = 1e-12;
-	const Camera unbuildable(math::RigidTransformd{}, ModelLens(fisheyeModel, exacting));
-
-	const std::shared_ptr<const Target> display = targetFor(*device, view);
-	const std::shared_ptr<const Target> distances = targetFor(*device, view, Target::Kind::Distance);
-	const std::shared_ptr<const Target> wrongSize = targetFor(*device, testing::pinhole(32, 64, 64, 15.5, 31.5));
-	const std::shared_ptr<const Target> fisheyeDistances = targetFor(*device, fisheye, Target::Kind::Distance);
-	const std::shared_ptr<const Target> fisheyeLight = targetFor(*device, fisheye, Target::Kind::Light);
-	const auto empty = std::make_shared<const Target>(*device, Target::Kind::Light, camera::ImageGeometry{0, 0});
-	CHECK_FALSE(empty->valid());
-	CHECK(empty->problems().size() == 1);
-
-	// Each records nothing.
-	std::vector<std::vector<std::string>> problems;
+	broken.instances.push_back(Instance{});
+	const Draw hairless = drawOf({{{0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, {1.0f, 1.0f, 1.0f, 1.0f}, 0.0f}});
+	const Draw mark = drawOf({{{0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, {1.0f, 1.0f, 1.0f, 1.0f}}});
+	const Camera distorted{*camera::CameraModel::create(testing::strongCamera(5, 0.125)).model};
+	Target into = display;
+	std::vector<Result> results;
 	const acm::Error error = device->submitSync(
 		[&](acm::CommandBuffer& cmd)
 		{
-			problems.push_back(renderer.record(cmd, nullptr, scene, view));
-			problems.push_back(renderer.record(cmd, empty, scene, view));
-			problems.push_back(renderer.record(cmd, display, broken, view));
-			problems.push_back(renderer.record(cmd, display, scene, blind));
-			problems.push_back(renderer.record(cmd, display, scene, view, overlayOf(unspaced)));
-			problems.push_back(renderer.record(cmd, display, scene, view, hairless));
-			problems.push_back(renderer.record(cmd, wrongSize, scene, view));
-			problems.push_back(renderer.record(cmd, distances, scene, view, mark));
-			problems.push_back(renderer.record(cmd, fisheyeDistances, scene, fisheye));
-			problems.push_back(renderer.record(cmd, fisheyeLight, scene, fisheye, mark));
-			problems.push_back(renderer.record(cmd, fisheyeLight, scene, unbuildable));
+			results.push_back(renderer.render(cmd, into, broken, wide));
+			results.push_back(renderer.render(cmd, into, wall(), blind));
+			results.push_back(renderer.render(cmd, into, wall(), wide, hairless));
+			results.push_back(renderer.render(cmd, into, wall(), distorted, mark));
 		});
 	REQUIRE_FALSE(error);
-	REQUIRE(problems.size() == 11);
-	for (const std::vector<std::string>& refused : problems)
+	const std::array<const char*, 4> said = {"mesh", "near", "width", "distorted"};
+	for (std::size_t i = 0; i < results.size(); ++i)
 	{
-		for (const std::string& problem : refused)
-			UNSCOPED_INFO(problem);
-		CHECK(refused.size() == 1);
+		INFO(results[i].reason);
+		CHECK(results[i].status == Result::Status::Refused);
+		CHECK(results[i].reason.find(said[i]) != std::string::npos);
 	}
-	CHECK(problems[6][0].find("32 x 64") != std::string::npos);
-	CHECK(problems[9][0].find("overlay") != std::string::npos);
-	CHECK(problems[10][0].find("interpolate") != std::string::npos);
+	CHECK(display.picture().extent().width == 64);
+	CHECK(pixel(display.read(), 32, 32)[0] == 255);
+
+	// Drawn into, it takes its camera's size, for every copy.
+	submit(*device, renderer, wall({0.0f, 1.0f, 0.0f}), {{display, wide}});
+	CHECK(copy.picture().extent().width == 80);
+	CHECK(pixel(copy.read(), 40, 32)[1] == 255);
+
+	// A host may size it first; the picture made is the one drawn into.
+	Target sized(*device, Target::Kind::Display);
+	REQUIRE_FALSE(sized.resize({80, 64}));
+	CHECK_FALSE(sized.read().valid()); // made, and nothing drawn into it yet
+	const auto* made = sized.picture().backend();
+	submit(*device, renderer, wall(), {{sized, wide}});
+	CHECK(sized.picture().backend() == made);
+	CHECK(sized.resize({0, 0})); // the device refuses it, and it keeps what it had
+	CHECK(sized.picture().backend() == made);
+
+	// Moved from, it is still the target it was.
+	Target from = sized;
+	const Target to = std::move(from);
+	CHECK(from.kind() == Target::Kind::Display); // NOLINT: asked on purpose
+	CHECK(from.read().valid());
+}
+
+TEST_CASE("marks are drawn in the order they were added, whatever their shapes", "[render][gpu]")
+{
+	DEVICE_AND_RENDERER(renderer);
+
+	// Behind the wall at 2 m, on top or not; and red, green and blue over one another in front of it.
+	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
+	const image::ColorRGBAf red{1.0f, 0.0f, 0.0f, 1.0f}, green{0.0f, 1.0f, 0.0f, 1.0f}, blue{0.0f, 0.0f, 1.0f, 1.0f};
+	const auto triangle = [](Draw& draw, double depth, const image::ColorRGBAf& colour, Draw::Depth hidden)
+	{ draw.triangle({-0.4, -0.4, depth}, {0.4, -0.4, depth}, {0.0, 0.4, depth}, colour, hidden); };
+	const double y = 0.5 * 1.5 / 64; // pixel row 32 at 1.5 m
+
+	Draw lineLast;
+	triangle(lineLast, 1.0, red, Draw::Depth::InScene);
+	triangle(lineLast, 1.5, green, Draw::Depth::InScene); // farther, but later
+	lineLast.line({-0.5, y, 1.5}, {0.5, y, 1.5}, blue, 3);
+	const image::Image over = shown(*device, renderer, wall(), view, lineLast);
+	CHECK(pixel(over, 32, 28) == std::array<int, 4>{0, 255, 0, 255});
+	CHECK(pixel(over, 32, 32) == std::array<int, 4>{0, 0, 255, 255});
+
+	Draw lineFirst;
+	lineFirst.line({-0.5, y, 1.5}, {0.5, y, 1.5}, blue, 3);
+	triangle(lineFirst, 1.5, green, Draw::Depth::InScene);
+	CHECK(pixel(shown(*device, renderer, wall(), view, lineFirst), 32, 32) == std::array<int, 4>{0, 255, 0, 255});
+
+	// Behind the wall: hidden in the scene, shown on top. Half opaque, half of each.
+	Draw behind;
+	triangle(behind, 3.0, red, Draw::Depth::InScene);
+	CHECK(near(pixel(shown(*device, renderer, wall(), view, behind), 32, 32)[1], encoded(0.5f)));
+	behind.clear();
+	triangle(behind, 3.0, {1.0f, 0.0f, 0.0f, 0.5f}, Draw::Depth::OnTop);
+	const std::array<int, 4> through = pixel(shown(*device, renderer, wall(), view, behind), 32, 32);
+	CHECK(near(through[0], (255 + encoded(0.5f)) / 2));
+	CHECK(near(through[1], encoded(0.5f) / 2));
 }
 
 TEST_CASE("a target given a scene that changed only a material shows the new material", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
-	const std::shared_ptr<const Target> display = targetFor(*device, view);
-	const Scene red = wall({1.0f, 0.0f, 0.0f});
-	submit(*device, renderer, red, {{display, &view, {}}});
-	CHECK(pixel(display->read(), 32, 32)[0] == 255);
-	const std::size_t meshes = renderer.uploaded().meshes;
-
-	// The same mesh, another material: the target's sets for the old one must not survive it.
-	const Instance& wallOf = red.instances[0];
-	Scene green;
-	green.instances.push_back(Instance{wallOf.mesh, wallOf.worldFromMesh, {Material{{0.0f, 1.0f, 0.0f}}}});
-	green.ambient = red.ambient;
-	green.background = red.background;
-	submit(*device, renderer, green, {{display, &view, {}}});
-	CHECK(renderer.uploaded().meshes == meshes);
-	const std::array<int, 4> now = pixel(display->read(), 32, 32);
+	const Target display(*device, Target::Kind::Display);
+	Scene scene = wall({1.0f, 0.0f, 0.0f});
+	submit(*device, renderer, scene, {{display, view}});
+	CHECK(pixel(display.read(), 32, 32)[0] == 255);
+	scene.instances[0].materials[0].diffuse = {0.0f, 1.0f, 0.0f};
+	submit(*device, renderer, scene, {{display, view}});
+	const std::array<int, 4> now = pixel(display.read(), 32, 32);
 	CHECK(now[0] == 0);
 	CHECK(now[1] == 255);
 }
 
-// --- The grid (render::Grid) ------------------------------------------------------------------------
+// --- Grids (Draw::grid) -------------------------------------------------------------------------
 
 // A floor 8 m across and from 1 m to 12 m ahead, `height` metres below a camera at rest (the camera
 // frame's +Y is down), lit by ambient light alone so it is `colour` everywhere; or no floor when
@@ -503,33 +552,36 @@ static Scene floorScene(std::optional<double> height, image::ColorRGBf colour, i
 	if (!height)
 		return scene;
 	math::Mat4d placement = math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, *height, 6.5});
-	placement = math::rotate(placement, 3.14159265358979323846 / 2, math::Vec3d{1.0, 0.0, 0.0});
+	placement = math::rotate(placement, math::pi<double>() / 2, math::Vec3d{1.0, 0.0, 0.0});
 	placement = math::scale(placement, math::Vec3d{4.0, 5.5, 1.0});
 	scene.instances.push_back(Instance{testing::square(), placement, {Material{colour}}});
 	return scene;
 }
 
 // A grid on the horizontal plane `height` metres below a camera at rest: its lines run across (X) and
-// away (Z), `spacing` apart, in `colour`, with no major lines.
-static Grid gridBelow(double height, double spacing, image::ColorRGBf colour)
+// away (Z), `spacing` apart, in red.
+static Draw gridBelow(double height, double spacing)
 {
-	return Grid{math::Vec3d{0.0, height, 0.0}, math::Vec3d{1.0, 0.0, 0.0}, math::Vec3d{0.0, 0.0, 1.0}, math::Vec2d{20.0}, spacing, 0, colour, colour};
+	Draw draw;
+	const math::RigidTransformd lying{math::angleAxis(math::pi<double>() / 2, math::Vec3d{1.0, 0.0, 0.0}), {0.0, height, 0.0}};
+	draw.grid(lying, math::Vec2d{20.0}, spacing, {1.0f, 0.0f, 0.0f, 1.0f});
+	return draw;
 }
 
 TEST_CASE("a grid line on a surface seen obliquely is drawn as it is with nothing under it", "[render][gpu]")
 {
 	// A floor lying on the grid's plane is the same distance from the eye as the grid at every pixel,
-	// since both are where that pixel's centre ray meets the plane, so it hides none of it (overlay.glsl),
+	// since both are where that pixel's centre ray meets the plane, so it hides none of it (hidden.glsl),
 	// and over a floor the colour of the background, a line drawn on the floor and a line drawn with no
 	// floor are one line.
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const image::ColorRGBf grey{0.5f, 0.5f, 0.5f};
 	const Camera view = testing::pinhole(128, 128, 96, 63.5, 63.5);
-	const Grid grid = gridBelow(0.5, 0.5, {1.0f, 0.0f, 0.0f});
+	const Draw grid = gridBelow(0.5, 0.5);
 	auto drawn = [&](std::optional<double> floor)
 	{
-		return shown(*device, renderer, floorScene(floor, grey, grey), view, overlayOf(grid));
+		return shown(*device, renderer, floorScene(floor, grey, grey), view, grid);
 	};
 	const image::Image on = drawn(0.5);				// the floor on the grid's plane
 	const image::Image clear = drawn(std::nullopt); // no floor: the grid alone
@@ -585,17 +637,17 @@ static int redNear(const image::Image& picture, const camera::CameraModel& model
 
 TEST_CASE("a grid's lines fall where lain's projection puts the plane's lines", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const Camera view = testing::pinhole(128, 128, 96, 63.5, 63.5);
 	const Scene scene = floorScene(std::nullopt, {}, {0.0f, 0.0f, 0.0f});
-	const image::Image picture = shown(*device, renderer, scene, view, overlayOf(gridBelow(0.5, 0.5, {1.0f, 0.0f, 0.0f})));
+	const image::Image picture = shown(*device, renderer, scene, view, gridBelow(0.5, 0.5));
 	REQUIRE(picture.valid());
 
 	// A line is 1 px wide and fades over a pixel each side. Pixel centres lie at most half a pixel
 	// apart across any line, so among the 3 x 3 pixels around a point of it, one is at least half
 	// covered: red at least half of 255 over the black. Halfway between lines there is none.
-	const camera::CameraModel model = testing::modelOf(view);
+	const camera::CameraModel model = view.model;
 	int checked = 0;
 	for (int tenths = 12; tenths <= 40; ++tenths) // along the line x = 0.5, running away
 	{
@@ -625,7 +677,7 @@ TEST_CASE("a grid's lines fall where lain's projection puts the plane's lines", 
 
 TEST_CASE("a wall standing on the grid hides the grid behind it, and not the grid in front of it", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	// A green wall 2 m ahead, its foot on the grid's plane 0.8 m below the camera, so the grid behind it
 	// falls on its pixels and the grid in front of it below them. The points are where the grid's lines
@@ -643,14 +695,14 @@ TEST_CASE("a wall standing on the grid hides the grid behind it, and not the gri
 			scene.instances.push_back(Instance{testing::square(), placement, {Material{{0.0f, 0.5f, 0.0f}}}});
 		}
 		const Camera view = testing::pinhole(96, 96, 64, 47.5, 47.5);
-		return shown(*device, renderer, scene, view, overlayOf(gridBelow(0.8, 0.5, {1.0f, 0.0f, 0.0f})));
+		return shown(*device, renderer, scene, view, gridBelow(0.8, 0.5));
 	};
 	const image::Image open = drawn(false);
 	const image::Image walled = drawn(true);
 	REQUIRE(open.valid());
 	REQUIRE(walled.valid());
 
-	const camera::CameraModel model = testing::modelOf(testing::pinhole(96, 96, 64, 47.5, 47.5));
+	const camera::CameraModel model = testing::pinhole(96, 96, 64, 47.5, 47.5).model;
 	for (const double z : {2.25, 2.5, 2.75}) // behind the wall, on the line x = 0.5
 	{
 		INFO("behind, z = " << z);
@@ -676,15 +728,15 @@ TEST_CASE("a wall standing on the grid hides the grid behind it, and not the gri
 
 TEST_CASE("a grid draws its lines over a surface behind its plane, and nothing over one in front", "[render][gpu]")
 {
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
 	const Camera view = testing::pinhole(128, 128, 96, 63.5, 63.5);
-	const Grid grid = gridBelow(0.5, 0.5, {1.0f, 0.0f, 0.0f});
+	const Draw grid = gridBelow(0.5, 0.5);
 	const image::ColorRGBf green{0.0f, 0.5f, 0.0f};
-	const camera::CameraModel model = testing::modelOf(view);
+	const camera::CameraModel model = view.model;
 	auto drawnWithFloorAt = [&](double height)
 	{
-		return shown(*device, renderer, floorScene(height, green, {0.0f, 0.0f, 0.3f}), view, overlayOf(grid));
+		return shown(*device, renderer, floorScene(height, green, {0.0f, 0.0f, 0.3f}), view, grid);
 	};
 	// 5 cm below the plane, seen through it: the lines are drawn over the floor, and the floor shows
 	// between them, since the grid is transparent there.
@@ -716,61 +768,23 @@ TEST_CASE("a grid draws its lines over a surface behind its plane, and nothing o
 	}
 }
 
-TEST_CASE("an overlay is drawn only where it is recorded, and a capture takes none", "[render][gpu]")
+TEST_CASE("marks go over light of many samples a pixel, and never into distances", "[render][gpu]")
 {
-	// An overlay is not part of the scene: render() takes none, and draws nothing of what a display of
-	// the same scene drew over it, and a capture refuses one. Here the overlay is a grid on the default
-	// Grid's plane, Z = 0, with a camera 2 m above it looking down, so it lands on the floor.
-	REQUIRE_RENDERER(renderer);
+	DEVICE_AND_RENDERER(renderer);
 
-	Scene scene;
-	scene.instances.push_back(Instance{testing::square(), math::scale(math::Mat4d{1.0}, math::Vec3d{3.0, 3.0, 1.0}), {Material{{0.2f, 0.6f, 0.3f}}}});
-	scene.ambient = {1.0f, 1.0f, 1.0f};
-	const Camera atRest = testing::pinhole(64, 64, 48, 31.5, 31.5);
-	const Camera view(math::RigidTransformd{math::angleAxis(3.14159265358979323846, math::Vec3d{1.0, 0.0, 0.0}), math::Vec3d{0.0, 0.0, 2.0}},
-					  atRest.lens(), atRest.depth());
-	Grid grid; // the default: Z = 0, lines every 0.1 m
-	grid.minorColour = grid.majorColour = {1.0f, 0.0f, 0.0f};
+	// The wall through a ray table, 16 rays a pixel, with a line in front of it and one behind.
+	const Camera view = testing::pinhole(64, 64, 64, 31.5, 31.5);
+	const double y = 0.5 / 64; // over the depth, pixel row 32
+	Draw draw;
+	draw.line({-1.0, 1.5 * y, 1.5}, {1.0, 1.5 * y, 1.5}, {1.0f, 0.0f, 0.0f, 1.0f});
+	draw.line({-1.0, 3 * (y + 8.0 / 64), 3.0}, {1.0, 3 * (y + 8.0 / 64), 3.0}, {0.0f, 1.0f, 0.0f, 1.0f});
+	const image::Image light = testing::rendered(*device, renderer, wall(), view, Target::Kind::Light, 4, draw);
+	CHECK(std::abs(testing::pixel(light, 32, 32).r - 1.0f) < 1e-5f);
+	CHECK(std::abs(testing::pixel(light, 32, 32).g) < 1e-5f);
+	CHECK(std::abs(testing::pixel(light, 32, 40).g - 0.5f) < 1e-5f); // the wall hides the second
+	CHECK(testing::pixel(light, 13, 40).g > 0.9f);					 // but not beside it
 
-	const image::Image shownPicture = shown(*device, renderer, scene, view, overlayOf(grid));
-	REQUIRE(shownPicture.valid());
-	int red = 0;
-	for (int y = 0; y < 64; ++y)
-	{
-		for (int x = 0; x < 64; ++x)
-			red = std::max(red, pixel(shownPicture, x, y)[0]);
-	}
-	// The display shows it: a major line every metre, over a floor whose red alone is encoded(0.2),
-	// 124. (A line straddling two pixels covers each by half, measured 189.)
-	CHECK(red > 160);
-
-	// The floor fills both pictures, so every pixel is its colour, and no line is anywhere.
-	auto worstOffFloor = [&](const image::Image& picture)
-	{
-		double worst = 0;
-		for (int y = 0; y < picture.height(); ++y)
-		{
-			for (int x = 0; x < picture.width(); ++x)
-			{
-				const image::ColorRGBAf p = testing::pixel(picture, x, y);
-				worst = std::max({worst, std::abs(p.r - 0.2), std::abs(p.g - 0.6), std::abs(p.b - 0.3)});
-			}
-		}
-		return worst;
-	};
-	const RenderResult rendered = renderer.render(scene, view);
-	REQUIRE(rendered.problems.empty());
-	CHECK(worstOffFloor(rendered.image) < 1e-3);
-
-	const Camera captureCamera(view.worldFromCamera(), ModelLens(std::make_shared<const camera::CameraModel>(testing::modelOf(view))), view.depth());
-	const RenderResult captured = renderer.render(scene, captureCamera);
-	REQUIRE(captured.problems.empty());
-	CHECK(worstOffFloor(captured.image) < 1e-3);
-
-	std::vector<std::string> refused;
-	const std::shared_ptr<const Target> light = targetFor(*device, captureCamera, Target::Kind::Light);
-	const acm::Error error = device->submitSync([&](acm::CommandBuffer& cmd)
-												{ refused = renderer.record(cmd, light, scene, captureCamera, overlayOf(grid)); });
-	REQUIRE_FALSE(error);
-	CHECK(refused.size() == 1);
+	const image::Image marked = testing::rendered(*device, renderer, wall(), view, Target::Kind::Distance, 1, draw);
+	const image::Image plain = testing::rendered(*device, renderer, wall(), view, Target::Kind::Distance);
+	CHECK(std::memcmp(marked.data(), plain.data(), plain.byteSize()) == 0);
 }

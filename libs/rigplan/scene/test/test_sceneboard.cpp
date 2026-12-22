@@ -2,13 +2,15 @@
 // since a renderer registry only grows and test_scene.cpp's must have none. The sheet's geometry is held
 // to the board frame on the CPU, and its plain back on the device (SKIPs where there is none). A ray
 // through the board meets it at its frame and the room behind it in the still scene. And a moving
-// board's frames share every other mesh and texture, so a renderer drawing one after the other copies
-// none of them again.
+// board's frames share every other mesh and texture by pointer, which is what lets a renderer keep them
+// (lain::render's own tests hold it to that).
 
 #include <lain/camera/board/rendering.h>
 #include <lain/camera/projection.h>
 #include <lain/render/renderer.h>
 #include <lain/render/testing/gpu.h>
+#include <lain/render/testing/rendered.h>
+#include <lain/render/testing/testscene.h>
 #include <lain/rigplan/mover.h>
 #include <lain/rigplan/scene.h>
 #include <lain/rigplan/testing/scenecast.h>
@@ -171,8 +173,8 @@ TEST_CASE("a ray through the board meets it at its frame, and the wall behind it
 TEST_CASE("a camera behind a board sees its plain back, not its pattern", "[rigplan][scene][mover][gpu]")
 {
 	registerStandIn();
-	render::Renderer renderer(render::testing::device());
-	REQUIRE(renderer.problems().empty());
+	acm::Device& device = render::testing::device();
+	render::Renderer renderer(device);
 
 	// A board whose squares are all black, at rest 2 m along +Y, between two bulbs.
 	RigPlan plan;
@@ -206,11 +208,9 @@ TEST_CASE("a camera behind a board sees its plain back, not its pattern", "[rigp
 	// round). The renderer lights both sides of a surface, so only the back keeps the print out of view.
 	const auto centreFrom = [&](double y, double pan)
 	{
-		const render::Camera view(mountFromPlacement({0.0, y, 1.5}, Aim{pan, 0.0, 0.0}), render::Pinhole{{33, 33}, {200.0, 200.0, 16.0, 16.0}});
-		const render::RenderResult drawn = renderer.render(scene.scene(), view);
-		REQUIRE(drawn.problems.empty());
-		const float* p = reinterpret_cast<const float*>(drawn.image.data()) + 4 * (16 * 33 + 16);
-		return p[0];
+		render::Camera view = render::testing::pinhole(33, 33, 200.0, 16.0, 16.0);
+		view.worldFromCamera = mountFromPlacement({0.0, y, 1.5}, Aim{pan, 0.0, 0.0});
+		return render::testing::pixel(render::testing::rendered(device, renderer, scene.scene(), view), 16, 16).r;
 	};
 	CHECK(centreFrom(1.0, 0.0) < 1e-3);	  // the black print
 	CHECK(centreFrom(3.0, 180.0) > 0.5f); // the white back, a metre from its bulb
@@ -255,38 +255,36 @@ TEST_CASE("two frames of a rig plan's scene share every mesh and texture", "[rig
 		const render::Instance& was = first.instances[i].instance;
 		const render::Instance& now = later.instances[i].instance;
 		CHECK(now.mesh == was.mesh);
-		CHECK(now.materials == was.materials); // a material's texture compared by its pointer
+		REQUIRE(now.materials.size() == was.materials.size());
+		for (std::size_t m = 0; m < was.materials.size(); ++m)
+			CHECK(now.materials[m].texture == was.materials[m].texture); // by its pointer
 		const bool board = was.mesh == sheet.print || was.mesh == sheet.back;
 		CHECK((was.worldFromMesh == now.worldFromMesh) != board);
 	}
 }
 
-TEST_CASE("drawing one frame after another copies nothing but what moved", "[rigplan][scene][mover][gpu]")
+TEST_CASE("a frame drawn after another shows what it shows alone", "[rigplan][scene][mover][gpu]")
 {
 	registerStandIn();
-	render::Renderer renderer(render::testing::device());
-	REQUIRE(renderer.problems().empty());
+	acm::Device& device = render::testing::device();
+	render::Renderer renderer(device);
 	const RigPlan plan = movingInARoom();
 	const RealisationResult realised = realise(plan);
 	REQUIRE(realised.realisation);
 	const AssetsResult assets = loadSceneAssets(plan);
 	REQUIRE(assets.problems.empty());
 
-	// cam0 sees frame 0, then frame 6: no mesh or texture copied for the second.
-	const render::Camera view(realised.realisation->cameras[0].planFromCamera, render::Pinhole{{64, 36}, {50.0, 50.0, 31.5, 17.5}});
-	REQUIRE(renderer.render(renderScene(plan, *realised.realisation, assets.assets, 0).scene(), view).problems.empty());
-	const render::Renderer::DeviceCopies first = renderer.uploaded();
+	// cam0 sees frame 0, then frame 6, whose meshes and textures the renderer then holds already; and a
+	// renderer that draws frame 6 alone, holding nothing, shows the same.
+	render::Camera view = render::testing::pinhole(64, 36, 50.0, 31.5, 17.5);
+	view.worldFromCamera = realised.realisation->cameras[0].planFromCamera;
+	const image::Image first = render::testing::rendered(device, renderer, renderScene(plan, *realised.realisation, assets.assets, 0).scene(), view);
 	const render::Scene later = renderScene(plan, *realised.realisation, assets.assets, 6).scene();
-	const render::RenderResult followed = renderer.render(later, view);
-	CHECK(renderer.uploaded().meshes == first.meshes);
-	CHECK(renderer.uploaded().textures == first.textures);
-
-	// And it shows what a renderer that drew frame 6 alone shows.
-	render::Renderer fresh(render::testing::device());
-	const render::RenderResult alone = fresh.render(later, view);
-	REQUIRE(followed.problems.empty());
-	REQUIRE(alone.problems.empty());
-	CHECK(std::memcmp(followed.image.data(), alone.image.data(), alone.image.byteSize()) == 0);
+	const image::Image followed = render::testing::rendered(device, renderer, later, view);
+	render::Renderer fresh(device);
+	const image::Image alone = render::testing::rendered(device, fresh, later, view);
+	CHECK(std::memcmp(followed.data(), alone.data(), alone.byteSize()) == 0);
+	CHECK(std::memcmp(followed.data(), first.data(), first.byteSize()) != 0); // the board moved
 }
 
 TEST_CASE("a board whose drawing changed is drawn again, and one that only moved is not", "[rigplan][scene][mover]")
