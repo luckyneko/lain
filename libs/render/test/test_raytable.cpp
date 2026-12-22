@@ -14,7 +14,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -27,17 +26,9 @@ using namespace lain::render;
 using detail::RayTable;
 using detail::RayTableResult;
 using detail::RayTableSettings;
-
-static constexpr std::array<camera::CubeFace, 5> kAxes = {camera::CubeFace::Front, camera::CubeFace::Right, camera::CubeFace::Left, camera::CubeFace::Down, camera::CubeFace::Up};
+using render::testing::modelOf;
 
 static constexpr int kSamples = 4; // rays a side, a target's own default
-
-static camera::CameraModel modelOf(const camera::CameraModelParameters& parameters)
-{
-	const camera::ModelResult result = camera::CameraModel::create(parameters);
-	REQUIRE(result.model.has_value());
-	return *result.model;
-}
 
 static RayTable tableOf(const camera::CameraModel& model, const RayTableSettings& settings = {})
 {
@@ -58,15 +49,38 @@ static double along(camera::CubeFace axis, const math::Vec3d& d)
 static std::vector<camera::CubeFace> plausibleAxes(const math::Vec3d& d, double slack)
 {
 	double best = -std::numeric_limits<double>::infinity();
-	for (camera::CubeFace axis : kAxes)
+	for (camera::CubeFace axis : camera::kCubeFaces)
 		best = std::max(best, along(axis, d));
 	std::vector<camera::CubeFace> axes;
-	for (camera::CubeFace axis : kAxes)
+	for (camera::CubeFace axis : camera::kCubeFaces)
 	{
 		if (along(axis, d) >= best - slack)
 			axes.push_back(axis);
 	}
 	return axes;
+}
+
+// Whether a remap has `tile` add a sub-sample at face coordinate `texel` (remap.comp's rule): its floor
+// lies in the tile's interior, which an open edge does not bound.
+static bool accepts(const RayTable::Tile& tile, const math::Vec2d& texel)
+{
+	const double u = std::floor(texel.x), v = std::floor(texel.y);
+	return (tile.openLeft || u >= tile.first.x) && (tile.openRight || u < tile.last.x) && (tile.openTop || v >= tile.first.y) &&
+		   (tile.openBottom || v < tile.last.y);
+}
+
+// The face of `table` a remap gives direction `d` to (an index into its faces()), or none when that is
+// one the table lacks, which no ray of the image is.
+static std::optional<std::size_t> faceOf(const RayTable& table, const math::Vec3d& d)
+{
+	if (!table.cube())
+		return std::size_t{0};
+	for (std::size_t f = 0; f < table.faces().size(); ++f)
+	{
+		if (table.faces()[f].axis() == camera::cubeFaceOf(d))
+			return f;
+	}
+	return std::nullopt;
 }
 
 // Whether `d` (a ray of pixel `pixel`) has exactly one tile on face `face`, which draws its whole
@@ -78,7 +92,7 @@ static bool covered(const RayTable& table, std::size_t face, const math::Vec3d& 
 	int owners = 0;
 	for (const RayTable::Tile& tile : table.tiles())
 	{
-		if (tile.face == face && tile.accepts(texel))
+		if (tile.face == face && accepts(tile, texel))
 		{
 			owner = &tile;
 			++owners;
@@ -134,7 +148,7 @@ TEST_CASE("a direction lands on a face where a pinhole turned to the face's axis
 	// So texel must agree with how the renderer projects (View::clipFromView), from a camera that is
 	// not at rest, on every face.
 	const math::RigidTransformd worldFromCamera{math::angleAxis(0.7, math::normalize(math::Vec3d{0.3, -1.0, 0.4})), {1.5, -0.25, 2.0}};
-	for (camera::CubeFace axis : kAxes)
+	for (camera::CubeFace axis : camera::kCubeFaces)
 	{
 		const RayTable::Face face(axis, 310.5, {201.25, 177.75}, {0, 0}, {399, 359}, 1);
 		const detail::View view = face.view(worldFromCamera, 0.05, 100, face.first(), face.last());
@@ -256,7 +270,7 @@ TEST_CASE("a narrow lens is one front face; a fisheye is the cube's", "[render][
 	for (std::size_t f = 0; f < fisheye.faces().size(); ++f)
 	{
 		const RayTable::Face& face = fisheye.faces()[f];
-		CHECK(face.axis() == kAxes[f]);
+		CHECK(face.axis() == camera::kCubeFaces[f]);
 		CHECK(face.focal() == fisheye.faces()[0].focal()); // one density, so nothing steps at a seam
 		// The cube's major-axis faces serve rays at most 54.7 degrees off their axis, plus a cell's spread.
 		INFO("near scale " << face.nearScale());
@@ -287,7 +301,7 @@ TEST_CASE("every step of a pixel spans at least m texels of the face its centre 
 		{
 			for (std::size_t x = 0; x < w; ++x)
 			{
-				const std::optional<std::size_t> face = table.faceOf(table.direction(double(x), double(y)));
+				const std::optional<std::size_t> face = faceOf(table, table.direction(double(x), double(y)));
 				if (!face)
 				{
 					++faceless;
@@ -372,11 +386,11 @@ TEST_CASE("a ray on a seam between faces, or where three meet, is drawn by each 
 		REQUIRE(table.cube());
 		std::size_t checked = 0, failures = 0;
 		std::string first;
-		for (std::size_t a = 0; a < kAxes.size(); ++a)
+		for (std::size_t a = 0; a < camera::kCubeFaces.size(); ++a)
 		{
-			for (std::size_t b = a + 1; b < kAxes.size(); ++b)
+			for (std::size_t b = a + 1; b < camera::kCubeFaces.size(); ++b)
 			{
-				const math::Vec3d axisA = camera::cameraFromFace(kAxes[a])[2], axisB = camera::cameraFromFace(kAxes[b])[2];
+				const math::Vec3d axisA = camera::cameraFromFace(camera::kCubeFaces[a])[2], axisB = camera::cameraFromFace(camera::kCubeFaces[b])[2];
 				if (math::dot(axisA, axisB) != 0.0)
 					continue; // opposite faces share no seam
 				const math::Vec3d across = math::cross(axisA, axisB);

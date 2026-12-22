@@ -2,6 +2,7 @@
 // each texel judged against the distance along its centre's ray to the squares the scene is made of,
 // worked out here by intersecting that ray with each. SKIPs where the machine has no device.
 
+#include <lain/image/imageview.h>
 #include <lain/render/renderer.h>
 #include <lain/render/testing/gpu.h>
 #include <lain/render/testing/rendered.h>
@@ -19,11 +20,6 @@
 
 using namespace lain;
 using namespace lain::render;
-
-// The renderer under test, on each kind of device this machine offers (testing::device()).
-#define DEVICE_AND_RENDERER(name)             \
-	acm::Device* device = &testing::device(); \
-	Renderer name(*device)
 
 // A scene of testing::square()s, one instance each at these placements.
 static Scene squares(const std::vector<math::Mat4d>& placements)
@@ -121,7 +117,7 @@ static bool settled(const std::vector<math::Mat4d>& placements, const Camera& vi
 
 static float at(const image::Image& distances, int x, int y)
 {
-	return reinterpret_cast<const float*>(distances.data())[std::size_t(y) * distances.width() + x];
+	return distances.as<image::ColorGrayf>()(x, y).x;
 }
 
 TEST_CASE("a texel's distance is along its centre's ray to what it meets, on a tilted plane and a box", "[render][gpu]")
@@ -266,11 +262,22 @@ TEST_CASE("a texel on a silhouette is one surface's distance, never a blend of t
 	CHECK(blended == 0);
 }
 
-TEST_CASE("distances through a distorted camera are refused, saying why", "[render][gpu]")
+TEST_CASE("distances are refused through a distorted camera, and with marks, saying why", "[render][gpu]")
 {
 	DEVICE_AND_RENDERER(renderer);
 	Target target(*device, Target::Kind::Distance);
-	const Result result = renderer.render(target, Scene{}, Camera{*camera::CameraModel::create(testing::strongCamera(1, 0.125)).model});
-	CHECK(result.status == Result::Status::Refused);
-	CHECK(result.reason.find("distorted") != std::string::npos);
+	Draw line;
+	line.line({-1.0, 0.0, 1.5}, {1.0, 0.0, 1.5}, {1.0f, 0.0f, 0.0f, 1.0f});
+	const Camera pinhole = testing::pinhole(64, 64, 64, 31.5, 31.5);
+	const Result bent = renderer.render(target, Scene{}, Camera{testing::modelOf(testing::strongCamera(1, 0.125))});
+	CHECK(bent.status == Result::Status::Refused);
+	CHECK(bent.reason.find("distorted") != std::string::npos);
+	const Result marked = renderer.render(target, testing::wall(), pinhole, line);
+	CHECK(marked.status == Result::Status::Refused);
+	CHECK(marked.reason.find("marks") != std::string::npos);
+	CHECK_FALSE(target.picture().valid());
+
+	Draw cleared = line; // a list with nothing in it asks for no mark
+	cleared.clear();
+	CHECK(renderer.render(target, testing::wall(), pinhole, cleared).drawn());
 }

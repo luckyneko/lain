@@ -8,7 +8,6 @@
 // (hidden.glsl), compared at the pixel that point falls in. Blended in the target's encoding.
 
 #include "frame.glsl"
-#include "mark.glsl"
 #include "hidden.glsl"
 
 layout(location = 0) flat in vec4 ends;

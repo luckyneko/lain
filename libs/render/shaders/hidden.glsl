@@ -1,11 +1,13 @@
 // What every mark of a Draw (lain::render::Draw) shares, for its fragment shader: the one rule that hides
-// a mark behind the scene. Needs mark.glsl first, and GL_EXT_samplerless_texture_functions.
+// a mark behind the scene. Needs GL_EXT_samplerless_texture_functions.
 //
 // A mark is not depth tested by the device. Its samples would be, each against the surface at that
 // sample, and a 1 px line on a surface seen obliquely then loses up to three quarters of its coverage
 // to the very surface it lies on (its depth is the same across its width, the surface's is not). So
 // the scene's distances are drawn first, one sample a pixel (distance.frag), and a mark compares its
 // own distance from the eye with the scene's at the pixel it stands for, with a tolerance.
+
+#include "mark.glsl"
 
 // The scene's distance from the eye along each pixel's centre ray, or infinity where it shows nothing.
 layout(set = 0, binding = 2) uniform texture2D distances;

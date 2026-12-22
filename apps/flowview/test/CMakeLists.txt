@@ -158,12 +158,7 @@ if(TARGET lain::camera::opencv)
 		lain::testing lain::warnings Catch2::Catch2WithMain
 	)
 
-	acm_stage_vulkan_runtime(test-flowview-capture)
-	# Where the CPU driver is staged beside it, a missing CPU device fails the case rather than skipping
-	# it (gpu.h), so a build whose staging broke cannot pass by drawing nothing.
-	if(ACM_SWIFTSHADER_ICD)
-		target_compile_definitions(test-flowview-capture PRIVATE LAIN_EXPECT_CPU_DEVICE)
-	endif()
+	lain_test_on_devices(test-flowview-capture)
 	if(TARGET lain::io::video::ffmpeg)
 		lain_ffmpeg_stage_runtime(test-flowview-capture)
 	endif()

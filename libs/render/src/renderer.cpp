@@ -2,6 +2,7 @@
 
 #include "assets.h"
 #include "blocks.h"
+#include "buffers.h"
 #include "checks.h"
 #include "markdrawing.h"
 #include "markprogram.h"
@@ -20,7 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
-#include <variant>
+#include <utility>
 #include <vector>
 
 namespace lain::render
@@ -44,7 +45,7 @@ namespace lain::render
 		Target distances; // how far the scene is, which hides a Draw's marks
 
 		acm::CommandPool pool; // what a render that submits itself records into
-		std::string problem;   // why it can draw nothing; empty when it can
+		acm::Error error;	   // why it can draw nothing, or nothing
 	};
 
 	static Result refused(std::string reason)
@@ -67,13 +68,11 @@ namespace lain::render
 		, distances(of, Target::Kind::Distance)
 		, pool(of.createCommandPool())
 	{
+		detail::keepFirst(error, {surfaces.error(), marks.error(), remap.error(), assets.error(), pool.error()});
+		if (error)
+			error = acm::Error("the device refused the renderer: " + error.message());
 		if (!of.valid()) // what an invalid device makes is invalid too, and says no more than that
-			problem = "the renderer was made on no device";
-		for (const acm::Error& error : {surfaces.error(), marks.error(), remap.error(), assets.error(), pool.error()})
-		{
-			if (error && problem.empty())
-				problem = "the device refused the renderer: " + error.message();
-		}
+			error = acm::Error("the renderer was made on no device");
 	}
 
 	Renderer::Renderer(acm::Device& device)
@@ -81,26 +80,7 @@ namespace lain::render
 	{
 	}
 
-	Renderer::Renderer(Renderer&&) noexcept = default;
-	Renderer& Renderer::operator=(Renderer&&) noexcept = default;
 	Renderer::~Renderer() = default;
-
-	static bool distorted(const Camera& camera)
-	{
-		return !std::holds_alternative<camera::NoDistortion>(camera.model.distortion());
-	}
-
-	// Why `camera`'s picture with `draw` cannot go into `target`, whatever the scene, or empty.
-	static std::string pairingProblem(const Target& target, const Camera& camera, const Draw& draw)
-	{
-		if (target.samples() == 0)
-			return "the target takes no samples a pixel";
-		if (distorted(camera) && target.kind() == Target::Kind::Distance)
-			return "distances are not drawn through a distorted camera yet";
-		if (distorted(camera) && !draw.marks().empty())
-			return "marks are not drawn over what a distorted camera sees yet";
-		return {};
-	}
 
 	// What a `kind` target is cleared to before a scene is drawn into it: the background, with alpha 0 so
 	// coverage reads back; or no surface, for distances; or, for a display, the background as the shaders
@@ -135,16 +115,12 @@ namespace lain::render
 	Result Renderer::State::record(acm::CommandBuffer& cmd, Target& target, const Scene& scene, const Camera& camera, const Draw& draw, bool wait)
 	{
 		// Everything that can be refused comes before a command is recorded or the target is touched.
-		if (!problem.empty())
-			return refused(problem);
-		if (const acm::Error error = cmd.error())
-			return refused("the command buffer has already failed: " + error.message());
-		for (std::string& found : std::array<std::string, 4>{detail::cameraProblem(camera), pairingProblem(target, camera, draw), detail::sceneProblem(scene),
-															 detail::drawProblem(draw)})
-		{
-			if (!found.empty())
-				return refused(std::move(found));
-		}
+		if (error)
+			return refused(error.message());
+		if (const acm::Error failed = cmd.error())
+			return refused("the command buffer has already failed: " + failed.message());
+		if (std::string problem = detail::renderProblem(target, scene, camera, draw); !problem.empty())
+			return refused(std::move(problem));
 		assets.prune();
 		const Target::Kind kind = target.kind();
 		const camera::ImageGeometry image = camera.model.image();
@@ -152,19 +128,20 @@ namespace lain::render
 		// The views the scene is seen from: a ray table's tiles, or the camera's own.
 		std::optional<detail::RemapDrawing> remapped;
 		std::vector<detail::FrameConstants> views;
-		if (distorted(camera) || (kind == Target::Kind::Light && target.samples() > 1))
+		if (detail::distorted(camera) || (kind == Target::Kind::Light && target.samples() > 1))
 		{
-			std::string why;
-			const std::shared_ptr<const detail::DeviceRayTable> table = rays.of(camera.model, wait, why);
-			if (!table)
-				return why.empty() ? Result{Result::Status::Building} : refused("the camera cannot be drawn through: " + why);
+			if (!rays.ready(camera.model, wait))
+				return {Result::Status::Building};
+			if (rays.error())
+				return refused("the camera cannot be drawn through: " + rays.error().message());
+			const std::shared_ptr<const detail::DeviceRayTable>& table = rays.table();
 			for (const detail::RayTable::Tile& tile : table->tiles)
 			{
 				const detail::View view = table->faces[tile.face].view(camera.worldFromCamera, camera.nearPlane, camera.farPlane, tile.first, tile.last);
 				views.push_back(detail::frameConstants(view, scene.ambient, scene.lights.size(), false));
 			}
-			if (const acm::Error error = tiles.fit(*device, *table))
-				return deviceRefused("the drawing", error);
+			if (const acm::Error refusal = tiles.fit(*device, *table))
+				return deviceRefused("the drawing", refusal);
 			remapped.emplace(*device, remap, tiles, table);
 			if (remapped->error())
 				return deviceRefused("the drawing", remapped->error());
@@ -174,20 +151,20 @@ namespace lain::render
 		views.push_back(detail::frameConstants(own, scene.ambient, scene.lights.size(), kind == Target::Kind::Display));
 
 		const detail::SceneDrawing surfacesDrawn(*device, surfaces, assets, scene, views);
-		if (!surfacesDrawn.problem().empty())
-			return refused(surfacesDrawn.problem());
+		if (surfacesDrawn.error())
+			return refused(surfacesDrawn.error().message());
 
 		std::optional<detail::MarkDrawing> marksDrawn;
-		if (!draw.marks().empty() && kind != Target::Kind::Distance)
+		if (!draw.marks().empty())
 		{
-			if (const acm::Error error = distances.resize(image))
-				return deviceRefused("the scene's distances", error);
+			if (const acm::Error refusal = distances.resize(image))
+				return deviceRefused("the scene's distances", refusal);
 			marksDrawn.emplace(*device, marks, draw, surfacesDrawn.views(), ownView, distances.picture().texture());
-			if (!marksDrawn->problem().empty())
-				return refused(marksDrawn->problem());
+			if (marksDrawn->error())
+				return refused(marksDrawn->error().message());
 		}
-		if (const acm::Error error = target.resize(image))
-			return deviceRefused("the target's picture", error);
+		if (const acm::Error refusal = target.resize(image))
+			return deviceRefused("the target's picture", refusal);
 
 		// Recorded without checking each call: the command buffer keeps the first error.
 		if (marksDrawn)
@@ -206,24 +183,20 @@ namespace lain::render
 		if (marksDrawn)
 			marksDrawn->record(cmd, marks, kind);
 		cmd.endRendering();
-		if (const acm::Error error = cmd.error())
-			return deviceRefused("the drawing", error);
+		if (const acm::Error failed = cmd.error())
+			return deviceRefused("the drawing", failed);
 		return {Result::Status::Drawn};
 	}
 
 	Result Renderer::render(acm::CommandBuffer& cmd, Target& target, const Scene& scene, const Camera& camera, const Draw& draw)
 	{
-		if (!m)
-			return refused("the renderer was moved from");
 		return m->record(cmd, target, scene, camera, draw, false);
 	}
 
 	Result Renderer::render(Target& target, const Scene& scene, const Camera& camera, const Draw& draw)
 	{
-		if (!m)
-			return refused("the renderer was moved from");
-		if (!m->problem.empty())
-			return refused(m->problem);
+		if (m->error)
+			return refused(m->error.message());
 		acm::CommandBuffer cmd = m->pool.allocate();
 		if (const acm::Error error = cmd.valid() ? cmd.begin() : cmd.error())
 			return deviceRefused("a command buffer", error);

@@ -2,12 +2,19 @@
 
 #include <lain/image/image.h>
 #include <lain/render/renderer.h>
+#include <lain/render/testing/gpu.h>
 
 #include <archimedes/acmDevice.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+
+// The device this run of a [gpu] case draws on (testing::device(), asked once at the top of the case), as
+// the pointer `device`, and the renderer under test, `name`, on it.
+#define DEVICE_AND_RENDERER(name)                             \
+	acm::Device* device = &::lain::render::testing::device(); \
+	::lain::render::Renderer name(*device)
 
 namespace lain::render::testing
 {

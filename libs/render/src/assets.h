@@ -12,7 +12,6 @@
 
 #include <map>
 #include <memory>
-#include <string>
 
 namespace lain::render::detail
 {
@@ -34,19 +33,16 @@ namespace lain::render::detail
 		// The device's first refusal, or nothing.
 		const acm::Error& error() const { return m_error; }
 
-		// `source` on the device, checked (mesh::validate) and copied when it is new. nullptr, with why in
-		// `problem`, when it is not a usable mesh or the device refuses it. Good until the next prune().
-		const MeshBuffers* mesh(const std::shared_ptr<const mesh::Mesh>& source, std::string& problem);
+		// Makes `buffers` the copy of `source`, checked (mesh::validate) and copied when it is new. Returns
+		// why not, when it is not a usable mesh or the device refuses it.
+		acm::Error mesh(const std::shared_ptr<const mesh::Mesh>& source, MeshBuffers& buffers);
 
 		// The same for a texture: 8-bit sRGB RGBA with its mip levels, which the device decodes to linear
 		// light before it filters. Any other format is converted to it first.
-		const acm::Texture* texture(const std::shared_ptr<const image::Image>& source, std::string& problem);
+		acm::Error texture(const std::shared_ptr<const image::Image>& source, acm::Texture& texture);
 
 		// Fills the binding of a material that has no texture. No shader uses what it holds.
 		const acm::Texture& noTexture() const { return m_noTexture; }
-
-		// How many meshes and textures it holds copies of.
-		std::size_t size() const { return m_meshes.size() + m_textures.size(); }
 
 		// Lets go of every copy whose source nothing else holds any more.
 		void prune();

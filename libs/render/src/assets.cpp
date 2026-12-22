@@ -1,13 +1,12 @@
 #include "assets.h"
 
 #include "blocks.h"
+#include "buffers.h"
 
 #include <lain/image/convert.h>
-#include <lain/string/format.h>
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -49,55 +48,50 @@ namespace lain::render::detail
 		m_error = m_noTexture.valid() ? m_noTexture.upload(white, sizeof(white)) : m_noTexture.error();
 	}
 
-	const MeshBuffers* Assets::mesh(const std::shared_ptr<const mesh::Mesh>& source, std::string& problem)
+	acm::Error Assets::mesh(const std::shared_ptr<const mesh::Mesh>& source, MeshBuffers& buffers)
 	{
 		if (const MeshBuffers* held = find(m_meshes, source))
-			return held;
+		{
+			buffers = *held;
+			return {};
+		}
 		const std::vector<std::string> invalid = mesh::validate(*source);
 		if (!invalid.empty())
-		{
-			problem = "a mesh: " + invalid.front();
-			return nullptr;
-		}
-		const std::vector<Vertex> vertices = verticesOf(*source);
-		const std::size_t vertexBytes = vertices.size() * sizeof(Vertex);
-		const std::size_t indexBytes = source->indices.size() * sizeof(std::uint32_t);
-		MeshBuffers copy{m_device->createBuffer(vertexBytes, acm::BufferUsage::Vertex), m_device->createBuffer(indexBytes, acm::BufferUsage::Index)};
-		acm::Error error = copy.vertices.valid() ? copy.vertices.write(vertices.data(), vertexBytes) : copy.vertices.error();
+			return acm::Error("a mesh: " + invalid.front());
+		MeshBuffers copy;
+		acm::Error error = makeBuffer(*m_device, acm::BufferUsage::Vertex, verticesOf(*source), copy.vertices);
 		if (!error)
-			error = copy.indices.valid() ? copy.indices.write(source->indices.data(), indexBytes) : copy.indices.error();
+			error = makeBuffer(*m_device, acm::BufferUsage::Index, source->indices, copy.indices);
 		if (error)
-		{
-			problem = "the device refused a mesh: " + error.message();
-			return nullptr;
-		}
-		return &(m_meshes[source.get()] = {source, std::move(copy)}).copy;
+			return acm::Error("the device refused a mesh: " + error.message());
+		buffers = copy;
+		m_meshes[source.get()] = {source, std::move(copy)};
+		return {};
 	}
 
-	const acm::Texture* Assets::texture(const std::shared_ptr<const image::Image>& source, std::string& problem)
+	acm::Error Assets::texture(const std::shared_ptr<const image::Image>& source, acm::Texture& texture)
 	{
 		if (const acm::Texture* held = find(m_textures, source))
-			return held;
+		{
+			texture = *held;
+			return {};
+		}
 		image::Image converted;
 		if (source->pixelFormat() != image::PixelFormat::RGBA8 || source->colorSpace() != image::ColorSpace::sRGB)
 		{
 			converted = image::convert(*source, image::PixelFormat::RGBA8, image::ColorSpace::sRGB);
 			if (!converted.valid())
-			{
-				problem = "a texture could not be converted to 8-bit sRGB";
-				return nullptr;
-			}
+				return acm::Error("a texture could not be converted to 8-bit sRGB");
 		}
 		const image::Image& pixels = converted.valid() ? converted : *source;
 		acm::TextureConfig config;
 		config.mipmapped = true;
 		acm::Texture copy = m_device->createTexture(acm::Format::R8G8B8A8_Srgb, acm::Extent2D{std::uint32_t(pixels.width()), std::uint32_t(pixels.height())}, config);
 		if (const acm::Error error = copy.valid() ? copy.upload(pixels.data(), pixels.byteSize()) : copy.error())
-		{
-			problem = "the device refused a texture: " + error.message();
-			return nullptr;
-		}
-		return &(m_textures[source.get()] = {source, std::move(copy)}).copy;
+			return acm::Error("the device refused a texture: " + error.message());
+		texture = copy;
+		m_textures[source.get()] = {source, std::move(copy)};
+		return {};
 	}
 
 	void Assets::prune()

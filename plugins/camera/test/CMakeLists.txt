@@ -126,10 +126,7 @@ if(TARGET lain::render AND TARGET lain::camera::opencv)
 		Catch2::Catch2WithMain
 	)
 	lain_opencv_stage_runtime(test-camera-capture)
-	acm_stage_vulkan_runtime(test-camera-capture)
-	if(ACM_SWIFTSHADER_ICD)
-		target_compile_definitions(test-camera-capture PRIVATE LAIN_EXPECT_CPU_DEVICE)
-	endif()
+	lain_test_on_devices(test-camera-capture)
 	catch_discover_tests(test-camera-capture TEST_PREFIX "(camera::capture) " ${LAIN_TEST_DL_PATHS})
 endif()
 
@@ -154,9 +151,6 @@ if(TARGET lain::render AND TARGET lain::camera::opencv AND TARGET lain::camera::
 		Catch2::Catch2WithMain
 	)
 	lain_opencv_stage_runtime(test-camera-comparison)
-	acm_stage_vulkan_runtime(test-camera-comparison)
-	if(ACM_SWIFTSHADER_ICD)
-		target_compile_definitions(test-camera-comparison PRIVATE LAIN_EXPECT_CPU_DEVICE)
-	endif()
+	lain_test_on_devices(test-camera-comparison)
 	catch_discover_tests(test-camera-comparison TEST_PREFIX "(camera::comparison) " ${LAIN_TEST_DL_PATHS} PROPERTIES PROCESSORS 4)
 endif()

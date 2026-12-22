@@ -15,6 +15,7 @@
 #include <lain/camera/testing/testboard.h>
 #include <lain/camera/testing/texturedscene.h>
 #include <lain/image/convert.h>
+#include <lain/image/imageview.h>
 #include <lain/image/procedural.h>
 #include <lain/image/transfercurve.h>
 #include <lain/render/renderer.h>
@@ -44,6 +45,7 @@
 
 using namespace lain;
 using namespace lain::camera;
+using render::testing::modelOf;
 
 static void ensureBackends()
 {
@@ -53,13 +55,6 @@ static void ensureBackends()
 		return true;
 	}();
 	(void)once;
-}
-
-static CameraModel modelOf(const CameraModelParameters& parameters)
-{
-	const ModelResult result = CameraModel::create(parameters);
-	REQUIRE(result.model.has_value());
-	return *result.model;
 }
 
 static board::Rendering renderingOf(const board::Specification& spec, std::uint32_t pixelsPerSquare)
@@ -324,9 +319,9 @@ static image::Image greyLevels(acm::Device& device, render::Renderer& renderer, 
 {
 	const image::Image picture = render::testing::rendered(device, renderer, scene, render::Camera{model}, render::Target::Kind::Light, 4);
 	image::Image grey(picture.width(), picture.height(), image::PixelFormat::Gray8, image::ColorSpace::sRGB);
-	const float* light = reinterpret_cast<const float*>(picture.data());
-	for (std::size_t p = 0; p < std::size_t(grey.width()) * std::size_t(grey.height()); ++p)
-		grey.data()[p] = std::uint8_t(std::clamp(std::lround(light[4 * p] * 255.0f), 0L, 255L));
+	const auto light = picture.as<image::ColorRGBAf>();
+	std::transform(light.begin(), light.end(), grey.data(), [](const image::ColorRGBAf& p)
+				   { return std::uint8_t(std::clamp(std::lround(p.r * 255.0f), 0L, 255L)); });
 	return grey;
 }
 

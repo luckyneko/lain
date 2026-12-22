@@ -191,6 +191,7 @@ endif()
 # The benchmarks run on Catch2 too, as their cases' tests do, without registering anything with ctest.
 if(LAIN_BUILD_TESTING OR LAIN_BUILD_BENCHMARK)
 	include(addcatch2)
+	include(lainDeviceTests)
 endif()
 
 # ---- Libraries (lain::<name>) -----------------------------------------------

@@ -16,9 +16,10 @@ and overrides it where they differ.
   #3's CI tiers), so it holds both.
 - **Last verified** on `feature/M15`, 2026-12-01, after merging `develop` again: `ctest -j8`
   **1728/1728** MSVC Release (toolset 14.52), with video, OpenCV and Ceres on. MSVC Debug was last
-  run on 2026-11-19, 1720/1720. CI was last green on all
-  eight jobs at `178a5b0` ([run 44204963901](https://github.com/luckyneko/lain/actions/runs/44204963901)); GCC and
-  macOS are built only there. gui-mode is verified by the repo owner's eyeball on a Metal machine,
+  run on 2026-11-19, 1720/1720. After the render redesign and its cleanup, 2026-12-22: **1748/1748**
+  macOS Release. CI was last green on all eight jobs at `13a6b37`
+  ([run 50972337720](https://github.com/luckyneko/lain/actions/runs/50972337720)), the redesign before its
+  cleanup; GCC is built only there. gui-mode is verified by the repo owner's eyeball on a Metal machine,
   never by CI.
 - **What is owed** is WORK.md's *Outstanding work — one index*: every unfinished milestone item,
   deferred feature, known defect and standing refusal, each pointing at the section that owns it.

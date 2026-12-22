@@ -49,11 +49,8 @@ target_link_libraries(test-app PRIVATE
 
 # The [gpu] cases open a real window, and on macOS the loader finds no driver unless the vendored
 # MoltenVK ICD sits beside the executable — without it they fail on the instance before a window
-# exists, however LAIN_GUI_SMOKE is set. No-op elsewhere.
-acm_stage_vulkan_runtime(test-app)
-# Where the CPU driver is staged beside it, --device cpu must find the CPU device rather than skip.
-if(ACM_SWIFTSHADER_ICD)
-	target_compile_definitions(test-app PRIVATE LAIN_EXPECT_CPU_DEVICE)
-endif()
+# exists, however LAIN_GUI_SMOKE is set. And where the CPU driver is staged, --device cpu must find the
+# CPU device rather than skip.
+lain_test_on_devices(test-app)
 
 catch_discover_tests(test-app TEST_PREFIX "(app) " ${LAIN_TEST_DL_PATHS})

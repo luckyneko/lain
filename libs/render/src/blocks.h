@@ -1,8 +1,8 @@
 #pragma once
 
-// What lain::render's shaders read, as the host writes it: their blocks, std430 for the storage buffers
-// and std140 for the uniforms, their push constants, and a mesh's vertex. Each must match its
-// declaration in shaders/ exactly. Private to lain::render.
+// What lain::render's shaders read, as the host writes it: the std430 records of their storage buffers,
+// their push constants, and a mesh's vertex. Each must match its declaration in shaders/ exactly. Private
+// to lain::render.
 
 #include <lain/math/types.h>
 
@@ -82,24 +82,14 @@ namespace lain::render::detail
 	};
 	static_assert(sizeof(TileConstants) == 80, "a Tile is 80 bytes under std430");
 
-	// A band of a ray table (remap.comp's Band), std140.
-	struct BandConstants
-	{
-		std::int32_t rows[4]; // the band's first camera row, then its end, then the image's width
-	};
-
-	// What a clearing of a band's sums pushes (clear.comp's Push): how many pixels it holds.
-	struct ClearPush
-	{
-		std::uint32_t width;
-		std::uint32_t rows;
-	};
-
-	// What a remap pushes (remap.comp's Push): the tile it adds, and s, its rays a side per pixel.
+	// What a remap pushes (remap.comp's Push): the tile it adds, the band it adds it to, and how.
 	struct RemapPush
 	{
 		std::uint32_t tile;
-		std::uint32_t samples;
+		std::uint32_t samples; // s, its rays a side per pixel
+		std::int32_t first;	   // the band's first camera row
+		std::int32_t end;	   // and its end
+		std::int32_t width;	   // the camera's image
 	};
 
 	// What a resolve pushes (resolve.vert's and resolve.frag's Push): the band it draws, and how.

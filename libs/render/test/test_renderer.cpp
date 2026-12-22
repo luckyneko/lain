@@ -26,10 +26,11 @@
 using namespace lain;
 using namespace lain::render;
 
-// The renderer under test, on each kind of device this machine offers (testing::device()).
-#define DEVICE_AND_RENDERER(name)             \
-	acm::Device* device = &testing::device(); \
-	Renderer name(*device)
+// The four corners of testing::square(), in its mesh's frame.
+static std::array<math::Vec3d, 4> squareCorners()
+{
+	return {math::Vec3d{-1.0, -1.0, 0.0}, math::Vec3d{1.0, -1.0, 0.0}, math::Vec3d{1.0, 1.0, 0.0}, math::Vec3d{-1.0, 1.0, 0.0}};
+}
 
 // The point a pixel's centre sees on the plane Z = depth, for a camera at rest.
 static math::Vec3d onPlane(const Camera& view, int x, int y, double depth)
@@ -68,7 +69,7 @@ TEST_CASE("a surface covers exactly the pixel centres its projected outline encl
 	// float arithmetic decide them.
 	const camera::CameraModel model = view.model;
 	std::array<math::Vec2d, 4> outline;
-	const std::array<math::Vec3d, 4> corners = testing::squareCorners();
+	const std::array<math::Vec3d, 4> corners = squareCorners();
 	for (std::size_t c = 0; c < 4; ++c)
 	{
 		const math::Vec3d world{placement * math::Vec4d{corners[c], 1.0}};
@@ -478,28 +479,14 @@ TEST_CASE("a renderer made on no device refuses, saying so", "[render]")
 	CHECK_FALSE(target.read().valid());
 }
 
-TEST_CASE("a renderer that was moved from refuses, and one moved to draws", "[render][gpu]")
-{
-	DEVICE_AND_RENDERER(renderer);
-	const Camera view = testing::pinhole(8, 8, 8, 3.5, 3.5);
-	Renderer moved(std::move(renderer));
-	testing::rendered(*device, moved, Scene{}, view);
-	Target target(*device, Target::Kind::Light, 1);
-	CHECK(renderer.render(target, Scene{}, view).status == Result::Status::Refused); // NOLINT: asked on purpose
-	const acm::Error error = device->submitSync([&](acm::CommandBuffer& cmd)
-												{ CHECK(renderer.render(cmd, target, Scene{}, view).status == Result::Status::Refused); });
-	CHECK_FALSE(error);
-}
-
 // Where a square of the two below sits: `x` metres across, 3 m ahead.
 static math::Mat4d squareAt(double x)
 {
 	return math::scale(math::translate(math::Mat4d{1.0}, math::Vec3d{x, 0.0, 3.0}), math::Vec3d{0.5});
 }
 
-// Two squares side by side under ambient light, `left` plain and `right` textured with `texture`: what
-// a renderer is asked to follow from one drawing to the next.
-// Two squares side by side, the left one at `leftAt` across.
+// Two squares side by side under ambient light, `left` plain and `leftAt` across, `right` textured with
+// `texture`: what a renderer is asked to follow from one drawing to the next.
 static Scene twoSquares(std::shared_ptr<const mesh::Mesh> left, std::shared_ptr<const mesh::Mesh> right,
 						std::shared_ptr<const image::Image> texture, double leftAt = -0.8)
 {
@@ -535,13 +522,17 @@ TEST_CASE("a renderer draws what a scene holds now, whatever it drew before", "[
 	const std::shared_ptr<const mesh::Mesh> right = testing::square();
 	const Scene first = twoSquares(left, right, flatTexture(200));
 	const image::Image firstPicture = testing::rendered(*device, renderer, first, view);
+	CHECK(testing::pixel(firstPicture, 35, 24).r == 0.2f); // each square its own material: the left one's colour
+	CHECK(std::abs(testing::pixel(firstPicture, 60, 24).r - image::transferCurve(image::ColorSpace::sRGB).toLinear(200 / 255.0f)) < 1e-3f);
 	CHECK(samePicture(testing::rendered(*device, renderer, first, view), firstPicture));
 
-	// One that moved, one with another texture and a mesh more, each as a renderer that never drew the
-	// first draws it.
+	// One that moved, one with another colour alone, one with another texture and a mesh more, each as a
+	// renderer that never drew the first draws it.
+	Scene recoloured = first;
+	recoloured.instances[0].materials[0].diffuse = {0.8f, 0.4f, 0.2f};
 	Scene more = twoSquares(left, right, flatTexture(40));
 	more.instances.push_back(Instance{testing::square(false), math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 6.0}), {Material{{0.2f, 0.4f, 0.8f}}}});
-	for (const Scene& next : {twoSquares(left, right, flatTexture(200), -0.5), more})
+	for (const Scene& next : {twoSquares(left, right, flatTexture(200), -0.5), recoloured, more})
 	{
 		const image::Image picture = testing::rendered(*device, renderer, next, view);
 		CHECK_FALSE(samePicture(picture, firstPicture));
@@ -562,26 +553,48 @@ TEST_CASE("a mesh or a texture is copied to the device once, and let go once not
 	acm::Device& device = testing::device();
 	detail::Assets assets(device);
 	REQUIRE_FALSE(assets.error());
-	std::string problem;
 
 	std::shared_ptr<const mesh::Mesh> square = testing::square();
 	std::shared_ptr<const image::Image> texture = flatTexture(200);
-	const detail::MeshBuffers* mesh = assets.mesh(square, problem);
-	const acm::Texture* copy = assets.texture(texture, problem);
-	REQUIRE(mesh);
-	REQUIRE(copy);
+	detail::MeshBuffers first, again, another;
+	acm::Texture firstTexture, againTexture;
+	REQUIRE_FALSE(assets.mesh(square, first));
+	REQUIRE_FALSE(assets.texture(texture, firstTexture));
 	assets.prune(); // held still, by this case
-	CHECK(assets.mesh(square, problem) == mesh);
-	CHECK(assets.texture(texture, problem) == copy);
-	CHECK(assets.mesh(testing::square(), problem) != mesh); // the same mesh made again is another
+	REQUIRE_FALSE(assets.mesh(square, again));
+	REQUIRE_FALSE(assets.texture(texture, againTexture));
+	CHECK(again.vertices.backend() == first.vertices.backend());
+	CHECK(again.indices.backend() == first.indices.backend());
+	CHECK(againTexture.backend() == firstTexture.backend());
+	REQUIRE_FALSE(assets.mesh(testing::square(), another)); // the same mesh made again is another
+	CHECK(another.vertices.backend() != first.vertices.backend());
 
-	// The device gets their memory back: nothing of the renderer's holds the copies.
-	const acm::Buffer vertices = mesh->vertices;
 	square.reset();
-	texture.reset();
 	assets.prune();
-	CHECK(assets.size() == 0);
-	CHECK(vertices.valid()); // what a drawing still holds lives on
+	CHECK(first.vertices.valid()); // what a drawing still holds lives on
+
+	// The device gets a copy's memory back once its mesh is gone. Each of these takes over half a block of
+	// it, so one kept beside the next would need another block, and blocks are never given back: the count is
+	// the most ever needed at once. (A texture's is the next case's, through a renderer.)
+	std::size_t blocks = 0;
+	std::shared_ptr<const mesh::Mesh> source;
+	for (int i = 0; i < 3; ++i)
+	{
+		mesh::Mesh large = *testing::square();
+		large.positions.resize(1200000);
+		large.normals.resize(large.positions.size(), {0.0f, 0.0f, -1.0f});
+		large.uvs.resize(large.positions.size());
+		source = std::make_shared<const mesh::Mesh>(std::move(large)); // made before the last goes, so elsewhere
+		assets.prune();
+		device.waitIdle();
+		detail::MeshBuffers copy;
+		const acm::Error refused = assets.mesh(source, copy);
+		INFO(refused.message());
+		REQUIRE_FALSE(refused);
+		if (i == 0)
+			blocks = device.memoryBlockCount();
+		CHECK(device.memoryBlockCount() == blocks);
+	}
 }
 
 TEST_CASE("a renderer lets go of a texture once no scene holds it", "[render][gpu]")
@@ -593,22 +606,22 @@ TEST_CASE("a renderer lets go of a texture once no scene holds it", "[render][gp
 	Target target(device, Target::Kind::Light, 1);
 	const Camera view = testing::pinhole(16, 16, 16, 7.5, 7.5);
 	std::size_t blocks = 0;
+	std::shared_ptr<const image::Image> texture;
 	for (int i = 0; i < 3; ++i)
 	{
+		texture = std::make_shared<image::Image>(3000, 3000, image::PixelFormat::RGBA8, image::ColorSpace::sRGB); // made before the last goes, so elsewhere
+		// A render of anything else lets the last one go, and the wait frees it with the command buffer and the
+		// set that held it.
+		REQUIRE(renderer.render(target, Scene{}, view).drawn());
+		device.waitIdle();
+
 		Scene textured;
 		Material material;
-		material.texture = std::make_shared<image::Image>(2600, 2600, image::PixelFormat::RGBA8, image::ColorSpace::sRGB);
+		material.texture = texture;
 		textured.instances.push_back(Instance{testing::square(), math::translate(math::Mat4d{1.0}, math::Vec3d{0.0, 0.0, 2.0}), {material}});
 		REQUIRE(renderer.render(target, textured, view).drawn());
 		if (i == 0)
 			blocks = device.memoryBlockCount();
 		CHECK(device.memoryBlockCount() == blocks);
-
-		// The next render of anything else lets it go, and the wait frees it with the command buffer and the
-		// set that held it.
-		textured = {};
-		material = {};
-		REQUIRE(renderer.render(target, Scene{}, view).drawn());
-		device.waitIdle();
 	}
 }

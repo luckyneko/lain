@@ -250,8 +250,8 @@ TEST_CASE("a frame-resolved texture draws the texture of the frame being recorde
 	if (!std::getenv("LAIN_GUI_SMOKE"))
 		SKIP("set LAIN_GUI_SMOKE=1 to run the windowed cases (needs a display + driver)");
 
-	// A pane keeps a render::Target per frame in flight, and the pane showing it is built before
-	// the frame index is known. So the provider is asked in Context::render, for the frame it is given.
+	// A host may keep a texture per frame in flight, and the window showing it is built before the frame
+	// index is known. So the provider is asked in Context::render, for the frame it is given.
 	std::vector<std::optional<Drawn>> drawn;
 	runProbe([&](app::Window& window, gui::Context& ctx)
 			 {

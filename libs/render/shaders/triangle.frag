@@ -6,7 +6,6 @@
 // is where that pixel's own centre ray meets it, so it is compared with no slope (hidden.glsl).
 
 #include "frame.glsl"
-#include "mark.glsl"
 #include "hidden.glsl"
 
 layout(location = 0) in vec3 worldPosition;

@@ -22026,7 +22026,8 @@ into `develop` without a pull request at the repo owner's word.
 ### Tests
 
 - Ported, through the production path. **Removed**, their subject gone: scene equality, settings refused, the
-  device's tile limit, and counts of device copies (replaced by cases on `Assets` and `ModelRays`).
+  device's tile limit, and counts of device copies (replaced by cases on `Assets` and `ModelRays`; the second went
+  in the cleanup below, once a public case caught what it did).
 - **Sabotages caught**: the sums not cleared between two renders of one command buffer; marks of one shape not
   split by order; a ray table kept until the next is built; the tolerance not following the width. And, with the
   review's fixes below: a render's sets kept after it; the freed table not waited for; assets never pruned; an
@@ -22094,6 +22095,88 @@ On the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on, 2026-12-22:
 
 - A `Draw`, or a `Distance` target, through a distorted camera.
 - Refining a ray table where it is too coarse, rather than refusing the model.
+
+### Cleaned up after a second review (2026-12-22)
+
+The repo owner had the library read again, and of what that found said: *"Do the cleanup and also do the fill
+command in archimedes."* The public types are unchanged. `Draw::triangle` and `Draw::Depth::OnTop` stay though only
+tests use them: a gizmo's handles need them.
+
+**What a host can see:**
+
+- **A `Draw` into a `Distance` target is refused**, where it was ignored. An empty one is no draw, and is not.
+- **A `Renderer` cannot be moved.** Nothing moved one but the test that it could be, and it cost a null state
+  to refuse for in both verbs.
+
+**Inside:**
+
+- **One way to say a step failed**: an `acm::Error`, returned or kept by what was constructed, for everything in
+  `src/` that touches the device. There were seven. `ModelRays::ready(model, wait)` answers whether the build is
+  over, and then `error()` or `table()` is its answer. `Assets` fills the handles it is given, so no pointer into
+  it is good only until the next prune. The checks of plain values, and the ray table's own refusal, are still
+  strings: they touch no device.
+- **`src/buffers.h`** puts a list of records in a new buffer (`makeBuffer`) and keeps the first of several errors
+  (`keepFirst`), each of which was written out wherever it was needed.
+- **One check of what a render was given**, `renderProblem` in `checks.cpp`, which stops at the first fault. All
+  four checks ran before the first was looked at.
+- **A band's three numbers are pushed** with the tile's, where each band had a uniform buffer of its own.
+- **The sums are cleared by `acm::CommandBuffer::fillBuffer`**, where a shader, its pipeline and its push existed
+  only to write zeros.
+- **`raytable.cpp`** reads in the order a table is built; nothing in it changed. What only tests asked of a ray
+  table is in its test. `camera::kCubeFaces` is the one list of a cube's faces.
+
+**archimedes: `fillBuffer(buffer, word, stages)`** (`f0742e7` on its `develop`, which lain's pin now names, moved from `27dc61b`).
+It fills the whole of a `Storage` buffer with a 32-bit word and orders itself against the reads and writes of the
+buffer in `stages`, before and after, since `bufferBarrier` names shader stages only and no barrier a host could
+record reaches a transfer. `Storage` buffers did not have the usage a fill needs, and do now.
+
+**CMake:** `lain_test_on_devices(<test>)` stages the drivers and sets `LAIN_EXPECT_CPU_DEVICE`, for the nine tests that
+did both by hand.
+
+**Tests.** The marks' cases are `test_draw.cpp`'s. What several files each defined (`DEVICE_AND_RENDERER`, `modelOf`,
+a display's pixel) is in `lain::render::testing` once. Three cases went:
+
+- the moved-from renderer, its subject gone;
+- a scene that changed only a material, which guarded a comparison of scenes that is gone: a changed colour alone is
+  now one of the scenes in *a renderer draws what a scene holds now*;
+- the case on `ModelRays` itself. The public cases now also draw through an equal model made again while the pool's
+  worker is held, and draw through one model after another frame by frame. With its table kept until the next is
+  built, waited for or not, the second fails.
+
+**What the sabotages found missing, and now covered:**
+
+- *a renderer lets go of a texture* passed with no texture ever let go. The next texture was made at the address of
+  the last, so it took its place in the map. Each is now made while the last still lives, and is over half a block.
+- Every part drawn with the first part's texture passed. A scene of a plain and a textured square is now judged by
+  what each shows.
+
+**Sabotages caught**: a copied mesh, and a texture, never let go; the sums not filled; a material taken by instance; an
+empty list given no record; marks into distances let through; the table kept, waited for or frame by frame; an equal
+model built again; a wait not waited; a refused table's reason lost; a tile open where it is not; the faces' list
+out of order. **By hand, since a picture needs more than 8 million pixels to take two bands:** with bands of 37 rows
+every picture case passes, and fails with the first row pushed as 0, or with only the first band filled.
+
+**Verified** on the Mac (Apple M4 Pro), Release, with video, OpenCV and Ceres on:
+
+- Every target builds warning-clean, and `format-check` exits 0. `ctest -j8` passes **1748/1748** (three cases went), 13 skipped as
+  before. With `LAIN_GUI_SMOKE=1` the 353 cases of before pass, one skipped.
+- **archimedes**, standalone: `ctest` **122/122**, three validation cases skipped, `format-check` exits 0. Two
+  sabotages of `fillBuffer` pass its tests: no barrier after the fill, and a barrier before it that does not wait for
+  an earlier fill. Neither device here shows either; the validation layer's synchronization checks would. Its CI
+  at `f0742e7` ([run 50982176332](https://github.com/luckyneko/archimedes/actions/runs/50982176332)) passed on
+  Linux Release and Debug, Windows Release, Linux with the validation layer required, and Linux TSan, 122/122 each,
+  and its informational synchronization step passed the three fill cases as written. The macOS leg was never given
+  a runner by GitHub and was run again.
+- `rigplan render` of `three-poles.json` writes the same bytes as before, all 144 frames. The editor ran 480 frames
+  with the camera selected by a temporary edit since reverted: the camera view found its table being built twice and
+  drew 14 pictures, one of which was looked at. It ran 420 more as built, and 60 on the CPU device.
+- **CI, on the redesign before this cleanup**, was green on all eight jobs at `13a6b37`
+  ([run 50972337720](https://github.com/luckyneko/lain/actions/runs/50972337720)), after two fixes it asked for:
+  GCC's dangling-reference warning in rigplan's scene test (`4279279`, failing since `ffc045c`) and MSVC's C4456 in
+  rigplan's `capture.cpp` (`13a6b37`).
+- **Not run on this cleanup before it was pushed:** MSVC, GCC, a Debug build, CI, the validation layer under
+  lain's own suite, and the editor by hand. What it touched was compiled once with clang's `-Wshadow-all`, which
+  finds what MSVC's C4456 to C4458 refuse, and none was found.
 
 ## Every pImpl and friend, reviewed (owed, raised 2026-12-09)
 

@@ -1,6 +1,9 @@
 #include "scenedrawing.h"
 
+#include "buffers.h"
+
 #include <cmath>
+#include <map>
 #include <utility>
 
 namespace lain::render::detail
@@ -36,87 +39,64 @@ namespace lain::render::detail
 		return constants;
 	}
 
-	bool SceneDrawing::textureSet(Assets& assets, const std::shared_ptr<const image::Image>& source, std::size_t& set)
-	{
-		const auto [at, added] = m_setOf.emplace(source.get(), m_textures.size());
-		set = at->second;
-		if (!added)
-			return true;
-		const acm::Texture* texture = source ? assets.texture(source, m_problem) : &assets.noTexture();
-		if (!texture)
-			return false;
-		m_textures.push_back(*texture);
-		return true;
-	}
-
-	bool SceneDrawing::addInstance(Assets& assets, const Instance& instance, std::vector<MaterialConstants>& materials)
-	{
-		const MeshBuffers* mesh = assets.mesh(instance.mesh, m_problem);
-		if (!mesh)
-			return false;
-		const std::uint32_t object = std::uint32_t(m_meshes.size()); // each instance adds one mesh
-		m_meshes.push_back(*mesh);
-		for (const mesh::Part& of : instance.mesh->parts)
-		{
-			const Material material = of.material < instance.materials.size() ? instance.materials[of.material] : Material{};
-			Part part;
-			part.mesh = object;
-			part.object = object;
-			part.material = std::uint32_t(materials.size());
-			part.firstIndex = of.firstIndex;
-			part.indexCount = of.indexCount;
-			if (!textureSet(assets, material.texture, part.set))
-				return false;
-			materials.push_back(constantsOf(material));
-			m_parts.push_back(part);
-		}
-		return true;
-	}
-
 	SceneDrawing::SceneDrawing(acm::Device& device, const SceneProgram& program, Assets& assets, const Scene& scene, const std::vector<FrameConstants>& views)
 	{
 		std::vector<ObjectConstants> objects;
 		std::vector<MaterialConstants> materials;
 		std::vector<LightConstants> lights;
+		std::vector<acm::Texture> textures;				  // each set's
+		std::map<const image::Image*, std::size_t> setOf; // the set that reads each; nullptr's reads no texture
 		for (const Instance& instance : scene.instances)
 		{
-			if (!addInstance(assets, instance, materials))
-				return;
+			const std::uint32_t object = std::uint32_t(objects.size());
 			objects.push_back(constantsOf(instance));
+			m_error = assets.mesh(instance.mesh, m_meshes.emplace_back());
+			if (m_error)
+				return;
+			for (const mesh::Part& part : instance.mesh->parts)
+			{
+				const Material material = part.material < instance.materials.size() ? instance.materials[part.material] : Material{};
+				const auto [set, added] = setOf.emplace(material.texture.get(), textures.size());
+				if (added)
+				{
+					textures.push_back(assets.noTexture());
+					if (material.texture)
+						m_error = assets.texture(material.texture, textures.back());
+					if (m_error)
+						return;
+				}
+				m_parts.push_back({object, set->second, part.firstIndex, part.indexCount});
+				materials.push_back(constantsOf(material));
+			}
 		}
 		for (const Light& light : scene.lights)
 			lights.push_back(constantsOf(light));
 
-		acm::Error error;
-		m_views = storageOf(device, views, error);
-		const acm::Buffer objectBuffer = storageOf(device, objects, error);
-		const acm::Buffer materialBuffer = storageOf(device, materials, error);
-		const acm::Buffer lightBuffer = storageOf(device, lights, error);
-		for (const acm::Texture& texture : m_textures)
+		acm::Buffer objectBuffer, materialBuffer, lightBuffer;
+		keepFirst(m_error, {makeBuffer(device, acm::BufferUsage::Storage, views, m_views), makeBuffer(device, acm::BufferUsage::Storage, objects, objectBuffer),
+							makeBuffer(device, acm::BufferUsage::Storage, materials, materialBuffer), makeBuffer(device, acm::BufferUsage::Storage, lights, lightBuffer)});
+		for (const acm::Texture& texture : textures)
 		{
 			acm::DescriptorSet set = device.createDescriptorSet(program.layout());
-			for (const acm::Error& refused : {set.error(), set.setBuffer(0, m_views), set.setBuffer(1, objectBuffer), set.setBuffer(2, materialBuffer),
-											  set.setTexture(3, texture, program.sampler()), set.setBuffer(4, lightBuffer)})
-			{
-				if (!error)
-					error = refused;
-			}
+			keepFirst(m_error, {set.error(), set.setBuffer(0, m_views), set.setBuffer(1, objectBuffer), set.setBuffer(2, materialBuffer),
+								set.setTexture(3, texture, program.sampler()), set.setBuffer(4, lightBuffer)});
 			m_sets.push_back(std::move(set));
 		}
-		if (error)
-			m_problem = "the device refused the scene: " + error.message();
+		if (m_error)
+			m_error = acm::Error("the device refused the scene: " + m_error.message());
 	}
 
 	void SceneDrawing::record(acm::CommandBuffer& cmd, const acm::Pipeline& pipeline, std::uint32_t view) const
 	{
 		cmd.bindPipeline(pipeline);
-		for (const Part& part : m_parts)
+		for (std::size_t p = 0; p < m_parts.size(); ++p)
 		{
-			const ScenePush push{view, part.object, part.material};
+			const Part& part = m_parts[p];
+			const ScenePush push{view, part.object, std::uint32_t(p)};
 			cmd.bindDescriptorSet(pipeline, m_sets[part.set]);
 			cmd.pushConstants(pipeline, &push, sizeof(push));
-			cmd.bindVertexBuffer(m_meshes[part.mesh].vertices);
-			cmd.bindIndexBuffer(m_meshes[part.mesh].indices);
+			cmd.bindVertexBuffer(m_meshes[part.object].vertices);
+			cmd.bindIndexBuffer(m_meshes[part.object].indices);
 			cmd.drawIndexed(part.indexCount, 1, part.firstIndex);
 		}
 	}

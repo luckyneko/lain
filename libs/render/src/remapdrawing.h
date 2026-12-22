@@ -65,11 +65,10 @@ namespace lain::render::detail
 		struct Band
 		{
 			acm::Buffer sums;
-			acm::DescriptorSet sumsSet;	 // the sums alone
+			acm::DescriptorSet sumsSet;	 // the sums alone, for the resolve
 			acm::DescriptorSet remapSet; // with what they are summed from
 		};
 
-		void clearSums(acm::CommandBuffer& cmd, const RemapProgram& program) const;
 		void addTile(acm::CommandBuffer& cmd, const RemapProgram& program, std::size_t tile, std::uint32_t samples) const;
 
 		std::shared_ptr<const DeviceRayTable> m_table;

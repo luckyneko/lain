@@ -14,7 +14,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,13 +28,12 @@ namespace lain::render::detail
 		// two texels a pixel there, so its bilinear blend blurs by no more than half a pixel's width.
 		double oversampling = 2;
 		// How far, in pixels, an interpolated ray may land from where the model puts it before the table is
-		// refused, for an image kToleranceWidth pixels wide or more. A narrower image is allowed more, in
-		// proportion: that is how the error grows as a picture is made smaller, so a camera looked through at
-		// an eighth of its resolution is drawn where it is at its full one.
+		// refused, for an image 640 pixels wide or more. A narrower image is allowed more, in proportion: that
+		// is how the error grows as a picture is made smaller, so a camera looked through at an eighth of its
+		// resolution is drawn where it is at its full one.
 		double tolerance = 0.01;
 		std::uint32_t maxTileSide = 4096; // a tile's largest side, in texels: the least every Vulkan device draws
 	};
-	inline constexpr double kToleranceWidth = 640;
 
 	// One camera model made ready to be drawn through (ADR-0028; CONTEXT.md, "Ray table"): lain's own
 	// unprojection at every pixel corner, and the intermediate image a picture is remapped from, its
@@ -114,9 +112,6 @@ namespace lain::render::detail
 			// visits for it. Empty when no ray of the image reaches it.
 			math::Vec2i pixelFirst{0};
 			math::Vec2i pixelEnd{0};
-
-			// Whether a sub-sample at face coordinate `texel` belongs to it.
-			bool accepts(const math::Vec2d& texel) const;
 		};
 
 		// The model's ray table, built on the CPU, on any thread, or why not: a pixel corner has no ray, the
@@ -143,10 +138,6 @@ namespace lain::render::detail
 		// The ray through (u, v), unit length: the bilinear blend of the corner directions of the pixel
 		// (u, v) lies in, as a remap blends them. (u, v) must lie inside the image.
 		math::Vec3d direction(double u, double v) const;
-
-		// The face a remap gives direction `d` to (an index into faces()), or none when that is a face
-		// this table lacks, which no ray of the image is.
-		std::optional<std::size_t> faceOf(const math::Vec3d& d) const;
 
 		// The camera rows a band of a ray table holds at this width, on the device. A band's corners (one
 		// row more than its pixels) and its pixels' sums each fit 2^27 bytes, as 16 bytes apiece, which is

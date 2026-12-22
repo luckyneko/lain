@@ -845,7 +845,8 @@ recorded: camera geometry's methods run on it unchanged, and its ground truth sc
   records: lines (a frustum's edges, a mover's path, a marker), triangles and grids (a floor's). A mark in
   the scene is hidden where the scene is nearer than it and drawn where it lies on a surface, whatever angle
   that surface is seen at; one on top is always drawn. Marks are drawn in the order they were added, a later
-  one over an earlier. It is built afresh each frame and handed to the renderer with the scene. What rigplan's
+  one over an earlier. It is built afresh each frame and handed to the renderer with the scene. No mark is a
+  surface, so a render of any into a distance target is refused. What rigplan's
   Viewport draws this way, its frustums, paths and markers, it calls its overlays. `render::Draw`.
   _Avoid_: overlay for the type (its name until 2026-12-22), debug draw, stroke (a line).
 - **Capture render** — the image one placed camera records, rendered through its realised camera

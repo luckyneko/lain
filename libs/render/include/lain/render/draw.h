@@ -13,8 +13,8 @@ namespace lain::render
 	// grid, a gizmo's handles. Built afresh each frame and handed to Renderer::render with the scene.
 	//
 	// Marks are unlit, and drawn in the order they were added, a later one over an earlier. A colour is
-	// linear light, and its alpha how opaque the mark is. For now they are drawn only over what an
-	// undistorted camera sees (Renderer::render).
+	// linear light, and its alpha how opaque the mark is. They are not drawn into a Distance
+	// target, nor yet over what a distorted camera sees: a render asked for either is refused.
 	class Draw
 	{
 	public:

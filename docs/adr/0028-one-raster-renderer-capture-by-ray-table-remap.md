@@ -262,6 +262,8 @@ own `unproject` builds on the CPU. The camera model is never ported to a shader.
     0.0024) reach 0.011 to 0.019 at 80 wide, the camera view's coarsest step. So the tolerance is 0.01 px for a
     picture 640 wide or more, and in proportion looser for a narrower one: the same angle. A capture by a
     camera narrower than 640 is held to that too.
+  - **A `Draw` into a `Distance` target is refused** *(2026-12-22; until then it was ignored)*: a mark is not a
+    surface, so there is nothing of it to draw there, and the `Result` is the one place a host learns that.
   - **Not built, and refused with a plain reason:** a `Draw`, or a `Distance` target, through a distorted
     camera; and refining a ray table where it is too coarse, rather than refusing the model.
   - **Its insides are classes that own their state** *(2026-12-09)*: no pImpl is handed around, no friend is

@@ -32,23 +32,15 @@ namespace lain::render::detail
 		return acm::Format::R32G32B32A32_Sfloat;
 	}
 
-	// A display is multisampled where the device allows, up to 4; a measurement is one sample a pixel,
-	// so a distance is never resolved from two surfaces'.
-	inline acm::SampleCount samplesOf(const acm::Device& device, Target::Kind kind)
-	{
-		if (kind != Target::Kind::Display)
-			return acm::SampleCount::One;
-		return std::min(device.maxSampleCount(), acm::SampleCount::Four, [](acm::SampleCount a, acm::SampleCount b)
-						{ return int(a) < int(b); });
-	}
-
-	// With depth, since surfaces are depth tested, and finished for a fragment shader to sample.
+	// With depth, since surfaces are depth tested, and finished for a fragment shader to sample. A display is
+	// multisampled where the device allows, up to 4; a measurement is one sample a pixel, so a distance is
+	// never resolved from two surfaces'.
 	inline acm::RenderTargetConfig configOf(const acm::Device& device, Target::Kind kind)
 	{
 		acm::RenderTargetConfig config;
 		config.finish = acm::RenderTargetFinish::Sampled;
 		config.depth = true;
-		config.samples = samplesOf(device, kind);
+		config.samples = kind == Target::Kind::Display ? std::min(device.maxSampleCount(), acm::SampleCount::Four) : acm::SampleCount::One;
 		return config;
 	}
 

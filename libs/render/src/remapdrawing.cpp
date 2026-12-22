@@ -1,6 +1,7 @@
 #include "remapdrawing.h"
 
 #include "blocks.h"
+#include "buffers.h"
 #include "kinds.h"
 
 #include <algorithm>
@@ -9,7 +10,7 @@
 
 namespace lain::render::detail
 {
-	static constexpr std::uint32_t kGroupSide = 8; // clear.comp's and remap.comp's local size
+	static constexpr std::uint32_t kGroupSide = 8; // remap.comp's local size
 
 	static std::uint32_t groupsOver(int pixels)
 	{
@@ -50,48 +51,26 @@ namespace lain::render::detail
 	{
 		for (std::size_t b = 0; b < m_table->bands.size(); ++b)
 		{
-			const DeviceRayTable::Band& rows = m_table->bands[b];
 			Band band{scratch.sums(b), device.createDescriptorSet(program.sumsLayout()), device.createDescriptorSet(program.remapLayout())};
-			for (const acm::Error& refused : {band.sumsSet.error(), band.remapSet.error(), band.sumsSet.setBuffer(0, band.sums),
-											  band.remapSet.setBuffer(0, m_table->tileConstants), band.remapSet.setBuffer(1, rows.constants),
-											  band.remapSet.setSampledImage(2, m_intermediate.texture()), band.remapSet.setBuffer(3, rows.corners),
-											  band.remapSet.setBuffer(4, band.sums)})
-			{
-				if (!m_error)
-					m_error = refused;
-			}
+			keepFirst(m_error, {band.sumsSet.error(), band.remapSet.error(), band.sumsSet.setBuffer(0, band.sums),
+								band.remapSet.setBuffer(0, m_table->tileConstants), band.remapSet.setSampledImage(1, m_intermediate.texture()),
+								band.remapSet.setBuffer(2, m_table->bands[b].corners), band.remapSet.setBuffer(3, band.sums)});
 			m_bands.push_back(std::move(band));
-		}
-	}
-
-	void RemapDrawing::clearSums(acm::CommandBuffer& cmd, const RemapProgram& program) const
-	{
-		// The render before may still be adding to them or resolving them.
-		for (const Band& band : m_bands)
-			cmd.bufferBarrier(band.sums, acm::ShaderStage::Compute | acm::ShaderStage::Fragment, acm::ShaderStage::Compute);
-		cmd.bindComputePipeline(program.clear());
-		for (std::size_t b = 0; b < m_bands.size(); ++b)
-		{
-			const std::uint32_t rows = m_table->bands[b].end - m_table->bands[b].first;
-			const ClearPush push{m_table->image.width, rows};
-			cmd.bindComputeDescriptorSet(program.clear(), m_bands[b].sumsSet);
-			cmd.pushConstants(program.clear(), &push, sizeof(push));
-			cmd.dispatch(groupsOver(int(m_table->image.width)), groupsOver(int(rows)));
 		}
 	}
 
 	void RemapDrawing::addTile(acm::CommandBuffer& cmd, const RemapProgram& program, std::size_t t, std::uint32_t samples) const
 	{
-		// What the clearing or the tile before wrote, made visible to this one's additions.
+		// What the tile before wrote, made visible to this one's additions.
 		for (const Band& band : m_bands)
 			cmd.bufferBarrier(band.sums, acm::ShaderStage::Compute, acm::ShaderStage::Compute);
 		const RayTable::Tile& tile = m_table->tiles[t];
-		const RemapPush push{std::uint32_t(t), samples};
 		cmd.bindComputePipeline(program.remap());
 		for (std::size_t b = 0; b < m_bands.size(); ++b)
 		{
-			const int first = std::max(tile.pixelFirst.y, int(m_table->bands[b].first));
-			const int end = std::min(tile.pixelEnd.y, int(m_table->bands[b].end));
+			const RemapPush push{std::uint32_t(t), samples, std::int32_t(m_table->bands[b].first), std::int32_t(m_table->bands[b].end), std::int32_t(m_table->image.width)};
+			const int first = std::max(tile.pixelFirst.y, push.first);
+			const int end = std::min(tile.pixelEnd.y, push.end);
 			if (first >= end)
 				continue;
 			cmd.bindComputeDescriptorSet(program.remap(), m_bands[b].remapSet);
@@ -103,7 +82,9 @@ namespace lain::render::detail
 	void RemapDrawing::record(acm::CommandBuffer& cmd, const RemapProgram& program, const SceneDrawing& scene,
 							  const acm::Pipeline& surfaces, const image::ColorRGBf& background, std::uint32_t samples) const
 	{
-		clearSums(cmd, program);
+		// The render before may still be adding to the sums or resolving them: a fill waits for both.
+		for (const Band& band : m_bands)
+			cmd.fillBuffer(band.sums, 0, acm::ShaderStage::Compute | acm::ShaderStage::Fragment);
 		for (std::size_t t = 0; t < m_table->tiles.size(); ++t)
 		{
 			const RayTable::Tile& tile = m_table->tiles[t];

@@ -5,7 +5,6 @@
 // renderer builds a model's table: once while the model stays, waited for or not. SKIPs where the machine
 // has no device.
 
-#include "modelrays.h"
 #include "raytable.h"
 
 #include <lain/image/transfercurve.h>
@@ -36,17 +35,7 @@
 
 using namespace lain;
 using namespace lain::render;
-
-#define DEVICE_AND_RENDERER(name)                     \
-	acm::Device* device = &render::testing::device(); \
-	Renderer name(*device)
-
-static camera::CameraModel modelOf(const camera::CameraModelParameters& parameters)
-{
-	const camera::ModelResult result = camera::CameraModel::create(parameters);
-	REQUIRE(result.model.has_value());
-	return *result.model;
-}
+using render::testing::modelOf;
 
 // A camera model and its ray table as it shows what is inside it: the renderer builds its own from the
 // same model, so its rays are this table's.
@@ -308,16 +297,14 @@ TEST_CASE("a fisheye in a lit room shows no seam where the intermediate image's 
 	const math::Mat3d turn = math::mat3_cast(math::angleAxis(0.35, math::Vec3d{0, 1, 0}) * math::angleAxis(0.2, math::Vec3d{1, 0, 0}));
 	const double half = 2;
 	const Scene scene = boxRoom(lighting, half, turn);
-	{
-		const Table table = tableOf(modelOf(render::testing::strongCamera(5, 0.25)));
-		REQUIRE(table->cube());
-		const image::Image captured = capture(*device, renderer, scene, table);
-		const Expected expected = expect(table, roomRay(lighting, half, turn));
-		const double worst = worstRelative(captured, expected);
-		// Measured: 3.1e-5 to 3.6e-5.
-		INFO("worst relative difference " << worst);
-		CHECK(worst < 2e-4);
-	}
+	const Table table = tableOf(modelOf(render::testing::strongCamera(5, 0.25)));
+	REQUIRE(table->cube());
+	const image::Image captured = capture(*device, renderer, scene, table);
+	const Expected expected = expect(table, roomRay(lighting, half, turn));
+	const double worst = worstRelative(captured, expected);
+	// Measured: 3.1e-5 to 3.6e-5.
+	INFO("worst relative difference " << worst);
+	CHECK(worst < 2e-4);
 }
 
 TEST_CASE("a capture draws everything farther than its near plane, at any angle off a face's axis", "[render][capture][gpu]")
@@ -512,39 +499,39 @@ TEST_CASE("a renderer drawing through one model after another keeps one ray tabl
 	p.image = {1920, 1200};
 	p.intrinsics = {1500, 1510, 961.25, 598.75};
 	Target target(*device, Target::Kind::Light, 1);
+	lain::testing::ThreadPool pool(1);
 	std::size_t blocks = 0;
-	for (int i = 0; i < 3; ++i)
+	for (int i = 0; i < 6; ++i)
 	{
 		p.distortion = camera::BrownConrady5{-0.01 - 1e-12 * i, 0.0, 0.0, 0.0, 0.0};
-		const Result result = renderer.render(target, Scene{}, Camera{modelOf(p)});
+		const Camera camera{modelOf(p)};
+		Result result;
+		const auto frame = [&]()
+		{
+			REQUIRE_FALSE(device->submitSync([&](acm::CommandBuffer& cmd)
+											 { result = renderer.render(cmd, target, Scene{}, camera); }));
+		};
+		if (i < 3)
+			result = renderer.render(target, Scene{}, camera);
+		else // frame by frame, the first of which lets the table before go
+		{
+			{
+				const HeldWorker held;
+				frame();
+				CHECK(result.status == Result::Status::Building);
+			}
+			while (result.status == Result::Status::Building)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				frame();
+			}
+		}
 		INFO("model " << i << " " << result.reason);
 		REQUIRE(result.drawn());
 		if (i == 0)
 			blocks = device->memoryBlockCount();
 		CHECK(device->memoryBlockCount() == blocks);
 	}
-}
-
-TEST_CASE("a renderer holds one model's ray table, whoever made the model, until another is drawn through", "[render][capture][gpu]")
-{
-	acm::Device& device = render::testing::device();
-	detail::ModelRays rays(device);
-	const camera::CameraModel fisheye = modelOf(render::testing::strongCamera(5, 0.125));
-	std::string problem;
-	std::shared_ptr<const detail::DeviceRayTable> first = rays.of(fisheye, true, problem);
-	REQUIRE(first);
-	CHECK(rays.of(modelOf(render::testing::strongCamera(5, 0.125)), false, problem) == first); // made again, the same
-
-	// Asking for another model's lets it go before that one is built: nothing but this case holds it now.
-	lain::testing::ThreadPool pool(1);
-	const camera::CameraModel other = modelOf(render::testing::strongCamera(1, 0.125));
-	{
-		const HeldWorker held;
-		CHECK_FALSE(rays.of(other, false, problem));
-		CHECK(problem.empty());
-		CHECK(first.use_count() == 1);
-	}
-	CHECK(rays.of(other, true, problem));
 }
 
 TEST_CASE("a host with a frame to draw is told a camera's ray table is being built, and never waits", "[render][capture][gpu]")
@@ -578,6 +565,10 @@ TEST_CASE("a host with a frame to draw is told a camera's ray table is being bui
 	Camera moved = camera;
 	moved.worldFromCamera = math::RigidTransformd{math::angleAxis(0.4, math::Vec3d{0.0, 1.0, 0.0}), {0.0, 0.0, 0.5}};
 	CHECK(frame(moved) == Result::Status::Drawn);
+	{
+		const HeldWorker held;																		   // so a table that had to be built again would be waited for
+		CHECK(frame(Camera{modelOf(render::testing::strongCamera(5, 0.5))}) == Result::Status::Drawn); // made again, the same model
+	}
 	CHECK(renderer.render(target, scene, Camera{modelOf(render::testing::strongCamera(1, 0.25))}).drawn());
 	const HeldWorker held;
 	CHECK(frame(camera) == Result::Status::Building); // the one it held was let go

@@ -39,11 +39,6 @@ target_link_libraries(test-rigplan-app PRIVATE
 	lain::testing lain::warnings Catch2::Catch2WithMain
 )
 
-acm_stage_vulkan_runtime(test-rigplan-app)
-# Where the CPU driver is staged beside it, a missing CPU device fails the case rather than skipping it
-# (gpu.h), so a build whose staging broke cannot pass by drawing nothing.
-if(ACM_SWIFTSHADER_ICD)
-	target_compile_definitions(test-rigplan-app PRIVATE LAIN_EXPECT_CPU_DEVICE)
-endif()
+lain_test_on_devices(test-rigplan-app)
 
 catch_discover_tests(test-rigplan-app TEST_PREFIX "(rigplan) " ${LAIN_TEST_DL_PATHS})

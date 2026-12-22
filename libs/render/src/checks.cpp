@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <variant>
 
 namespace lain::render::detail
 {
@@ -113,5 +114,36 @@ namespace lain::render::detail
 				return string::format("mark {} drawn over the scene: {}", m, problem);
 		}
 		return {};
+	}
+
+	// Why `camera`'s picture with `draw` cannot go into `target`, whatever the scene.
+	static std::string pairingProblem(const Target& target, const Camera& camera, const Draw& draw)
+	{
+		if (target.samples() == 0)
+			return "the target takes no samples a pixel";
+		if (distorted(camera) && target.kind() == Target::Kind::Distance)
+			return "distances are not drawn through a distorted camera yet";
+		if (distorted(camera) && !draw.marks().empty())
+			return "marks are not drawn over what a distorted camera sees yet";
+		if (target.kind() == Target::Kind::Distance && !draw.marks().empty())
+			return "marks are not surfaces, so none is drawn into a target of distances";
+		return {};
+	}
+
+	std::string renderProblem(const Target& target, const Scene& scene, const Camera& camera, const Draw& draw)
+	{
+		std::string problem = cameraProblem(camera);
+		if (problem.empty())
+			problem = pairingProblem(target, camera, draw);
+		if (problem.empty())
+			problem = sceneProblem(scene);
+		if (problem.empty())
+			problem = drawProblem(draw);
+		return problem;
+	}
+
+	bool distorted(const Camera& camera)
+	{
+		return !std::holds_alternative<camera::NoDistortion>(camera.model.distortion());
 	}
 } // namespace lain::render::detail

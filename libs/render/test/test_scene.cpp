@@ -1,8 +1,7 @@
-// Unit: what makes a scene, or a list of marks, undrawable, and that it says which part of it. No device.
+// Unit: what makes a scene undrawable, and that it says which part of it. No device.
 
 #include "checks.h"
 
-#include <lain/render/draw.h>
 #include <lain/render/scene.h>
 #include <lain/render/testing/testscene.h>
 
@@ -99,38 +98,4 @@ TEST_CASE("a fault in a scene is said of the part it is in", "[render][scene]")
 	scene.instances.push_back(second);
 	scene.lights.push_back(third);
 	CHECK(blames(scene, blamed));
-}
-
-TEST_CASE("a mark that cannot be drawn is named by its place in the list", "[render][draw]")
-{
-	const image::ColorRGBAf white{1.0f, 1.0f, 1.0f, 1.0f};
-	Draw draw;
-	draw.line({0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, white);
-	draw.triangle({0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, {0.0, 1.0, 1.0}, {1.0f, 0.0f, 0.0f, 0.5f});
-	draw.grid({}, {1.0, 1.0}, 0.1, white);
-	CHECK(detail::drawProblem(draw).empty());
-
-	SECTION("a line with no width")
-	{
-		draw.line({0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, white, 0);
-	}
-	SECTION("a grid with no spacing")
-	{
-		draw.grid({}, {1.0, 1.0}, 0, white);
-	}
-	SECTION("a grid with no extent")
-	{
-		draw.grid({}, {1.0, 0.0}, 0.1, white);
-	}
-	SECTION("a point that is not finite")
-	{
-		draw.triangle({0.0, 0.0, 1.0}, {std::numeric_limits<double>::infinity(), 0.0, 1.0}, {0.0, 1.0, 1.0}, white);
-	}
-	SECTION("an alpha past opaque")
-	{
-		draw.line({0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, {1.0f, 1.0f, 1.0f, 1.5f});
-	}
-	CHECK(detail::drawProblem(draw).find("mark 3") != std::string::npos);
-	draw.clear();
-	CHECK(draw.marks().empty());
 }

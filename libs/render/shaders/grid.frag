@@ -9,7 +9,6 @@
 // one even a little in front of it hides it.
 
 #include "frame.glsl"
-#include "mark.glsl"
 #include "hidden.glsl"
 
 // How much of this pixel the nearest line along each axis covers, 0 to 1, for coordinates counted in

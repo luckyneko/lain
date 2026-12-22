@@ -35,7 +35,6 @@ acm_embed_shaders(render NAMESPACE lain::render SHADERS
 	shaders/triangle.frag
 	shaders/grid.vert
 	shaders/grid.frag
-	shaders/clear.comp
 	shaders/remap.comp
 	shaders/resolve.vert
 	shaders/resolve.frag

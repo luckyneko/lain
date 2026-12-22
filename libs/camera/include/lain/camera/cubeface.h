@@ -2,6 +2,8 @@
 
 #include <lain/math/types.h>
 
+#include <array>
+
 namespace lain::camera
 {
 	// A face of the cube about a camera's optical centre: a pinhole looking along an axis of lain's camera
@@ -17,6 +19,9 @@ namespace lain::camera
 		Down,  // +Y
 		Up,	   // -Y
 	};
+
+	// Every face, in order: a face's place in it is its value.
+	inline constexpr std::array<CubeFace, 5> kCubeFaces = {CubeFace::Front, CubeFace::Right, CubeFace::Left, CubeFace::Down, CubeFace::Up};
 
 	// A face's frame in the camera frame: a signed permutation, a proper rotation, whose columns are the
 	// face's X (right), Y (down) and Z (forward). So a face is a pinhole of lain's own camera convention,

@@ -10,8 +10,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include <array>
-
 using namespace lain;
 using namespace lain::rigplan;
 
@@ -55,18 +53,15 @@ TEST_CASE("a camera at rest in a room sees its north wall ahead and its floor be
 	render::Camera view = render::testing::pinhole(64, 64, 32.0, 31.5, 31.5); // 90 degrees across
 	view.worldFromCamera = mountFromPlacement({0.0, 0.0, 1.5}, {});
 	const image::Image drawn = render::testing::rendered(device, renderer, scene.scene(), view);
-	auto at = [&](int x, int y)
-	{
-		const float* p = reinterpret_cast<const float*>(drawn.data()) + 4 * (y * 64 + x);
-		return std::array<float, 4>{p[0], p[1], p[2], p[3]};
-	};
+	const auto at = [&](int x, int y)
+	{ return render::testing::pixel(drawn, x, y); };
 
 	// Ahead, the wall 4 m away, lit face on by the bulb: 4 / 4^2.
-	const std::array<float, 4> ahead = at(32, 32);
+	const image::ColorRGBAf ahead = at(32, 32);
 	CHECK(ahead[0] == Catch::Approx(0.25).epsilon(1e-3));
 	CHECK(ahead[1] == 0.0f);
 	// Below, the floor. Above, nothing: the ceiling is absent and the wall stops at 3 m.
-	const std::array<float, 4> below = at(32, 60);
+	const image::ColorRGBAf below = at(32, 60);
 	CHECK(below[1] > 0.0f);
 	CHECK(below[0] == 0.0f);
 	CHECK(at(32, 2)[3] == 0.0f);
@@ -113,18 +108,15 @@ TEST_CASE("a pole hides what is behind it", "[rigplan][scene][gpu]")
 	render::Camera view = render::testing::pinhole(64, 64, 32.0, 32.0, 32.0);
 	view.worldFromCamera = mountFromPlacement({0.0, 0.0, 1.5}, {});
 	const image::Image drawn = render::testing::rendered(device, renderer, scene.scene(), view);
-	auto at = [&](int x, int y)
-	{
-		const float* p = reinterpret_cast<const float*>(drawn.data()) + 4 * (y * 64 + x);
-		return std::array<float, 4>{p[0], p[1], p[2], p[3]};
-	};
+	const auto at = [&](int x, int y)
+	{ return render::testing::pixel(drawn, x, y); };
 
 	// Straight ahead, the pole's nearest point 1.9 m away, facing the bulb: 0.5 x 4 / 1.9^2. To the
 	// side, the wall.
-	const std::array<float, 4> ahead = at(32, 32);
+	const image::ColorRGBAf ahead = at(32, 32);
 	CHECK(ahead[0] == Catch::Approx(0.5 * 4 / (1.9 * 1.9)).epsilon(2e-3));
 	CHECK(ahead[1] == ahead[0]);
-	const std::array<float, 4> beside = at(48, 32);
+	const image::ColorRGBAf beside = at(48, 32);
 	CHECK(beside[0] > 0.0f);
 	CHECK(beside[1] == 0.0f);
 }

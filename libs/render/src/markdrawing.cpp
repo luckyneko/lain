@@ -1,7 +1,7 @@
 #include "markdrawing.h"
 
 #include "blocks.h"
-#include "scenedrawing.h"
+#include "buffers.h"
 
 namespace lain::render::detail
 {
@@ -33,16 +33,12 @@ namespace lain::render::detail
 			++m_runs.back().count;
 			records.push_back(constantsOf(mark));
 		}
-		acm::Error error;
-		const acm::Buffer marks = storageOf(device, records, error);
+		acm::Buffer marks;
+		m_error = makeBuffer(device, acm::BufferUsage::Storage, records, marks);
 		m_set = device.createDescriptorSet(program.layout());
-		for (const acm::Error& refused : {m_set.error(), m_set.setBuffer(0, views), m_set.setBuffer(1, marks), m_set.setSampledImage(2, distances)})
-		{
-			if (!error)
-				error = refused;
-		}
-		if (error)
-			m_problem = "the device refused the marks drawn over the scene: " + error.message();
+		keepFirst(m_error, {m_set.error(), m_set.setBuffer(0, views), m_set.setBuffer(1, marks), m_set.setSampledImage(2, distances)});
+		if (m_error)
+			m_error = acm::Error("the device refused the marks drawn over the scene: " + m_error.message());
 	}
 
 	void MarkDrawing::record(acm::CommandBuffer& cmd, const MarkProgram& program, Target::Kind kind) const

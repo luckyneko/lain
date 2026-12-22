@@ -29,8 +29,7 @@ namespace lain::render
 			// scene's surfaces, and a Draw's marks over them, cover. What a measurement or a synthetic capture reads back.
 			Light,
 			// The metres from the camera to the nearest surface of the scene along each pixel's centre ray, or
-			// kNoSurface: Gray32F. Never an average of two surfaces, and never a Draw's marks, which are not
-			// surfaces.
+			// kNoSurface: Gray32F. Never an average of two surfaces, and a render of marks into one is refused.
 			Distance,
 			// The light, to be looked at: sRGB in opaque RGBA8. What a pane shows.
 			Display,

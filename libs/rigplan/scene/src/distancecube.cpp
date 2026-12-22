@@ -10,8 +10,6 @@
 
 namespace lain::rigplan
 {
-	static constexpr std::array<camera::CubeFace, 5> kFaces = {camera::CubeFace::Front, camera::CubeFace::Right, camera::CubeFace::Left,
-															   camera::CubeFace::Down, camera::CubeFace::Up};
 	// How close to a face's region a border ray may come and still reach it, as a difference of unit
 	// components. A face entered only between two of the border's rays, a pixel apart, is entered by
 	// less than a pixel's angle, which is under this for any camera of more than 70 pixels a radian.
@@ -26,7 +24,7 @@ namespace lain::rigplan
 	DistanceCube::DistanceCube(const camera::CameraModel& model, std::uint32_t size)
 		: m_size(size)
 	{
-		std::array<bool, 5> reached{};
+		std::array<bool, camera::kCubeFaces.size()> reached{};
 		const camera::Projection<double> axis = camera::project(model, 0.0, 0.0, 1.0);
 		reached[std::size_t(camera::CubeFace::Front)] = axis.ok() && camera::contains(model, axis.u, axis.v);
 
@@ -37,9 +35,9 @@ namespace lain::rigplan
 				return;
 			const math::Vec3d d = math::normalize(math::Vec3d{ray.x, ray.y, ray.z});
 			double largest = -std::numeric_limits<double>::infinity();
-			for (const camera::CubeFace a : kFaces)
+			for (const camera::CubeFace a : camera::kCubeFaces)
 				largest = std::max(largest, along(a, d));
-			for (const camera::CubeFace a : kFaces)
+			for (const camera::CubeFace a : camera::kCubeFaces)
 			{
 				if (along(a, d) >= largest - kFaceSlack)
 					reached[std::size_t(a)] = true;
@@ -59,7 +57,7 @@ namespace lain::rigplan
 			border(w - 0.5, j - 0.5);
 		}
 
-		for (const camera::CubeFace a : kFaces)
+		for (const camera::CubeFace a : camera::kCubeFaces)
 		{
 			if (reached[std::size_t(a)])
 				m_faces.push_back({a, image::Image{}});

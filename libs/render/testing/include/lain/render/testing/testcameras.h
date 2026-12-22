@@ -1,8 +1,7 @@
 #pragma once
 
 // Strongly distorted cameras, one per distortion model, for the capture pass's tests: the ray table's
-// and the device pass's in libs/render/test, and the board claim's in plugins/camera/test. Free of any
-// test framework.
+// and the device pass's in libs/render/test, and the board claim's in plugins/camera/test.
 //
 // At scale 1 each is 640x480 with every intrinsic distinct (fx != fy, the principal point off the
 // centre), so a transposed parameter moves the answer. The coefficients are strong where
@@ -13,10 +12,20 @@
 
 #include <lain/camera/cameramodel.h>
 
+#include <catch2/catch_test_macros.hpp>
+
 #include <cstdint>
 
 namespace lain::render::testing
 {
+	// The camera model `parameters` make, or the case fails.
+	inline camera::CameraModel modelOf(const camera::CameraModelParameters& parameters)
+	{
+		const camera::ModelResult result = camera::CameraModel::create(parameters);
+		REQUIRE(result.model.has_value());
+		return *result.model;
+	}
+
 	inline constexpr int kStrongModelCount = 6;
 
 	inline camera::CameraModelParameters strongCamera(int index, double scale = 1)
