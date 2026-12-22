@@ -264,13 +264,13 @@ namespace lain::rigplan
 			for (std::size_t frame = 0; frame < plan.timeline.frames && problems.empty() && !writeFailed; ++frame)
 			{
 				const Clock::time_point capturing = Clock::now();
-				const render::Result drawn = renderer.render(light, scenes[frame], through);
-				image::Image picture = drawn.drawn() ? light.read() : image::Image{};
+				const render::Result rendered = renderer.render(light, scenes[frame], through);
+				image::Image picture = rendered.drawn() ? light.read() : image::Image{};
 				report.captureSeconds += secondsSince(capturing);
 				if (!picture.valid())
 				{
 					problems.push_back(string::format("camera '{}' at frame {}: {}", realised.name, frame,
-													  drawn.drawn() ? "the device would not read its light back" : drawn.reason));
+													  rendered.drawn() ? "the device would not read its light back" : rendered.reason));
 					break;
 				}
 
