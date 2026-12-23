@@ -12,7 +12,7 @@
 #include <lain/render/scene.h>
 #include <lain/render/target.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/scene/scene.h>
 
 #include <archimedes/acmCommandBuffer.h>
 #include <archimedes/acmDevice.h>

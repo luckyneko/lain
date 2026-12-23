@@ -5,7 +5,7 @@
 #include <lain/gui/gui.h>
 #include <lain/image/image.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/visibility.h>
+#include <lain/rigplan/scene/visibility.h>
 #include <lain/string/format.h>
 
 #include <algorithm>

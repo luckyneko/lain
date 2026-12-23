@@ -6,7 +6,7 @@
 #include <lain/render/draw.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/scene/scene.h>
 
 #include <optional>
 #include <vector>

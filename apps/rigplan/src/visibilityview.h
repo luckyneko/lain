@@ -1,7 +1,7 @@
 #pragma once
 
 #include <lain/image/image.h>
-#include <lain/rigplan/visibility.h>
+#include <lain/rigplan/scene/visibility.h>
 
 #include <array>
 #include <cstddef>

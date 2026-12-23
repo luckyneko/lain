@@ -1,4 +1,4 @@
-#include "lain/rigplan/capture.h"
+#include "lain/rigplan/capture/capture.h"
 
 #include "outputs.h"
 
@@ -11,7 +11,7 @@
 #include <lain/io/transport.h>
 #include <lain/meta/enums.h>
 #include <lain/render/renderer.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 #include <lain/rigplan/serialize/capture.h>
 #include <lain/rigplan/serialize/truth.h>
 #include <lain/rigplan/truth.h>

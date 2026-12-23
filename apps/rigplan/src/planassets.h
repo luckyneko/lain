@@ -4,7 +4,7 @@
 
 #include <lain/data/value.h>
 #include <lain/rigplan/rigplan.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 
 #include <cstddef>
 #include <cstdint>

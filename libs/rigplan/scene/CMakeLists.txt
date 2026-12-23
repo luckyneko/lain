@@ -1,9 +1,11 @@
 # lain::rigplan::scene — a rig plan as lain::render draws it (WORK.md M15 slice 3c): its assets loaded
 # once, and its realisation at a frame turned into a render scene; and the visibility map counted over
 # what of it never moves (slice 9g). A separate target, so lain::rigplan
-# stays free of the GPU and of io; built beside lain::render, which it needs.
+# stays free of the GPU and of io; libs/rigplan adds it only where lain::render, which it needs, was
+# built.
 #
-# Its namespace is lain::rigplan, as lain::rigplan::serialize's is.
+# Its namespace is lain::rigplan, as lain::rigplan::serialize's is, and its headers are
+# <lain/rigplan/scene/...>.
 
 add_library(rigplan-scene STATIC
 	src/sceneassets.cpp

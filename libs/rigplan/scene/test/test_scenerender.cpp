@@ -5,7 +5,7 @@
 #include <lain/render/testing/gpu.h>
 #include <lain/render/testing/rendered.h>
 #include <lain/render/testing/testscene.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>

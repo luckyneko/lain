@@ -1,6 +1,6 @@
 #include "surfaces.h"
 
-#include "lain/rigplan/sceneassets.h"
+#include "lain/rigplan/scene/sceneassets.h"
 
 #include <lain/core/random.h>
 #include <lain/string/format.h>

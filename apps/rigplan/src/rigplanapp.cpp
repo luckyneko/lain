@@ -8,7 +8,7 @@
 #include <lain/io/image/codecs.h>
 #include <lain/io/mesh/codecs.h>
 #include <lain/log/log.h>
-#include <lain/rigplan/capture.h>
+#include <lain/rigplan/capture/capture.h>
 #include <lain/string/format.h>
 
 #include <filesystem>

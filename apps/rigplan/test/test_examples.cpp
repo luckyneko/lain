@@ -16,7 +16,7 @@
 #include <lain/io/data/load.h>
 #include <lain/io/image/codecs.h>
 #include <lain/io/mesh/codecs.h>
-#include <lain/rigplan/capture.h>
+#include <lain/rigplan/capture/capture.h>
 #include <lain/rigplan/rigplan.h>
 #include <lain/rigplan/serialize/rigplan.h>
 #include <lain/testing/scratch.h>

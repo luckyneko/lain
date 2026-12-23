@@ -6,7 +6,7 @@
 # at a frame. One target, so a test names what it uses by its <lain/rigplan/testing/...> path. The
 # driver-free rig plan tests link it for testplan.h alone, and so link the render stack they never call.
 #
-# Built with the tests only, so every header may assert through Catch2.
+# libs/rigplan adds it with the tests only, so every header may assert through Catch2.
 
 add_library(rigplan-testing INTERFACE)
 add_library(lain::rigplan::testing ALIAS rigplan-testing)

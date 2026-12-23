@@ -1,4 +1,4 @@
-#include "lain/rigplan/sceneassets.h"
+#include "lain/rigplan/scene/sceneassets.h"
 
 #include "assetkeys.h"
 #include "boardsheet.h"

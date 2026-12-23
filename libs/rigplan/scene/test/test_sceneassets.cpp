@@ -10,7 +10,7 @@
 #include <lain/io/image/save.h>
 #include <lain/io/mesh/codecs.h>
 #include <lain/io/mesh/load.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 #include <lain/rigplan/testing/testplan.h>
 #include <lain/testing/scratch.h>
 

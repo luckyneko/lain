@@ -1,9 +1,9 @@
 #pragma once
 
-#include <lain/rigplan/capture.h>
+#include <lain/rigplan/capture/capture.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 
 #include <catch2/catch_test_macros.hpp>
 

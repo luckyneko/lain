@@ -7,8 +7,8 @@
 #include "visibilityview.h"
 
 #include <lain/render/testing/testcameras.h>
-#include <lain/rigplan/distancecube.h>
-#include <lain/rigplan/visibility.h>
+#include <lain/rigplan/scene/distancecube.h>
+#include <lain/rigplan/scene/visibility.h>
 #include <lain/testing/threadpool.h>
 
 #include <catch2/catch_test_macros.hpp>

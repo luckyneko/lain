@@ -38,7 +38,7 @@
 #include <lain/io/mesh/codecs.h>
 #include <lain/io/sequence/openers.h>
 #include <lain/render/testing/gpu.h>
-#include <lain/rigplan/capture.h>
+#include <lain/rigplan/capture/capture.h>
 #include <lain/rigplan/testing/capture.h>
 #include <lain/rigplan/testing/exampleplan.h>
 #include <lain/testing/scratch.h>

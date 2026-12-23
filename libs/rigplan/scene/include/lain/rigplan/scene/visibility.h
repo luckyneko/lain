@@ -5,9 +5,9 @@
 #include <lain/image/image.h>
 #include <lain/math/rigidtransform.h>
 #include <lain/math/types.h>
-#include <lain/rigplan/distancecube.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
+#include <lain/rigplan/scene/distancecube.h>
 
 #include <cstddef>
 #include <cstdint>

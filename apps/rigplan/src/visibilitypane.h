@@ -9,7 +9,7 @@
 #include <lain/render/renderer.h>
 #include <lain/render/scene.h>
 #include <lain/render/target.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/scene/scene.h>
 
 #include <archimedes/acmDevice.h>
 #include <archimedes/acmTexture.h>

@@ -11,9 +11,9 @@
 #include <lain/render/testing/gpu.h>
 #include <lain/render/testing/rendered.h>
 #include <lain/render/testing/testcameras.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
+#include <lain/rigplan/scene/visibility.h>
 #include <lain/rigplan/testing/testplan.h>
-#include <lain/rigplan/visibility.h>
 #include <lain/testing/scratch.h>
 
 #include <catch2/catch_test_macros.hpp>

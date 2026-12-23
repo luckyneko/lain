@@ -8,7 +8,7 @@
 #include <lain/camera/projection.h>
 #include <lain/core/uri.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/scene/scene.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>

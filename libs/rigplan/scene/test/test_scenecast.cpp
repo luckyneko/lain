@@ -6,7 +6,7 @@
 
 #include <lain/camera/projection.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 #include <lain/rigplan/testing/scenecast.h>
 #include <lain/rigplan/testing/testplan.h>
 

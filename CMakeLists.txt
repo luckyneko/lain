@@ -207,7 +207,6 @@ add_subdirectory(libs/media)            # frame sequences: finite lazy footage (
 add_subdirectory(libs/io)               # transport seam: read(uri) -> Buffer (WORK.md M3)
 add_subdirectory(libs/data)             # serialization DOM (Value) + reflection (WORK.md Tier A #1)
 add_subdirectory(libs/camera)           # camera geometry: models, distortion, projection (WORK.md M9)
-add_subdirectory(libs/rigplan)          # rig design: specifications, rig plans, realisations (WORK.md M15)
 add_subdirectory(libs/task)
 add_subdirectory(libs/flow)             # the node-graph engine (WORK.md M1)
 add_subdirectory(libs/editor)           # document editors' undo, recents, session, unsaved guard (WORK.md M15)
@@ -215,17 +214,16 @@ add_subdirectory(libs/editor)           # document editors' undo, recents, sessi
 # compiles its GLSL at build time, and a headless consumer of lain::flow should not build a compiler.
 if(LAIN_BUILD_TESTING OR LAIN_BUILD_APPS)
 	add_subdirectory(libs/render)
-	add_subdirectory(libs/rigplan/scene) # a rig plan as a render scene, beside the renderer it is for
-	add_subdirectory(libs/rigplan/capture) # a rig plan's synthetic capture written to disk
 endif()
+# Rig design (WORK.md M15): specifications, rig plans, realisations, and where there is a renderer,
+# render scenes and synthetic captures. After libs/render, not beside libs/camera: it adds those two
+# only if(TARGET lain::render), which sees a target only once its directory has been added.
+add_subdirectory(libs/rigplan)
 
 # Test-support, built only when there are tests (or benchmarks, which start the pool through
 # lain::testing's ThreadPool and skip in Debug through its skip.h) to support.
 if(LAIN_BUILD_TESTING OR LAIN_BUILD_BENCHMARK)
 	add_subdirectory(libs/testing)      # collision-free scratch paths for parallel ctest
-endif()
-if(LAIN_BUILD_TESTING)
-	add_subdirectory(libs/rigplan/testing) # a test rig plan, the example rig plans, a capture, and what a camera's ray met
 endif()
 
 # ---- Plugins (swappable satellites: lain::io::image::<fmt> codecs) ----------

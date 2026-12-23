@@ -1,4 +1,4 @@
-#include "lain/rigplan/scene.h"
+#include "lain/rigplan/scene/scene.h"
 
 namespace lain::rigplan
 {

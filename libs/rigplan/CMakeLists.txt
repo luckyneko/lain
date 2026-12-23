@@ -31,6 +31,15 @@ set_source_files_properties(src/sensor.cpp PROPERTIES
 
 add_subdirectory(serialize) # rig plans and catalogues as documents
 
+# What draws a rig plan, only where the renderer was built: the root adds libs/render before this
+# directory, so its target can be asked for here.
+if(TARGET lain::render)
+	add_subdirectory(scene)   # a rig plan as a render scene, and the visibility map
+	add_subdirectory(capture) # a rig plan's synthetic capture written to disk
+endif()
+
+# testing links scene and capture, and asks for no renderer: the root builds one wherever it builds tests.
 if(LAIN_BUILD_TESTING)
+	add_subdirectory(testing) # what tests of rig plans share (testing/CMakeLists.txt)
 	add_subdirectory(test)
 endif()

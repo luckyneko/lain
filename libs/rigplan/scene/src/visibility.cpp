@@ -1,4 +1,4 @@
-#include "lain/rigplan/visibility.h"
+#include "lain/rigplan/scene/visibility.h"
 
 #include <lain/camera/projection.h>
 

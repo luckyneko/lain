@@ -7,7 +7,7 @@
 #include <lain/math/types.h>
 #include <lain/rigplan/environment.h>
 #include <lain/rigplan/rigplan.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/scene/scene.h>
 
 #include <cstdint>
 #include <string>

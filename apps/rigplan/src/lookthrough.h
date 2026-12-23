@@ -8,7 +8,7 @@
 #include <lain/math/rigidtransform.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 #include <lain/rigplan/sensor.h>
 
 #include <cstddef>

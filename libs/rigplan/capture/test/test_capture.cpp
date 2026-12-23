@@ -17,7 +17,7 @@
 #include <lain/io/sequence/open.h>
 #include <lain/io/sequence/openers.h>
 #include <lain/render/testing/gpu.h>
-#include <lain/rigplan/capture.h>
+#include <lain/rigplan/capture/capture.h>
 #include <lain/rigplan/sensor.h>
 #include <lain/rigplan/serialize/capture.h>
 #include <lain/rigplan/serialize/truth.h>

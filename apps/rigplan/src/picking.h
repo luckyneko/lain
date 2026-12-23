@@ -5,7 +5,7 @@
 #include <lain/math/ray.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
-#include <lain/rigplan/scene.h>
+#include <lain/rigplan/scene/scene.h>
 
 namespace rigplan
 {

@@ -1,4 +1,4 @@
-#include "lain/rigplan/distancecube.h"
+#include "lain/rigplan/scene/distancecube.h"
 
 #include <lain/camera/projection.h>
 #include <lain/string/format.h>

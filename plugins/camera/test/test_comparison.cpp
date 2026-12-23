@@ -40,9 +40,9 @@
 #include <lain/io/sequence/open.h>
 #include <lain/math/angles.h>
 #include <lain/render/testing/gpu.h>
-#include <lain/rigplan/capture.h>
+#include <lain/rigplan/capture/capture.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 #include <lain/rigplan/serialize/truth.h>
 #include <lain/rigplan/testing/capture.h>
 #include <lain/rigplan/testing/exampleplan.h>

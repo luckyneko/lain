@@ -22326,6 +22326,40 @@ Viewport, camera view and visibility pane all draw through this, and the repo ow
 
 **Not run:** MSVC, GCC, and Debug.
 
+### Built 2026-12-23: the targets arranged as the rest of the tree's are
+
+The repo owner asked *"Whats the deal with the Rigplan sub libraries? Do they make sense?"*. The answer was that the
+five targets are each cut along a dependency, and that what read as odd was their arrangement: two of them kept
+their headers among the model's, and the root `CMakeLists.txt` added three of them itself. The owner said *"Make both
+changes"*.
+
+- **Scene's and capture's headers are in folders of their own**, as `serialize`'s and `testing`'s were, so an include
+  says which target to link. `scene.h`, `sceneassets.h`, `distancecube.h` and `visibility.h` are now
+  `<lain/rigplan/scene/...>`, and `capture.h` is `<lain/rigplan/capture/capture.h>`. Notes before this one name the
+  old paths. The namespace is still `lain::rigplan` for all five.
+- **`libs/rigplan` adds all of its children**, as `libs/camera` and `libs/render` add theirs. `scene` and `capture` are
+  added `if(TARGET lain::render)`, which asks whether the renderer was built and does not repeat the root's option
+  test. `testing` is added under `LAIN_BUILD_TESTING`, as before.
+- **The root adds `libs/rigplan` after `libs/render`**, where it was beside `libs/camera`. `if(TARGET)` is answered while
+  configuring and sees only a target already added, so in the old place scene and capture would have been left out of
+  every build. Nothing tests for a rigplan target while configuring, so nothing else depended on the old place.
+
+**Looked at, and left:**
+
+- **Scene and capture stay two targets.** They are two jobs with different callers. The split saves almost no
+  dependency, since the editor's library links scene and serialize already.
+- **`testing` stays one target.** The driver-free tests of the model and of its documents link it for `testplan.h` alone,
+  and so wait for the render stack to build. That costs build order and nothing else, and splitting it would add a
+  sixth target.
+
+**Verified** on the Mac, Release, with video, OpenCV and Ceres on: every target builds with no compiler warning,
+`ctest -j8` passes **1755/1755**, 13 of them skipped, and `format-check` exits 0. `rigplan render` of `three-poles.json`
+and `two-methods.json` writes the same bytes as before, all 236 files. Two builds were configured and not built, with
+tests and benchmarks off: without the apps it has the model and serialize and none of the other three, and with them
+it has scene and capture too and no `testing`.
+
+**Not run:** MSVC, GCC, Debug, and the editor's window. No code changed but include lines.
+
 ### Owed, found by the review and not built
 
 **The app does what is the library's:**
@@ -22346,8 +22380,6 @@ Viewport, camera view and visibility pane all draw through this, and the repo ow
 
 - **The example plans and their builder** are in `apps/rigplan/examples`, and the library's, the plugin's and
   flowview's tests read them through `LAIN_RIGPLAN_EXAMPLES_DIR`.
-- **The root `CMakeLists.txt` adds `libs/rigplan/scene`, `capture` and `testing` itself**, where `libs/camera` adds its
-  own children.
 - **The app's namespace is `rigplan`**, beside the library's `lain::rigplan`.
 
 **Below the library:**
@@ -22857,8 +22889,7 @@ the review and not built.)*
 
 - **What the rigplan app does and the library should**: reading a plan file, the reference camera's rule, folding a
   camera's name, finding an object by its identity.
-- **What is the library's and sits outside it**: the example plans and their builder, the root `CMakeLists.txt`
-  adding the library's children, the app's namespace.
+- **What is the library's and sits outside it**: the example plans and their builder, and the app's namespace.
 - **What belongs below the library**: `readStrictly` in `lain::data`; in `lain::camera`, a rig relative to a
   reference camera, a header of `RegisteredRig`'s own, a rigid transform's document form, and `onImage`.
 - **The smaller ones**, thirteen of them: names, headers, a link that is wider than its header, a check that is not one.

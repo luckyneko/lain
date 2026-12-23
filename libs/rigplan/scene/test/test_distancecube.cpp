@@ -5,7 +5,7 @@
 
 #include <lain/camera/projection.h>
 #include <lain/render/testing/testcameras.h>
-#include <lain/rigplan/distancecube.h>
+#include <lain/rigplan/scene/distancecube.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_message.hpp>

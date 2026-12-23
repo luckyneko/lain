@@ -2,9 +2,10 @@
 # refusals, the truth, the frames rendered camera by camera and recorded on the process pool, and
 # capture.json last; and the size estimate given before any of it. Above lain::rigplan::scene and
 # lain::render, since it drives the device, and over the io seams only: the codecs are its caller's to
-# register.
+# register. libs/rigplan adds it only where lain::render was built, as it does scene.
 #
-# Its namespace is lain::rigplan, as lain::rigplan::scene's is.
+# Its namespace is lain::rigplan, as lain::rigplan::scene's is, and its header is
+# <lain/rigplan/capture/capture.h>.
 
 add_library(rigplan-capture STATIC
 	src/capture.cpp

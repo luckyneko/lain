@@ -2,8 +2,8 @@
 
 #include <lain/image/image.h>
 #include <lain/render/camera.h>
-#include <lain/rigplan/distancecube.h>
-#include <lain/rigplan/visibility.h>
+#include <lain/rigplan/scene/distancecube.h>
+#include <lain/rigplan/scene/visibility.h>
 #include <lain/task/task.h>
 
 #include <cstddef>

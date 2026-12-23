@@ -1,4 +1,4 @@
-#include "lain/rigplan/capture.h"
+#include "lain/rigplan/capture/capture.h"
 #include "outputs.h"
 
 #include <lain/io/image/save.h>

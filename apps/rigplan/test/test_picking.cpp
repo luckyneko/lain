@@ -11,7 +11,7 @@
 #include <lain/core/uri.h>
 #include <lain/io/mesh/codecs.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 #include <lain/testing/scratch.h>
 
 #include <catch2/catch_approx.hpp>

@@ -25,7 +25,7 @@
 #include <lain/render/testing/testscene.h>
 #include <lain/rigplan/mover.h>
 #include <lain/rigplan/realisation.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 #include <lain/rigplan/sensor.h>
 #include <lain/rigplan/truth.h>
 #include <lain/testing/skip.h>

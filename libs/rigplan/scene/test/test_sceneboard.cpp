@@ -12,7 +12,7 @@
 #include <lain/render/testing/rendered.h>
 #include <lain/render/testing/testscene.h>
 #include <lain/rigplan/mover.h>
-#include <lain/rigplan/sceneassets.h>
+#include <lain/rigplan/scene/sceneassets.h>
 #include <lain/rigplan/testing/scenecast.h>
 #include <lain/rigplan/testing/standinboard.h>
 #include <lain/rigplan/testing/testplan.h>
