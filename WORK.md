@@ -15371,9 +15371,10 @@ clean. `flowview --licenses` prints 25 notices (48.6 KB) on macOS arm64.
   fetched source fails configure. Ceres moved onto it; FFmpeg, OpenCV and Eigen keep their own
   notices, which carry corresponding-source and manifest facts beyond a licence.
 - **The Vulkan stack registers from the root `CMakeLists.txt`**, asked of `FetchContent_GetProperties`,
-  since archimedes fetches inside functions. Only what archimedes fetched registers, so a consumer
-  supplying its own Vulkan targets owns their notices. archimedes' and multi's versions are read from
-  their own `project()` calls.
+  since archimedes fetches inside functions *(since 2026-12-24 from what archimedes exports, in
+  `cmake/lainVulkanNotices.cmake`: see "Owed: the rest of the pull request")*. Only what archimedes
+  fetched registers, so a consumer supplying its own Vulkan targets owns their notices. archimedes' and
+  multi's versions are read from their own `project()` calls.
 - **Found while building it: the keyword `LICENSE` swallowed the file name `LICENSE`.** `FILES` came
   out empty and every verbatim notice printed its header alone; the verbatim case caught it. The
   keyword is `SPDX`.
@@ -22125,7 +22126,7 @@ tests use them: a gizmo's handles need them.
 - **`raytable.cpp`** reads in the order a table is built; nothing in it changed. What only tests asked of a ray
   table is in its test. `camera::kCubeFaces` is the one list of a cube's faces.
 
-**archimedes: `fillBuffer(buffer, word, stages)`** (`f0742e7` on its `develop`, and its fix `dff2722`, which lain's pin now names, moved from `27dc61b`).
+**archimedes: `fillBuffer(buffer, word, stages)`** (`f0742e7` on its `develop`, and its fix `dff2722`, to which lain's pin moved from `27dc61b`).
 It fills the whole of a `Storage` buffer with a 32-bit word and orders itself against the reads and writes of the
 buffer in `stages`, before and after, since `bufferBarrier` names shader stages only and no barrier a host could
 record reaches a transfer. `Storage` buffers did not have the usage a fill needs, and do now. It binds the compute
@@ -23073,6 +23074,37 @@ build, CI.
   `warnSessionShape`.
 - **The Vulkan stack's notices are `cmake/lainVulkanNotices.cmake`**, moved as they were. `--licenses`
   prints the same bytes as before.
+- **What that module knew of archimedes' vendoring is exported by archimedes.** Its
+  `cmake/acmVulkanNotices.cmake` lists the components archimedes fetched or found in
+  `ACM_VULKAN_COMPONENTS` (the headers, the loader, MoltenVK, SwiftShader), each with its name, version,
+  SPDX expression, licence files, how it is shipped and, when a system package supplied it, that package's
+  folder; SwiftShader's upstream commit and patches come from its manifest. `acmVulkan.cmake` keeps the
+  fetching and the staging: it sets each component's licence files, which staging reads, and calls the
+  export once where it supplies each. lain's module is one `lain_register_notice` over the list, with no
+  `FetchContent_GetProperties`, licence file name or manifest parsing. lain keeps the choice of what to
+  print and what to stage: a component under Apache-2.0 alone is staged. archimedes' subproject smoke
+  checks the export from a parent's scope.
+  - **lain's pin moves from `dff2722` to `2cad8c8`**, on archimedes' `develop`: the export, and `b80a517`
+    before it, which changes archimedes' docs alone. lain's module needs that pin; over an older one it
+    registers no Vulkan notice, and `test_notices.cpp` fails.
+  - **Verified** on macOS Release over `5bd396b`, with video, OpenCV and Ceres on: `ctest -j8 --timeout
+    1200` **1780/1780**, 14 of them skipped, and `format-check` clean. `flowview --licenses` and
+    `rigplan --licenses` print the same 50,163 bytes as before, and the staged `third-party/` is
+    unchanged. archimedes on its own: 122/122, 3 of them skipped, and its smoke project runs. The full
+    run was repeated with the pin at `2cad8c8`, and the count is the same.
+  - **archimedes' CI is green on `2cad8c8`**, all eight jobs
+    ([run 51531450093](https://github.com/luckyneko/archimedes/actions/runs/51531450093)): Linux Release,
+    Debug, TSan and validation, Windows Release, macOS Release, clang-format and the `add_subdirectory`
+    smoke, which checks the export from a parent's scope.
+  - **Found: a system Vulkan-Headers package failed lain's configure.** FetchContent marks a dependency
+    `_POPULATED` when a package satisfies it, and keeps the package's folder in the scope that asked, so
+    the module had neither a source nor a package folder to give. The notice now names the package and
+    its version. Seen both ways with a stand-in package, in a small parent project.
+  - The same parent project was configured, not built, with a SwiftShader folder holding no licence texts
+    (no SwiftShader notice, as before), with one whose manifest names no patches (the notice says so) and
+    with its own Vulkan targets (none of the four).
+  - **Not run:** lain on Linux or Windows with this change, a real Vulkan-Headers package, and lain itself
+    in any of the stand-in configurations.
 - **One codec aggregator**: `lain_add_codec_aggregator(<medium>)` in `cmake/lainCodecAggregator.cmake`, with
   one template for the four. The generated sources differ from the old ones in their header comment alone.
   The video aggregator's test counted its codecs from a variable the inline code left in the directory's
