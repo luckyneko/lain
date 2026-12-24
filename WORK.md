@@ -22511,16 +22511,49 @@ Found on the way and not fixed: neither reader checks that a translation is fini
 `registeredrig.cpp`, `rigplan/serialize`'s `truth.cpp`), and for a rig a NaN is caught on the reference camera
 alone. Read, not tested.
 
+### Decided 2026-12-24: seven shapes the owed work waited on
+
+The repo owner asked for the open choices to be settled "before starting the sessions" that take the owed work in
+parallel. Each was put with what the code does today and a recommendation, and each answer is the owner's. None is
+built.
+
+1. **One rig camera** ("One RigCamera"; item 8 below). `RigCamera{camera, model, footage}`, its footage empty where
+   observations or tracks are given. `RigFootage` and `capture::CameraFootage` go, and `groupsByPosition` takes the
+   same vector.
+2. **One `Request` a family** ("One Request a family"; item 17). `loss` and `freePrincipalPoint` join
+   `calibration::Request`, and `calibration::targetless::Settings` goes with its header. An entry point takes its
+   perception request and the `Request`, as registration's do, and a field one method ignores says so in its
+   comment. Two things follow that were not asked: the `Request`'s `execution` is the one a method obeys, set into
+   the perception request by the library and not by a node, and targetless calibration takes bare footage, as board
+   calibration does.
+3. **The detection evidence goes until its overlay is built** ("Drop it until the overlay"; item 11).
+4. **Applicability is taken out** ("Take it out"; *Found and not fixed*, next).
+5. **Poses are maps by identity** ("Maps by identity"; *Owed: `libs/rigplan`*, its first item).
+6. **One `Problem` and one `Diagnostic` in `lain::rigplan`** ("One Problem, one Diagnostic"; the same subsection).
+7. **`Document` detects that the plan changed** ("Document detects it"; *Owed: `apps/rigplan`*, its first item).
+
+The owed work is cut along files, so that no two sessions edit one. Three lanes wait on nothing: `libs/render`; the
+gui, editor, flowview and cmake items; and `data::StrictRead` (item 2), which lands first because it renames a
+field at call sites in four areas. Three follow it: `lain::camera`; the rigplan library, with the app's view half
+after it; and the app's model half. Four changes run alone after those: the checked result (item 1), the rig plan's
+mirror structs and paths, the document-editor gui both menus share, and a rig relative to a reference camera.
+
 ### Found and not fixed: `ApplicabilityPolicy::Refuse` refuses every registration
 
 `applicability()` (`cameramodel.h`) answers Incompatible or Unknown and never Compatible, as its own comment says.
 `checkApplicability` (`libs/camera/src/registration/common.cpp`) fails on Unknown when the request's policy is
 Refuse, so that policy fails every registration whose geometry matches, and both registration nodes offer it as a
-parameter (`rigregistrationnode.cpp`). It predates this pull request. The choice is the repo owner's: take the enum
-and the policy out until a capture manifest can answer Compatible, leaving an image-size check, or keep CONTEXT.md's
-term and hide the parameter. Taking it out is the one change in this section that touches saved documents:
-`unknownApplicability` is in `register.json`, `register-targetless.json` and `calibrate-and-register.json` under
-`apps/flowview/examples/`, and registration reports print it, so the registration goldens move.
+parameter (`rigregistrationnode.cpp`). It predates this pull request.
+
+**Decided 2026-12-24** ("Take it out"): `Applicability`, `ApplicabilityPolicy`, `Failure::UnknownApplicability`, the
+nodes' parameter and the report's field go until a capture manifest can answer Compatible. A model whose image size
+is not its footage's still fails as `IncompatibleModel`. CONTEXT.md keeps *Camera-model applicability* as a term
+that is not built, with that trigger, and *Registration camera model* and ADR-0016 lose the policy. It is the one
+change in this section that touches saved documents: `unknownApplicability` is in `register.json`,
+`register-targetless.json` and `calibrate-and-register.json` under `apps/flowview/examples/`, and registration
+reports print it, so the registration goldens move. A graph saved with the parameter still loads: the reader skips
+a parameter its node does not declare and says so (`libs/flow/serialize/src/serialize.cpp`; read, not run).
+flowview registers a codec and an editor for the policy (`graphio.cpp`, `parameditors.cpp`), which go with it.
 
 ### Owed: `lain::camera`, fewer types around its verbs
 
@@ -22574,10 +22607,10 @@ Each its own change. None changes a saved document; those that reach a report mo
 8. **One rig camera.** `RigCamera{camera, model}`, `RigFootage{camera, model, footage}` and
    `capture::CameraFootage{camera, footage}` are one camera three ways. `rigregistrationnode.cpp` builds a rig twice
    to group it, the library copies `RigFootage` to `RigCamera` in `src/registration/board.cpp` and `targetless.cpp`,
-   and two plugin tests do the same. The reviewers disagreed on the shape: one `RigCamera{camera, model, footage}`
-   whose footage is empty when observations are given, or both kept with one shared `camerasOf()`. The overloads
-   differ in their other arguments either way, so the type selects nothing. `groupsByPosition` takes the same
-   vector. Grouping stays an explicit argument: a `CaptureGroup` is never inferred.
+   and two plugin tests do the same. **Decided 2026-12-24:** one `RigCamera{camera, model, footage}`, whose footage
+   is empty where observations or tracks are given; `RigFootage` and `capture::CameraFootage` go. The overloads
+   differ in their other arguments, so the type selected nothing. `groupsByPosition` takes the same vector.
+   Grouping stays an explicit argument: a `CaptureGroup` is never inferred.
 9. **One geometry result, and no geometry requests.** `FundamentalRequest` and `HomographyRequest` are both
    `{threshold = 4.0, seed = 0}`, their results match field for field, and the backend virtuals already take
    `(threshold, seed)`. `GeometryRequest{}` is default-constructed to read a constant (`src/reconstruction.cpp`,
@@ -22593,8 +22626,10 @@ Each its own change. None changes a saved document; those that reach a report mo
 11. **The detection report, flat.** Every producer pushes one rejection and returns, so
     `std::vector<RejectionReason>` never holds two; `DetectionEvidence` wraps one vector; only tests set
     `DetailLevel::Detailed`. Shape: `std::optional<Rejection> rejection; std::string detail;` and `DetectionStats`'
-    four counters in the report. Eleven types become six, in 12 files. Dropping the evidence until the ADR's overlay
-    trigger fires is the repo owner's call.
+    four counters in the report. Eleven types become six, in 12 files. **Decided 2026-12-24:** the evidence goes
+    until the ADR's overlay is built: `DetectionEvidence`, `DetailLevel` and the request's `detail`, with the
+    detector's code for them and the tests that set Detailed. ADR-0016 says they come back with the overlay, in the
+    shape it draws.
 12. **Board pose.** `PoseCandidate`'s `rmsAngle` and `rmsPixels` are read only by
     `plugins/camera/opencv/test/test_pose.cpp`; production takes `cameraFromBoard`, and
     `src/calibration/board.cpp` measures the pose again. `PoseStatus` is a subset of `feature::Status`. Shape:
@@ -22617,8 +22652,11 @@ Each its own change. None changes a saved document; those that reach a report mo
     Registration puts the loss in `Request` and calibration in `targetless::Settings`, whose `extraction` means
     nothing to the tracks overload. `execution` is in the extraction settings and in the method's request, and the
     node overrides the inner one by hand. Board calibration takes bare footage and targetless a `CameraFootage`, so
-    its node invents an identity. Either `loss` and `freePrincipalPoint` join `Request` and `targetless::Settings`
-    goes with its header, or `maximumViews` moves out: today's mix is neither. It reopens a choice M9's notes record.
+    its node invents an identity. **Decided 2026-12-24:** one `Request` a family. `loss` and `freePrincipalPoint`
+    join `calibration::Request`, `targetless::Settings` goes with its header, and a field one method ignores says so
+    in its comment, as `maximumViews` does. The `Request`'s `execution` is the one obeyed, and targetless
+    calibration takes bare footage. It reverses the rule M9's notes record (*What only the targetless method uses
+    is an argument of its entry point*), and that note is amended when this is built.
 18. **Second spellings.** 27 `using` declarations re-export a name into another namespace, so one enum is
     `registration::LossFamily` and `refinement::LossFamily`. `registration/rig.h` and `registration/refiner.h`
     declare nothing else; deleting the first frees its name for the `RegisteredRig` header already owed. About 60
@@ -22692,7 +22730,9 @@ their places; about 14 could go, round the verbs.
   Poses = std::map<core::Uuid, math::RigidTransformd>;`, `Realisation { RigPlan plan; Poses mounts;
   std::vector<PosedCamera> cameras; Poses lights; }`, and a `NominalLayout` of the same whose cameras keep their
   optionals. Two mounts of one identity, which `check()` refuses, would then be drawn at one pose. `CameraPose`
-  stays: `poses.json` reads back with no model.
+  stays: `poses.json` reads back with no model. **Decided 2026-12-24:** this shape. `realise()` already keeps the
+  first of two mounts that share an identity (`realisation.cpp`), so only the editor's drawing of such a plan
+  changes.
 - **The rig plan document is written out about five times.** `serialize/src/rigplan.cpp` declares 27 `*Doc` mirror
   structs, then `docOf` and its reverse as long positional initialisers. A field added to `Prop` touches the struct,
   `PropDoc`, its `LAIN_SERIALIZE` list and both, and two adjacent fields of one type swapped still compile. It is
@@ -22715,7 +22755,8 @@ their places; about 14 could go, round the verbs.
   plugin names `PlanProblem`, `SpecificationProblem` or `SpecificationDiagnostic` (the Issues pane reads `detail`
   and `owner`), and `check(plan)` flattens every specification fault to `InvalidSpecification`. Shape: one `enum
   class Problem` and one `struct Diagnostic { Problem problem; std::string detail; std::optional<core::Uuid> owner;
-  }` from both `check()`s and from `realise()`.
+  }` from both `check()`s and from `realise()`. **Decided 2026-12-24:** this shape. A verb's comment says which
+  problems it reports, since its type no longer does.
 - **A manifest can contradict its own plan.** `CaptureManifest` holds the plan and `cameras`, each with an output
   and a record that `writeCapture` derives from the plan, and the reader never compares the two. Shape: a manifest
   of `generator`, `device`, `deviceKind` and `plan`, its serializer deriving `cameras`. `CaptureCamera` goes, and
@@ -22778,7 +22819,8 @@ their places; about 14 could go, round the verbs.
   `markChanged`, `AppContext::changed`, `pendingSnapshot`, `commit`, `PlanAssets`' snapshot and the Inspector's
   `changed |=` plumbing go, `rp::check(plan)` (run three times a frame, by the outliner, the Issues pane and the
   status bar) can be kept by revision, and the end-of-frame order in `mainwindow.cpp` becomes testable. `dirty`
-  would lag an edit to the end of its frame.
+  would lag an edit to the end of its frame. **Decided 2026-12-24:** this shape. No reader was found that would
+  show the lag: the title is set after the end-of-frame step, and the guard asks on a later frame.
 - **Saving out to a catalogue is not an edit of the plan.** `copyIn`, `arrivals`, `merge`, `readCatalogue` and
   `saveCatalogue` want `catalogue.{h,cpp}`, about 230 lines out of `edits.cpp`, with one `OnClash` where
   `ClashAnswer` maps onto a private one value for value.
@@ -23357,8 +23399,9 @@ the review and not built.)*
 
 ### Owed — from the M15 and camera review (2026-12-23)
 
-Found by the review and not built, each its own change. *(All: §The M15 pull request and `lain::camera`, reviewed,
-under the heading each row names.)*
+Found by the review and not built, each its own change. The seven choices they waited on were made on 2026-12-24,
+and the same section says how the work is cut into lanes (*› Decided 2026-12-24*). *(All: §The M15 pull request and
+`lain::camera`, reviewed, under the heading each row names.)*
 
 - **`lain::camera`, fewer types around its verbs**: twenty-two changes, from one checked result and one rig camera
   to the two reports stating each fact once. About 48 of 197 public types go. *(› Owed: `lain::camera`, fewer types
@@ -23385,8 +23428,8 @@ open:**
 - **`writeCapture` refuses valid plans**, over camera names that sort differently as folders and as documents.
   *(§The rigplan library, reviewed › Owed, found by the review and not built.)*
 - **`ApplicabilityPolicy::Refuse` refuses every registration**, since `applicability()` never answers Compatible.
-  The repo owner's choice of two ways out. *(§The M15 pull request and `lain::camera`, reviewed › Found and not
-  fixed.)*
+  Decided 2026-12-24 and not built: the assessment and the policy are taken out until a capture manifest can
+  answer it. *(§The M15 pull request and `lain::camera`, reviewed › Found and not fixed.)*
 
 **Seventeen earlier ones are fixed** — five the M15 review found by reading (2026-12-24: a frame pattern with no
 key, the camera view's blank picture, a message that never expired, Cancel reading a catalogue, a rotation of NaN
