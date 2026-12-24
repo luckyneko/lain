@@ -115,12 +115,11 @@ namespace rigplan
 	std::vector<std::string> arrivals(const lain::rigplan::Specifications& before, const lain::rigplan::Specifications& after);
 
 	// How saving a specification out answers a clash: the catalogue has a different specification of its
-	// name, or of its sensor's or lens's.
+	// name, or of its sensor's or lens's. Cancelling is not an answer: nothing is saved out at all.
 	enum class ClashAnswer
 	{
 		Replace,  // the catalogue's is overwritten
 		KeepBoth, // it is saved under a numbered name, the references to it following
-		Cancel,	  // nothing is saved
 	};
 
 	// What saving a specification out came to.
@@ -130,7 +129,6 @@ namespace rigplan
 		{
 			Saved,
 			Clash, // a clash with no answer: nothing saved, and `clashes` says what to ask about
-			Cancelled,
 			Refused,
 		};
 		Outcome outcome = Outcome::Refused;

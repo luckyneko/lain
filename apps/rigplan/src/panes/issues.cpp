@@ -35,10 +35,9 @@ namespace rigplan
 		{
 			int index = 0;
 			bool any = false;
-			if (ctx.messageFrames > 0)
+			if (ctx.messageShowing())
 			{
 				row(ctx, index, ctx.message, ctx.messageIsError ? kError : kInfo, Selection::nothing());
-				--ctx.messageFrames;
 				any = true;
 			}
 			for (const std::string& problem : ctx.openProblems)

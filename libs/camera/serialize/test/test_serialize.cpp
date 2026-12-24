@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <utility>
 #include <variant>
@@ -408,6 +409,15 @@ TEST_CASE("a rig document is read strictly", "[camera][serialize]")
 			zero.set(part, Value(0.0));
 		memberOf(cameraOf(document, 1), "referenceFromCamera").set("rotation", zero);
 		CHECK(mentions(refused(document), "its norm is 0"));
+	}
+	SECTION("a rotation that holds a NaN is refused as no unit quaternion")
+	{
+		Value document = good;
+		memberOf(memberOf(cameraOf(document, 1), "referenceFromCamera"), "rotation")
+			.set("w", Value(std::numeric_limits<double>::quiet_NaN()));
+		const std::vector<std::string> problems = refused(document);
+		INFO("problems:" << joined(problems));
+		CHECK(mentions(problems, "'cameras[1].referenceFromCamera.rotation' is not a unit quaternion"));
 	}
 	SECTION("the reference must be one of the cameras, and its transform the identity")
 	{

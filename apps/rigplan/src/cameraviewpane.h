@@ -82,6 +82,10 @@ namespace rigplan
 
 		void capture(const CaptureKey& key, const lain::camera::CameraModel& through);
 
+		// Lets go of the picture and of what it was captured from together: update() captures nothing while
+		// what was captured last is what it would capture now, so one kept alone would leave the pane empty.
+		void dropPicture();
+
 		acm::Device& m_device;
 		lain::render::Renderer m_renderer;
 		acm::CommandPool m_commands;				 // what a capture is recorded into

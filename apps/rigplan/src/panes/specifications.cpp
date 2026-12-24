@@ -124,7 +124,7 @@ namespace rigplan
 		return {true, false, format("Brings {}.", sentence(arrivals(plan.specifications, trial.specifications)))};
 	}
 
-	// What a save out came to, said: saved, a clash held for the question, cancelled, or refused.
+	// What a save out came to, said: saved, a clash held for the question, or refused.
 	static void report(AppContext& ctx, const fs::path& file, const rp::Specifications& specifications, SpecificationKind kind,
 					   const std::string& name, SaveOutResult result)
 	{
@@ -136,9 +136,6 @@ namespace rigplan
 				return;
 			case SaveOutResult::Outcome::Clash:
 				ctx.savingOut = SavingOut{file, specifications, kind, name, std::move(result.clashes), true};
-				return;
-			case SaveOutResult::Outcome::Cancelled:
-				ctx.note(format("Nothing was saved to {}", file.filename().string()));
 				return;
 			case SaveOutResult::Outcome::Refused:
 				ctx.note(result.refusal, true);
@@ -228,6 +225,14 @@ namespace rigplan
 		ctx.savingOut.reset();
 		report(ctx, saving.file, saving.specifications, saving.kind, saving.name,
 			   saveCatalogue(saving.file, saving.specifications, saving.kind, saving.name, answer));
+	}
+
+	void SpecificationsMenu::cancelClash(AppContext& ctx)
+	{
+		if (!ctx.savingOut)
+			return;
+		ctx.note(format("Nothing was saved to {}", ctx.savingOut->file.filename().string()));
+		ctx.savingOut.reset();
 	}
 
 	void SpecificationsMenu::draw(AppContext& ctx)
@@ -390,12 +395,16 @@ namespace rigplan
 		if (gui::Button("Keep both"))
 			answer = ClashAnswer::KeepBoth;
 		gui::SameLine();
-		if (gui::Button("Cancel") || gui::IsKeyPressed(ImGuiKey_Escape, false))
-			answer = ClashAnswer::Cancel;
+		const bool cancel = gui::Button("Cancel") || gui::IsKeyPressed(ImGuiKey_Escape, false);
 		if (answer)
 		{
 			gui::CloseCurrentPopup();
 			menu.answerClash(ctx, *answer); // last: it lets go of what `saving` refers to
+		}
+		else if (cancel)
+		{
+			gui::CloseCurrentPopup();
+			menu.cancelClash(ctx); // last, as answerClash is
 		}
 		gui::EndPopup();
 	}

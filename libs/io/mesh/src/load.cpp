@@ -3,6 +3,7 @@
 #include <lain/io/framepattern.h>
 #include <lain/io/transport.h>
 #include <lain/log/log.h>
+#include <lain/string/pattern.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -103,6 +104,12 @@ namespace lain::io::mesh
 		if (!path)
 		{
 			log::warn("io::mesh::loadClip: only a local pattern can be listed: {}", pattern);
+			return std::nullopt;
+		}
+
+		if (!lain::string::Pattern{path->filename().string()}.has(io::frameKey))
+		{
+			log::warn("io::mesh::loadClip: the filename of {} does not name <{}>, so it is no numbered run", pattern, io::frameKey);
 			return std::nullopt;
 		}
 

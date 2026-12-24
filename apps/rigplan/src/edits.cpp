@@ -878,11 +878,6 @@ namespace rigplan
 						  const std::string& name, std::optional<ClashAnswer> answer)
 	{
 		SaveOutResult result;
-		if (answer == ClashAnswer::Cancel)
-		{
-			result.outcome = SaveOutResult::Outcome::Cancelled;
-			return result;
-		}
 		const OnClash onClash = !answer ? OnClash::Report : *answer == ClashAnswer::Replace ? OnClash::Replace
 																							: OnClash::Number;
 		result.catalogue = catalogue;

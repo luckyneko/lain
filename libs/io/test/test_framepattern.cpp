@@ -39,6 +39,16 @@ TEST_CASE("a numbered run is ordered by its numbers, padded or not", "[io][frame
 			std::vector<std::string>{"walk.0002.obj", "walk.7.obj", "walk.10.obj"});
 }
 
+TEST_CASE("a pattern that names no frame key matches nothing, beside a file of that very name", "[io][framepattern]")
+{
+	const fs::path dir = lain::testing::scratchPath("plain");
+	fs::create_directories(dir);
+	touch(dir / "box.obj");
+	REQUIRE(lain::io::numberedFiles(dir / "box.obj").empty());
+	// Another key is not the frame's.
+	REQUIRE(lain::io::numberedFiles(dir / "<name>.obj").empty());
+}
+
 TEST_CASE("a pattern in a folder that cannot be read matches nothing", "[io][framepattern]")
 {
 	REQUIRE(lain::io::numberedFiles(lain::testing::scratchPath("absent") / "walk.<frame>.obj").empty());

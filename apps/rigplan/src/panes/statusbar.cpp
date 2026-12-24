@@ -30,7 +30,7 @@ namespace rigplan
 		const std::size_t pending = ctx.assets.pending();
 		if (pending > 0)
 			text += string::format(" · loading {} asset{}", pending, pending == 1 ? "" : "s");
-		if (ctx.messageFrames > 0)
+		if (ctx.messageShowing())
 			text += " · " + ctx.message;
 		gui::TextUnformatted(text.c_str());
 		gui::endStatusBar();

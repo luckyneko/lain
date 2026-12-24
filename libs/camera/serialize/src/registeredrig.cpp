@@ -117,7 +117,7 @@ namespace lain::camera::registration
 
 			const RigRotation& r = camera.referenceFromCamera.rotation;
 			const double norm = std::sqrt(r.w * r.w + r.x * r.x + r.y * r.y + r.z * r.z);
-			if (std::abs(norm - 1) > kTolerance)
+			if (!std::isfinite(norm) || std::abs(norm - 1) > kTolerance)
 				result.problems.push_back(lain::string::format(
 					"'{}.referenceFromCamera.rotation' is not a unit quaternion: its norm is {}", at, norm));
 

@@ -29,7 +29,8 @@ namespace lain::io::mesh
 
 	// Load a numbered run of meshes as one clip: every file matching `pattern` (naming io::frameKey, as
 	// "walk.<frame:04>.obj"), in the order of their numbers, at `rate`. A clip is a whole asset, as a
-	// mesh is, so this is a load. Nothing when no file matches or any frame fails to load: a clip with
-	// a frame missing would jump, so the refusal names the frame instead.
+	// mesh is, so this is a load. Nothing when the filename does not name the key, no file matches or
+	// any frame fails to load, the reason logged: a clip with a frame missing would jump, so that refusal
+	// names the frame.
 	[[nodiscard]] std::optional<lain::mesh::MeshClip> loadClip(const lain::core::Uri& pattern, media::FrameRate rate = {});
 } // namespace lain::io::mesh

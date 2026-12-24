@@ -20,6 +20,7 @@
 #include <lain/app/application.h>
 #include <lain/app/applicationdelegate.h>
 #include <lain/core/length.h>
+#include <lain/core/time.h>
 #include <lain/core/uri.h>
 #include <lain/editor/guard.h>
 #include <lain/gui/gui.h>
@@ -253,6 +254,24 @@ TEST_CASE("the Timeline's clock runs while its pane is not drawn", "[rigplan][pa
 	CHECK(imgui.frame([&]
 					  { timeline.draw(ctx); }) == 0);
 	CHECK(ctx.frame == 6);
+}
+
+TEST_CASE("a message shows for its time and no longer, with the Issues pane never drawn", "[rigplan][panes]")
+{
+	using lain::core::Time;
+	HeadlessImGui imgui;
+	rigplan::AppContext ctx;
+	CHECK_FALSE(ctx.messageShowing()); // nothing said yet
+
+	ctx.note("said");
+	const Time noted = Time::now();
+	rigplan::StatusBarPane statusBar;
+	CHECK(imgui.frame([&]
+					  { statusBar.draw(ctx); }) == 0);
+	CHECK(ctx.message == "said");
+	CHECK(ctx.messageShowing(noted));
+	CHECK(ctx.messageShowing(noted + Time::from<Time::Seconds>(3.0)));
+	CHECK_FALSE(ctx.messageShowing(noted + Time::from<Time::Seconds>(4.0)));
 }
 
 TEST_CASE("the unsaved-changes question draws, and a held request waits for it", "[rigplan][panes]")
@@ -533,7 +552,7 @@ TEST_CASE("Save to Catalogue saves the selected specification, or asks about a c
 	CHECK(open); // it stays open, unanswered
 
 	// Cancel writes nothing.
-	specifications.answerClash(ctx, rigplan::ClashAnswer::Cancel);
+	specifications.cancelClash(ctx);
 	CHECK_FALSE(ctx.savingOut);
 	CHECK(bytesOf(file) == original);
 	CHECK(imgui.frame(modals) == 0);
@@ -561,6 +580,47 @@ TEST_CASE("Save to Catalogue saves the selected specification, or asks about a c
 	CHECK(ctx.message == "Saved sensor 'hd' to catalogue.json");
 	CHECK(width(file, "hd") == 1280);
 	CHECK(width(file, "hd 2") == 0);
+}
+
+TEST_CASE("Cancel lets a clash go whatever has become of the catalogue since it was asked", "[rigplan][panes][catalogue]")
+{
+	lain::io::data::registerDataCodecs();
+	HeadlessImGui imgui;
+	Idle idle;
+	lain::app::Application app(idle, {"test-rigplan-app", {0, 0, 0}});
+	rigplan::AppContext ctx;
+	rigplan::MenuBarPane menuBar;
+	rigplan::SpecificationsMenu specifications;
+	const fs::path folder = lain::testing::scratchDir() / "panes-cancel-clash";
+	fs::create_directories(folder);
+	const fs::path file = folder / "catalogue.json";
+	const auto modals = [&]
+	{ menuBar.drawModals(ctx, app); };
+	// Asks about the clash, then has `disturb` at the catalogue, then answers with Escape.
+	const auto cancelAfter = [&](const std::function<void()>& disturb)
+	{
+		writeCatalogue(file);
+		ctx.selection = Selection::specificationOf(rigplan::SpecificationKind::Sensor, "hd");
+		specifications.saveSelected(ctx, file, rigplan::CatalogueTarget::Existing);
+		REQUIRE(ctx.savingOut);
+		CHECK(imgui.frame(modals) == 0);
+		disturb();
+		ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+		CHECK(imgui.frame(modals) == 0);
+		ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+		CHECK(imgui.frame(modals) == 0);
+		CHECK_FALSE(ctx.savingOut);
+		CHECK_FALSE(ctx.messageIsError);
+	};
+
+	const std::string unreadable = "not a catalogue";
+	cancelAfter([&]
+				{ std::ofstream(file, std::ios::binary) << unreadable; });
+	CHECK(bytesOf(file) == unreadable);
+
+	cancelAfter([&]
+				{ fs::remove(file); });
+	CHECK_FALSE(fs::exists(file));
 }
 
 TEST_CASE("Escape is Cancel in each of the menu bar's questions", "[rigplan][panes][catalogue]")

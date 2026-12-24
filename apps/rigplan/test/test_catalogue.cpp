@@ -237,8 +237,6 @@ TEST_CASE("saving out over a different specification of its name asks, and each 
 	REQUIRE(asked.outcome == SaveOutResult::Outcome::Clash);
 	CHECK(asked.clashes == std::vector<std::string>{"sensor 'hd'"});
 	CHECK(bytesOf(file) == bytes);
-	CHECK(save(ClashAnswer::Cancel).outcome == SaveOutResult::Outcome::Cancelled);
-	CHECK(bytesOf(file) == bytes);
 
 	// Replace: the catalogue's "hd" is the plan's now.
 	REQUIRE(save(ClashAnswer::Replace).outcome == SaveOutResult::Outcome::Saved);

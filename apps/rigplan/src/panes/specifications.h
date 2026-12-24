@@ -50,5 +50,9 @@ namespace rigplan
 
 		// Answers the clash a save out is waiting on, and closes the question.
 		void answerClash(AppContext& ctx, ClashAnswer answer);
+
+		// Lets go of the save out a clash is waiting on, saving nothing, and closes the question. The
+		// catalogue is not looked at, so it cannot fail.
+		void cancelClash(AppContext& ctx);
 	};
 } // namespace rigplan

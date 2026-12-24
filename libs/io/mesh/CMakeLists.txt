@@ -13,7 +13,7 @@ target_compile_features(io-mesh PUBLIC cxx_std_17)
 target_include_directories(io-mesh PUBLIC include)
 target_link_libraries(io-mesh
 	PUBLIC lain::mesh lain::memory lain::core lain::media
-	PRIVATE lain::io lain::log lain::warnings
+	PRIVATE lain::io lain::log lain::string lain::warnings # string: whether a clip's pattern names the frame key
 )
 
 if(LAIN_BUILD_TESTING)

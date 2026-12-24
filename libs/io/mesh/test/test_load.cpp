@@ -113,6 +113,12 @@ TEST_CASE("a clip is a numbered run of meshes, in the order of their numbers", "
 		write(dir / "walk.3.tri", "missing.mat skin.png");
 		REQUIRE_FALSE(lain::io::mesh::loadClip(lain::core::Uri::fromPath(dir / "walk.<frame>.tri")).has_value());
 	}
+	SECTION("a plain path is no clip, though the mesh it names loads")
+	{
+		const lain::core::Uri plain = lain::core::Uri::fromPath(dir / "walk.1.tri");
+		REQUIRE(lain::io::mesh::load(plain).has_value());
+		REQUIRE_FALSE(lain::io::mesh::loadClip(plain).has_value());
+	}
 	SECTION("a pattern nothing matches is no clip")
 	{
 		REQUIRE_FALSE(lain::io::mesh::loadClip(lain::core::Uri::fromPath(dir / "run.<frame>.tri")).has_value());

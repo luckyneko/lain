@@ -21,6 +21,7 @@ namespace lain::io
 	// number there. The key marks where the number is, not how many digits to insist on, so an unpadded
 	// "shot.7.png" is found and sorted as 7, which is the case a lexicographic directory listing gets
 	// wrong. A name whose number is not a number ("shot.x.png") does not match. Local files only; an
-	// unreadable folder yields nothing.
+	// unreadable folder yields nothing, and so does a pattern whose filename does not name frameKey, even
+	// beside a file of that name: it names no numbered run.
 	std::vector<std::string> numberedFiles(const std::filesystem::path& pattern);
 } // namespace lain::io

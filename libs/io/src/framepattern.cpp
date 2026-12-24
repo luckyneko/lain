@@ -23,6 +23,8 @@ namespace lain::io
 	{
 		// Parsed ONCE, outside the scan: a Pattern is asked about every entry in the directory.
 		const lain::string::Pattern name{pattern.filename().string()};
+		if (!name.has(frameKey))
+			return {}; // it names one file, not a run, and a match of it captures no number
 		const std::string key{frameKey};
 
 		const fs::path directory = pattern.has_parent_path() ? pattern.parent_path() : fs::path{"."};

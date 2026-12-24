@@ -17,8 +17,9 @@ and overrides it where they differ.
 - **Last verified** on `feature/M15`, 2026-12-01, after merging `develop` again: `ctest -j8`
   **1728/1728** MSVC Release (toolset 14.52), with video, OpenCV and Ceres on. MSVC Debug was last
   run on 2026-11-19, 1720/1720. After the render redesign and its cleanup, 2026-12-22: **1748/1748**
-  macOS Release; after the rigplan library's review, the same day, **1755/1755**, not yet run by CI. CI
-  was last green on all eight jobs at `3a2ca1a`
+  macOS Release; after the rigplan library's review, the same day, **1755/1755**; after the five fixes
+  of the M15 review, 2026-12-24, **1758/1758**. Neither has been run by CI. CI was last green on all
+  eight jobs at `3a2ca1a`
   ([run 50987148954](https://github.com/luckyneko/lain/actions/runs/50987148954)), the redesign and its
   cleanup; GCC is built only there. gui-mode is verified by the repo owner's eyeball on a Metal machine,
   never by CI.

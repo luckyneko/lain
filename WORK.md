@@ -22416,6 +22416,467 @@ it has scene and capture too and no `testing`.
 - A realisation made by hand and short of a camera is reported nowhere.
 - The `xToValue` and `xFromValue` families are a decision for `lain::camera::serialize` and rigplan together.
 
+## The M15 pull request and `lain::camera`, reviewed (2026-12-23)
+
+The repo owner asked for a review of the whole M15 pull request (PR #2), *"with a particular focus on API design and
+code cleanliness"*, and of `lain::camera`: *"I think it is overly verbose for a lot of the classes. Do all these
+things need to have separate structs?"*
+
+It was a reading review, by slice: `lain::camera` three ways (its calibration, registration and refinement headers
+type by type, its board, feature, capture and model headers type by type, and the library from its callers),
+`libs/rigplan`, `libs/render`, the two halves of `apps/rigplan`, and the rest of the diff. Nothing was built or run
+for it, and no shape proposed below has been compiled. Its main claims were checked against the source; the rest is
+as the reviewers read it.
+
+### What was found
+
+**`lain::camera`: no, they do not all need to be separate structs, and it is not the nouns.** Its core headers
+declare 197 public types: 112 in board, feature, capture and the model, 85 in calibration, registration and
+refinement. About 48 could go with no information lost. What is over is what wraps a verb (a request, a problem
+enum, a diagnostic, a status, a result, a report), often holding fields only a test reads, and often one fact stated
+twice. The two `report.h` hold 40 of the 85. The domain nouns earn their places.
+
+What its callers show:
+
+- **No production code compares a problem enumerator.** `ModelProblem`, `PatternProblem`, `SpecificationProblem`,
+  `GroupProblem` and `RenderProblem` are written by the library and compared by tests. Every other reader joins the
+  `detail` strings.
+- **Nothing outside the library and its tests reads below a report's top**: calibration's `model`, `status`,
+  `verdict` and `toString()`, registration's `rig()` and `toString()`. Reports are not serialized.
+- **The feature steps have no production caller outside `libs/camera`**: `extract`, `match`, `relativePose`,
+  `absolutePose`, `fundamental`, `homography`, `triangulate`, `extractTracks` and `extractSequenceTracks`, and with
+  them `splitViews`, `coverage`, `judge` and `validate`.
+- The library is C++17 (`libs/camera/CMakeLists.txt`), so no shape below may lean on a defaulted `operator==`.
+
+**The pull request is sound in structure.** No third-party name leaves its wrapper (`cv::`, `ceres::`,
+tinyobjloader, `ImGuizmo::`), the five rigplan targets reach into none of each other's private headers,
+`lain::render` has two pImpls, both nested and private, no friend and no `detail::` name in a public header, and
+both apps take undo, the guard, recents, sessions and playback from `lain::editor` with no second copy. It has one
+new hole (`gui::FrameTexture`), five bugs, and a number of things written two or three times.
+
+**Judged right where they are:**
+
+- *`lain::camera`:* the distortion structs and `Distortion`; the two `FitnessThresholds`, `HeldOutEvidence` and
+  `ResamplingEvidence`, which share names and not meaning; the two `Report`s and `Request`s (ADR-0016); the
+  unchecked and checked pairs (`PatternParameters` and `Pattern`, `CameraModelParameters` and `CameraModel`);
+  `RayPair`, `PixelPair` and `PointRay`; `BodyObservation` and `LandmarkObservation`; `ComponentEstimate`, which is
+  not a `RegisteredRig`; `Held`, chosen on purpose; the eight backend interfaces; `CameraIdentity` and
+  `CaptureGroup`; `CubeFace`, `CameraModel::pinhole`, `scaled` and `operator==`; `compareModels` and `compareRigs`
+  as verbs; a method's paired overloads, from footage or from observations already made; a missing backend being a
+  value; the flow nodes, which pass whole reports and mirror none.
+- *`libs/rigplan`:* the document structs being plain values that may be invalid, with `check()` their judge;
+  `SceneAssets` as built on 2026-12-22; `SceneObject`, `SceneOwner` and `SceneInstance`; `DistanceCube`, `seenBy`
+  and `VisibilityMap`; the five targets.
+- *`libs/render`:* the ten public types; the split of `src/`, where no two files are one thing; `Assets` and
+  `ModelRays`; `raytable.cpp`, which calls `camera::project`, `unproject` and `inFace` and derives no lens maths.
+- *`apps/rigplan`:* the stateless pane structs (ADR-0008); `Selection` by identity; `EditResult`; an edit being a
+  function and undo a snapshot; `fields.h`, which leaves the Inspector with no undo code; `VisibilitySchedule`; the
+  threading, which collects by a non-blocking poll on the main thread; `Orbit`, `TimelineScale` and `LookThrough`.
+- *The rest:* `lain::editor`'s four nouns; `lain::mesh`; `io::mesh` and its `MeshFolder`; the obj plugin;
+  `gui::gizmo` as an alias; `Ray3`, `ProceduralTexture`, `versionedDocument` and `io/documentpath.h` moving down.
+
+### Fixed 2026-12-24: five bugs the review found
+
+All five were found by reading, and none was reproduced in the running editor before it was fixed. `ctest -j8`
+**1758/1758** macOS Release with video, OpenCV and Ceres on (+3), thirteen of them skipped as before (the windowed
+cases, the real-camera fixture), and `format-check` clean. Four have a test that was seen to fail with its fix taken
+out; the camera view's has none. Not run: gui-mode, MSVC, GCC, a Debug build, CI.
+
+- **`io::numberedFiles` threw for a pattern with no `<frame>` key.** A match of a plain `box.obj` captures nothing,
+  and `captures->at(key)` threw `std::out_of_range`. `io::image::open` asks `Pattern::has(frameKey)` first and
+  `io::mesh::loadClip` did not, so a prop given a plain `.obj` and ticked "A mesh clip" had the standard library's
+  exception text for its problem. `numberedFiles` answers no files for such a pattern, and `loadClip` refuses it by
+  that reason before it lists anything. `io-mesh` links `lain::string` PRIVATE for it. Tests: a case in
+  `libs/io/test/test_framepattern.cpp` and a section in `libs/io/mesh/test/test_load.cpp`.
+- **The camera view went blank and stayed blank.** `CameraViewPane::update` let go of its picture in three places
+  and kept what it had captured, and it captures nothing while that is what it would capture now. Leaving a camera
+  for one that was not ready and coming back, with the plan, frame, assets and step as they were, showed nothing.
+  `dropPicture()` lets go of both together, at those three places and in `release()`, which had the same fault. It
+  has no test: the pane compiles only into the executable (*Owed: `apps/rigplan`*, the camera view's logic).
+- **A status message never expired while the Issues pane was not drawn.** Its only countdown was inside that pane's
+  `Begin`, and in frames: 240, which is 2 s at 120 Hz. `AppContext` holds the instant the message shows until, four
+  seconds on from `note()`, and both panes ask `messageShowing(now)`. Test: a case in `apps/rigplan/test/test_panes.cpp`
+  that never draws the Issues pane. flowview's recent-issue row counts frames in its own pane and is shown nowhere
+  else, so it pauses while hidden and is not stuck; it is left.
+- **Cancel in the save-out question read the catalogue.** `answerClash` passed Cancel through `saveCatalogue`, which
+  reads the file before `saveOut` answered Cancelled, so a catalogue that had become unreadable turned a Cancel into
+  a refusal. Cancel no longer reaches the model: `ClashAnswer::Cancel` and `SaveOutResult::Outcome::Cancelled` are
+  gone, and `SpecificationsMenu::cancelClash` lets go of the pending save. Test: a case in `test_panes.cpp` that
+  presses Escape in the question with the catalogue overwritten, then deleted.
+- **The registered-rig reader accepted a rotation of NaN norm**, which `std::abs(norm - 1) > kTolerance` passes. It
+  asks `std::isfinite` first, as rigplan's reader of the same document shape does. Test: a section in
+  `libs/camera/serialize/test/test_serialize.cpp`.
+
+Found on the way and not fixed: neither reader checks that a translation is finite (`camera/serialize`'s
+`registeredrig.cpp`, `rigplan/serialize`'s `truth.cpp`), and for a rig a NaN is caught on the reference camera
+alone. Read, not tested.
+
+### Found and not fixed: `ApplicabilityPolicy::Refuse` refuses every registration
+
+`applicability()` (`cameramodel.h`) answers Incompatible or Unknown and never Compatible, as its own comment says.
+`checkApplicability` (`libs/camera/src/registration/common.cpp`) fails on Unknown when the request's policy is
+Refuse, so that policy fails every registration whose geometry matches, and both registration nodes offer it as a
+parameter (`rigregistrationnode.cpp`). It predates this pull request. The choice is the repo owner's: take the enum
+and the policy out until a capture manifest can answer Compatible, leaving an image-size check, or keep CONTEXT.md's
+term and hide the parameter. Taking it out is the one change in this section that touches saved documents:
+`unknownApplicability` is in `register.json`, `register-targetless.json` and `calibrate-and-register.json` under
+`apps/flowview/examples/`, and registration reports print it, so the registration goldens move.
+
+### Owed: `lain::camera`, fewer types around its verbs
+
+Each its own change. None changes a saved document; those that reach a report move golden text. A suggested order:
+20 and 21 (small and additive), then 8, then 1 with 2, then 3 to 6, then 19.
+
+1. **One checked result for a validated value.** Five values each declare a problem enum, a diagnostic and a result
+   (`cameramodel.h`, `board/pattern.h`, `board/specification.h`, `board/rendering.h`, `capture/capturegroup.h`):
+   fifteen types, and about eleven loops that join `detail`. `flow/src/reason.h` is already a template over them.
+   Shape: `template <typename Problem> struct Diagnostic { Problem problem; std::string detail; };` and
+   `template <typename T, typename Problem> struct Created { std::optional<T> value;
+   std::vector<Diagnostic<Problem>> diagnostics; bool ok() const; std::string reasons() const; };`. The enums stay
+   (ADR-0016 asks for structured diagnostics), and so does `GroupingResult`, a partial success. About 60 files name
+   one of the types, 29 outside tests: `.model`, `.pattern` and the rest become `.value`. rigplan repeats the pair
+   (`RealisationDiagnostic`, its own `SpecificationDiagnostic`), so `lain::core` is a candidate home.
+2. **`data::StrictRead<T>` where there are twelve structs.** `{optional<T> value; vector<string> problems}`, empty
+   exactly when the value is set, is declared in `lain::data` and again as `CameraModelRead`, `RegisteredRigRead`
+   and `SpecificationRead` (`camera/serialize`), `RigPlanRead`, `CatalogueRead`, `PosesRead`, `BoardTruthRead` and
+   `CaptureManifestRead` (`rigplan/serialize`), `PlanRead`, `DocumentRead` and `CatalogueFileRead`
+   (`apps/rigplan/src/document.h`) and `FileResult<T>` (`apps/flowview/src/camerafiles.h`).
+   `CatalogueFileRead::exists` has one reader, which can ask the file system. It goes with `readStrictly` moving
+   into `lain::data` (§The rigplan library, reviewed).
+3. **A registration report holds its rig**, as a calibration report holds its model. Registration's `Report` holds
+   `status`, `reference`, `cameras` and `scale` flat, `rig()` builds a `RegisteredRig` of them, and both have
+   `referenceFromCamera()`. `status` says only that there is a rig, as calibration's says only that `model` is set.
+   Shape: `std::optional<RegisteredRig> rig;` and `bool succeeded() const`. `validate` then takes the
+   `RegisteredRig`: it takes a whole `Report` and reads `status` and `cameras`, so tests build a fake report for it
+   three times. `RegistrationStatus` and `CalibrationStatus` go (55 and 76 mentions, 8 and 6 outside tests).
+   `test/golden/targetlessregistration.txt` prints the reference a failed report chose, which stays as a diagnostic
+   or changes. ADR-0016's `Report::rig()` wording changes.
+4. **One per-method record in each report.** Each picks its method twice, in `Diagnostics::method` and in
+   `Reproducibility::method`, and nothing keeps the two agreeing: both registration nodes set them by hand to build
+   a refused report (`registercamerasnode.cpp`, `registercamerastargetlessnode.cpp`). Shape: one
+   `std::variant<BoardRecord, TargetlessRecord> method` on `Report`, and a library function that builds a refused
+   report for a method. `BoardDiagnostics` and `TargetlessDiagnostics` go from both families. `viewsSelected`,
+   `viewsHeldOut`, `framesExamined` and `groupsExamined` are the sizes of vectors beside them, and the records'
+   `extractor` and `matcher` repeat the extraction report's. About 150 mentions, mostly tests and the golden
+   printers; golden text can stay. CONTEXT.md's *Reproducibility record* describes a per-method part inside it.
+5. **A fitness override is a whole Ready tier.** `FitnessOverrides` repeats every field of `FitnessThresholds` as
+   an optional, in both families, each with a field-by-field `resolve()`, and only tests set one. Shape:
+   `std::optional<FitnessThresholds> ready;` in `Request`. A new criterion is then one edit, not three. Eleven
+   golden lines print "request overrides".
+6. **The observation graph reported as the graph.** `GraphEdgeReport` is `GraphEdge` with identities for positions,
+   and `GroupDetections` restates the input type `GroupObservations`. Shape: `ObservationGraph graph;` in
+   `Diagnostics`, its vertices positions in `cameras`, and `std::vector<GroupObservations> detections;` in the board
+   record. `edges`, `components`, `weakBridges` and `CameraEvidence::shared` go, with a conversion block both
+   methods write; `weakBridges(graph, minimumShared)` already derives the third.
+7. **One `Failure` and one `FailureReason`**, in `method.h`. `FailureReason` is declared identically in both
+   families, and twelve enumerators are shared (19 and 18, 25 together). Nothing switches on them. Its cost: the
+   type no longer says which failures a verb can return, so each verb's comment has to.
+8. **One rig camera.** `RigCamera{camera, model}`, `RigFootage{camera, model, footage}` and
+   `capture::CameraFootage{camera, footage}` are one camera three ways. `rigregistrationnode.cpp` builds a rig twice
+   to group it, the library copies `RigFootage` to `RigCamera` in `src/registration/board.cpp` and `targetless.cpp`,
+   and two plugin tests do the same. The reviewers disagreed on the shape: one `RigCamera{camera, model, footage}`
+   whose footage is empty when observations are given, or both kept with one shared `camerasOf()`. The overloads
+   differ in their other arguments either way, so the type selects nothing. `groupsByPosition` takes the same
+   vector. Grouping stays an explicit argument: a `CaptureGroup` is never inferred.
+9. **One geometry result, and no geometry requests.** `FundamentalRequest` and `HomographyRequest` are both
+   `{threshold = 4.0, seed = 0}`, their results match field for field, and the backend virtuals already take
+   `(threshold, seed)`. `GeometryRequest{}` is default-constructed to read a constant (`src/reconstruction.cpp`,
+   `src/calibration/targetless.cpp`). Shape: `template <typename Model> struct GeometryResult` over
+   `RigidTransformd` and `Mat3d`, each verb taking its angle or threshold and a seed. Six types become one, in 14
+   files.
+10. **One extraction report and result.** `SequenceExtractionReport` and its result differ from `ExtractionReport`
+    and its result in the request's type and the per-view vector, and `TrackSet::View` already says a camera or a
+    frame. `CameraExtraction` and `FrameExtraction` become `ViewExtraction`, the report drops `request` (the method
+    records hold it), both request types stay, and `extractionsettings.h` folds into `extraction.h`. The larger win
+    is the sources: `PairWork`, the tail of `extractPair`, the backend checks, bin-centre sampling, pair enumeration
+    and track assembly are in both `src/feature/extraction.cpp` and `sequenceextraction.cpp`.
+11. **The detection report, flat.** Every producer pushes one rejection and returns, so
+    `std::vector<RejectionReason>` never holds two; `DetectionEvidence` wraps one vector; only tests set
+    `DetailLevel::Detailed`. Shape: `std::optional<Rejection> rejection; std::string detail;` and `DetectionStats`'
+    four counters in the report. Eleven types become six, in 12 files. Dropping the evidence until the ADR's overlay
+    trigger fires is the repo owner's call.
+12. **Board pose.** `PoseCandidate`'s `rmsAngle` and `rmsPixels` are read only by
+    `plugins/camera/opencv/test/test_pose.cpp`; production takes `cameraFromBoard`, and
+    `src/calibration/board.cpp` measures the pose again. `PoseStatus` is a subset of `feature::Status`. Shape:
+    `std::vector<math::RigidTransformd> poses; // best first, at most two`, and `Status` moved up to `lain::camera`.
+13. **`feature::Ray` is `math::Ray3d`**, `centre` for `origin`, and is named outside its own files twice.
+14. **`comparison.h` holds two verbs that share nothing.** `ModelComparisonStatus` and `RigComparisonStatus` are
+    each Compared and one refusal, and the nodes read `compared()` and `detail`: both enums go. The header includes
+    `registration/report.h`, so whoever wants `compareModels` compiles the registration report: `compareRigs` goes
+    under `registration/`.
+15. **A struct round one value.** `NoiseModel` is one double: `double pixelSigma`, already the node parameter's
+    name. `ScalePolicy` is a variant of three structs where the nodes say native as `longestSide = 0`: one struct of
+    `longestSide` and `factor`, whose comment says which wins (81 mentions in 29 files). `Judgement` is copied into
+    two report fields by both callers: `void judge(Report&, std::uint32_t views)`. `MatchCounts` flattens into
+    `MatchResult`. `ViewSplit`, `splitViews` and `coverage` have one user and one test file.
+16. **Nested in its one user:** `SweepStart` and calibration's `Outlier` in `TargetlessRecord`, `FlipChoice` in
+    `BoardRecord`, `HeldOutCamera` in `HeldOutEvidence`, and `CameraEvidence`, `ComponentEstimate` and
+    registration's `Outlier` in `Diagnostics`.
+17. **Where a method's own settings live.** The stated rule is that what one method uses is an argument of its
+    entry point. `calibration::Request::maximumViews` is "Board calibration's alone" by its own comment.
+    Registration puts the loss in `Request` and calibration in `targetless::Settings`, whose `extraction` means
+    nothing to the tracks overload. `execution` is in the extraction settings and in the method's request, and the
+    node overrides the inner one by hand. Board calibration takes bare footage and targetless a `CameraFootage`, so
+    its node invents an identity. Either `loss` and `freePrincipalPoint` join `Request` and `targetless::Settings`
+    goes with its header, or `maximumViews` moves out: today's mix is neither. It reopens a choice M9's notes record.
+18. **Second spellings.** 27 `using` declarations re-export a name into another namespace, so one enum is
+    `registration::LossFamily` and `refinement::LossFamily`. `registration/rig.h` and `registration/refiner.h`
+    declare nothing else; deleting the first frees its name for the `RegisteredRig` header already owed. About 60
+    renames, mostly in tests.
+19. **One shape for the eight backend seams.** The interfaces stay: partial sets are built and tested. Each has its
+    own registry function and `canX()` with one body, and "this build has no X (configure with
+    -DLAIN_CAMERA_...=ON)" is written 26 times in `libs/camera/src`, the one refiner under three names. One internal
+    `missing<B>()` sentence gets most of it. Six of the eight have `provenance()`.
+20. **`project` and `unproject` in vectors.** The scalar template is right for Ceres Jets. About 50 calls in 35
+    files pass `p.x, p.y, p.z`, and about 15 rebuild `{ray.x, ray.y, ray.z}`. Additive:
+    `std::optional<math::Vec2d> project(const CameraModel&, const math::Vec3d&)` and its inverse, or `pixel()` and
+    `direction()` on the two results.
+21. **A board specification in one step.** `Pattern::create`, a check, `Specification::create`, a check is spelled
+    out in five places outside the core library: `boardspecificationnode.cpp`, `serialize/src/board.cpp`,
+    `rigplan/src/mover.cpp`, `testboard.h`, and `examples/src/camerafootage.cpp`, which dereferences both unchecked.
+    Shape: `Specification::create(const PatternParameters&, const Instance&)`. `Pattern` stays: rendering needs one
+    alone.
+22. **The feature steps as a second tier**, by folder or by header comment: reachable, since plugin tests and
+    benches call them, and not what a caller of the library is shown first.
+
+### Owed: `lain::camera`, plain cleanups
+
+- **Comments that are wrong.** `src/calibration/common.h` says "relative sample standard deviation" over "the mean
+  focal length", and `common.cpp` takes the scaled median absolute deviation over the median. `GeometrySolver` says
+  "Both calls are handed unit rays" of four calls, two of them in pixels. Future tense that has passed:
+  `src/registration/targetless.cpp` ("will share"), `src/reconstruction.h` ("it will be", "until sub-slice 9
+  measures"), `feature/sequenceextraction.h` ("provisional until sub-slice 8 measures it").
+- **Comments outweighing code.** 584 comment lines to 977 of code in the estimation headers; 84 of
+  `calibration/targetless.h`'s 95 non-blank lines; 31 of `capture/location.h`'s 44.
+- **Written twice or more:** `refinement::Summary` filled by hand three times (`src/registration/board.cpp`,
+  `src/registration/targetless.cpp`, `src/calibration/targetless.cpp`); `checkTrackSet` in both targetless
+  sources; the resampling-spread block, about 40 lines, in both registration sources; `ImageGeometry` built from
+  `footage.spec().extent` in five sources; "record the first backend's provenance" at 14 sites in 6 sources;
+  `usable(DetectionReport)` in both `board.cpp`; the board sweep-pose formula in `syntheticboard.h`,
+  `syntheticfootage.h` and `opencv/test/syntheticview.h`; a rig relative to a reference camera a fourth time, in
+  `src/comparison.cpp` (the other three are §The rigplan library, reviewed).
+- **`src/registration/board.cpp`** searches again for the reference `canonicalCameras` resolved, and rebuilds by
+  hand most of what `problemOf` does.
+- **Check helpers copy the whole report to say they failed** (`std::optional<Report> f(Report&, ..., core::Time
+  start)`). Returning `std::optional<FailureReason>` takes `start` out of about eight signatures.
+- **Too long to read:** `analyse` in `src/registration/board.cpp` (457 lines), `src/registration/targetless.cpp`
+  (357) and `src/calibration/targetless.cpp` (278), and `fitFrom` there (177); `extractTracks` (about 170),
+  `extractCamera` (about 150), `extractSequenceTracks` (about 125).
+- **Unread:** `elapsed` on five feature results, with the code that times it. No production code calls
+  `CaptureGroup::create` without a root, so one overload with a defaulted root would do.
+- **`ExtractResult` and `ExtractionResult`** are two types in one namespace.
+- **A test's copy of production:** `testing/featurecells.h` is extraction's grouping and capping "restated", with
+  other tie rules than `src/feature/cells.cpp`. Tests and benches should call the real one.
+- **The flow nodes:** `detectboardnode.cpp` hard-codes `0/true/4` where the other two nodes read
+  `DetectionRequest`'s defaults; `std::uint32_t(std::max(0, ...get<int>()))` about ten times beside
+  `boardspecificationnode.cpp`'s `count()`; `renderboardnode.cpp` handles an empty required input, which the
+  scheduler never runs a node with; `canCalibrateTargetless` and `canRegisterTargetless` have one body.
+- **The OpenCV plugin:** `transformOf` in both the pose and the geometry solver, `{"opencv",
+  cv::getVersionString()}` seven or eight times, pi typed twice.
+- **Not checked:** seven sites normalise a ray documented as unit length (removing that may move a last bit, and so
+  the goldens); `RigComparison::toString` looks as if it dereferences null for a hand-made rig with a reference and
+  no cameras.
+
+### Owed: `libs/rigplan`
+
+76 public types: 52 core, 11 scene, 5 capture, 8 serialize. About 34 of the core ones are the document and earn
+their places; about 14 could go, round the verbs.
+
+- **One "where it stands", spelled seven ways.** `VisibilityCamera` is `RealisedCamera` field for field.
+  `RealisedMount`, `RealisedLight`, `NominalLayout::Mount` and `NominalLayout::Light` are each an identity and a
+  pose, and `scenebuild.cpp` has a private `Poses` to translate between the two families. A `Realisation` holds its
+  plan since 2026-12-22 and a `NominalLayout` does not: `pick`, `overlays`, `gizmoTarget`, `apply` and both
+  `boundsOf...` take `(plan, layout, ...)`, and the app pairs them by index (`picking.cpp`, `viewing.cpp`,
+  `overlays.cpp`), where a mismatched pair would pick a neighbour and say nothing. Shape: `struct PosedCamera {
+  core::Uuid id; std::string name; camera::CameraModel model; math::RigidTransformd planFromCamera; };`, `using
+  Poses = std::map<core::Uuid, math::RigidTransformd>;`, `Realisation { RigPlan plan; Poses mounts;
+  std::vector<PosedCamera> cameras; Poses lights; }`, and a `NominalLayout` of the same whose cameras keep their
+  optionals. Two mounts of one identity, which `check()` refuses, would then be drawn at one pose. `CameraPose`
+  stays: `poses.json` reads back with no model.
+- **The rig plan document is written out about five times.** `serialize/src/rigplan.cpp` declares 27 `*Doc` mirror
+  structs, then `docOf` and its reverse as long positional initialisers. A field added to `Prop` touches the struct,
+  `PropDoc`, its `LAIN_SERIALIZE` list and both, and two adjacent fields of one type swapped still compile. It is
+  reflection over a shadow model, because `lain::data` cannot treat a type as one string (`Uuid`, `Uri`), describe a
+  foreign type (`Vec3d`) or carry a unit (`Length`). Shape: one customisation point in `lain::data`, a trait and not
+  a function per pair (`template <> struct data::Text<core::Uuid>` with `write` and `read`), then `LAIN_SERIALIZE`
+  on the real types. `Length` still needs a range check that can report a problem, and a non-canonical uuid that
+  reads today would be refused. The document is version 1, so the change is proved byte for byte on the committed
+  examples.
+- **Paths have two protocols in one library.** A capture manifest's conversions take the folder. A rig plan needs
+  `rigPlanToValue` then `relativizePaths`, or `resolvePaths` then `rigPlanFromValue`, in an order only a comment
+  gives, and `rewritePaths` finds the paths by hand-listed document keys, so a new part with a material would save
+  absolute paths and say nothing. Shape: `void rebasePaths(RigPlan&, const std::function<core::Uri(const
+  core::Uri&)>&)` over the typed plan, behind the `readRigPlan(file)` and `writeRigPlan(file, plan)` already owed.
+- **`CaptureOptions` edits the plan.** `seed`, `deviation` and `noise` are the plan's fields. Because they are
+  options, `capturedPlan()` is public and `estimateSize` takes a whole `CaptureOptions` of which it ignores `out`,
+  `maxInFlight`, `generator` and the callback. Shape: the caller edits its plan (`Scales::lockAt(double)`),
+  `estimateSize(const RigPlan&)`, and options of `out`, `maxInFlight`, `generator` and `onFrameWritten`.
+- **Three problem and diagnostic pairs do one job.** Folding the `Realisation` pair is owed already. New: no app or
+  plugin names `PlanProblem`, `SpecificationProblem` or `SpecificationDiagnostic` (the Issues pane reads `detail`
+  and `owner`), and `check(plan)` flattens every specification fault to `InvalidSpecification`. Shape: one `enum
+  class Problem` and one `struct Diagnostic { Problem problem; std::string detail; std::optional<core::Uuid> owner;
+  }` from both `check()`s and from `realise()`.
+- **A manifest can contradict its own plan.** `CaptureManifest` holds the plan and `cameras`, each with an output
+  and a record that `writeCapture` derives from the plan, and the reader never compares the two. Shape: a manifest
+  of `generator`, `device`, `deviceKind` and `plan`, its serializer deriving `cameras`. `CaptureCamera` goes, and
+  `Shutter`, of one value, can be private.
+- **Cleanups.** A placed camera's sensor and lens are looked up by hand seven times (`outputs.cpp`,
+  `realisation.cpp` twice, `rigplan.cpp`, and the app's `picking.cpp`, `lookthrough.cpp`, `overlays.cpp`):
+  `sensorOf(plan, placed)` and `lensOf(plan, placed)`. The uuid read and its message are in `rigplan.cpp`,
+  `truth.cpp` and `capture.cpp` of one target, and `TranslationDoc` is `Vec3Doc` again. `check()` (207 lines),
+  `writeCapture` (203) and `buildScene` (147) are too long; `writeCapture` already numbers its four phases.
+  `AssetJob::what` has no production reader, and a job that throws is shown by its raw key where the header promises
+  its owner and file. `capture.h` says memory is bounded by "one scene" and `capture.cpp` holds one a frame.
+  `writeCapture` runs `check(plan)` and then `realise(plan)`, which runs it again. The camera's rest rotation is
+  computed three times, the "why" join of model diagnostics twice, `usablePole`'s condition is retyped in `check()`,
+  and light colours are converted inline twice beside `docOf` and `colourOf`. `realisation.h` holds three subjects,
+  and `NominalLayout` wants a header of its own. `check()` passes a mesh clip whose mesh names no `<frame>`.
+- **Not checked:** frame tasks capture `writeCapture`'s locals by reference and are waited for after a reported
+  failure, but not if something throws between posting and waiting. No throwing path was found.
+
+### Owed: `libs/render`
+
+- **A capture's depth range is stated in two libraries and tied by nothing.** `render::Camera` defaults to 0.05 and
+  100, and `DistanceCube::kNearest` and `kFarthest` restate them. Captures take the first silently (`capture.cpp`
+  twice, `cameraviewpane.cpp`); the visibility map tests cells against the second and calls it "a capture's depth
+  range". Change either and the map promises cells a capture cuts off, and a rig over 100 m is clipped by a number
+  no rigplan file names. Shape, in `libs/rigplan/scene`: the two constants and `render::Camera
+  captureCamera(const camera::CameraModel&, const math::RigidTransformd& planFromCamera)`, used by the three
+  capture sites, the cube and the map. `lain::render` does not change.
+- **The three drawings told things once.** Each is made with its program and handed programs or pipelines again,
+  three ways (`renderer.cpp`): `record(cmd, surfaces.pipeline(kind), ownView)`, `record(cmd, marks, kind)`,
+  `record(cmd, remap, surfacesDrawn, surfaces.pipeline(Kind::Light), background, samples)`. A drawing can be
+  recorded through a program its sets were not made for, and `RemapDrawing` needs `RemapScratch::fit` already run.
+  Shape: each drawing keeps a `const XProgram*`, and `RemapDrawing`'s constructor takes the samples and fits its
+  scratch. Six private files and about six lines of `renderer.cpp`.
+- **ADR-0028 contradicts itself**, and explains through names that are gone: "a host may ask for larger tiles"
+  against "no host's to set", `Renderer::update(GpuScene&...)`, `Renderer::upload` and `maxTileSide`,
+  `renderDistance`, `Shading::Distance` and `onFace`, `render::Grid`. Its Decision and Consequences want rewriting
+  as they stand; the dated sections here keep the history.
+- **Cleanups.** `throughout()` in rigplan's `scenebuild.cpp` is unneeded at six call sites (every mesh rigplan
+  builds has one material; a static scene's default is what the renderer draws for an empty list). `distance.frag`
+  says its picture is "for the visibility map", and it also hides every `Draw`'s marks. The turn to a cube face is
+  written in `raytable.cpp` and `distancecube.cpp`: `camera::cameraFromFace` could answer the `RigidTransformd`.
+  Nothing ties `CubeFace`'s order to `remap.comp`'s `kFront..kUp`, `kGroupSide` to its `local_size`, or
+  `kHasNormals` to `scene.frag`'s `1u`; a `static_assert` beside `modelrays.cpp`'s covers the likeliest slip.
+  `distorted(const Camera&)` is in `checks.h` and is not a check: `CameraModel::distorted()`.
+  `RayTableSettings::oversampling` is set by nobody. "Capture" survives from the old design in `test_capture.cpp`,
+  its `[capture]` tag and `testcameras.h`. Comments left unwrapped by a rename in `remap.comp`, `resolve.frag`,
+  `resolve.vert` and `resolve.glsl`. `raytable.cpp` respells `cornerRow()` twice. `view.h`, `sceneprogram.h` and
+  `remapdrawing.h` use `std::size_t` without `<cstddef>`.
+- **Left as it is:** `Target`'s `samples` means nothing to a Distance target or an undistorted Display, which
+  `target.h` says. A factory per kind would be more surface for the same information.
+
+### Owed: `apps/rigplan`
+
+- **"The plan changed" is worked out three ways.** Every writer has to call `ctx.changed()`, which sets flags;
+  `PlanAssets::update` serialises the whole plan every frame and compares it; `UndoStack::push` compares it again.
+  A writer that forgot `changed()` would redraw, not be dirty and have no undo step. None does today. `Document` is
+  a struct of public `dirty`, `pendingSnapshot` and `history` with free functions round it, so `menubar.cpp` knows
+  `history.canUndo() || pendingSnapshot`. Shape: a `Document` class with `plan` edited in place, `settle(bool
+  gesture)` once a frame, `revision()`, `dirty()`, `canUndo()`, `canRedo()`, `undo()`, `redo()` and `save(path)`.
+  `markChanged`, `AppContext::changed`, `pendingSnapshot`, `commit`, `PlanAssets`' snapshot and the Inspector's
+  `changed |=` plumbing go, `rp::check(plan)` (run three times a frame, by the outliner, the Issues pane and the
+  status bar) can be kept by revision, and the end-of-frame order in `mainwindow.cpp` becomes testable. `dirty`
+  would lag an edit to the end of its frame.
+- **Saving out to a catalogue is not an edit of the plan.** `copyIn`, `arrivals`, `merge`, `readCatalogue` and
+  `saveCatalogue` want `catalogue.{h,cpp}`, about 230 lines out of `edits.cpp`, with one `OnClash` where
+  `ClashAnswer` maps onto a private one value for value.
+- **`AppContext` holds one pane's state.** `CopyingIn` and `SavingOut` are used by `panes/specifications.cpp` and
+  its tests alone, and are in the context so the menu can be stateless; the guard's request, the comparison M15's
+  notes make, is also raised by the window's close button. `ViewOptions` mixes settings with one-frame requests
+  (`frameAll`, `frameSelected`). New and Open repeat one reset in `menubar.cpp`: `AppContext::show(Document)`.
+- **`AssetJobs` and `PlanAssets` are one mechanism in two classes.** `PlanAssets` is the only production caller,
+  what is owed is split between them, and `pending`, `posted` and `wait` are forwarded. `VisibilitySchedule` is
+  another machine and stays apart.
+- **One switch over the kinds, written about ten times.** `remove`, `eraseSpecification`, `duplicate`,
+  `currentName`, `rename`, `exists`, `selectionOf`, and `names` in `specifications.cpp`. Shape: `template <typename
+  Plan, typename F> bool withObjects(Plan&, Selected, F&&)` and `withSpecifications` in `selection.h`, beside the
+  find-by-identity helper already owed. The nine `addX` stay: their defaults differ. Which object an instance
+  belongs to is a six-case switch three times (`picking.cpp`, `overlays.cpp`, `viewing.cpp`): `Selection
+  selectionOf(const SceneOwner&)`. The sensor body's half extent is in `overlays.cpp` and `picking.cpp`, and only a
+  comment promises that what is picked is what is drawn.
+- **`overlays()` draws into a `render::Draw`.** `OverlayLine{from, to, colour}` is a second `Draw::line`, the
+  Viewport's one use of it is a copying loop, and `drawFloorGrid` beside it writes into the `Draw`. Shape: `void
+  drawOverlays(render::Draw&, const RigPlan&, const NominalLayout&, const SceneResult&, const Selection&, double
+  frustumDepth)`. `OverlayLine`, `OverlayOptions` and `kStrokeWidth` leave the header, and tests read `marks()`.
+- **The gizmo is assembled by its caller.** `gizmo.h` has four types, two constants and four functions for one
+  production caller, which calls all four, picks the snap array and converts matrices both ways. Shape: `bool
+  manipulate(RigPlan&, const Selection&, std::size_t frame, const render::Camera&, const PaneRect&, GizmoMode, bool
+  local, bool snap)`, with `gizmoTarget` and `apply` the driver-free layer `test_gizmo.cpp` uses. Those two are two
+  switches over one table: one static `placementOf(plan, layout, selection)` would serve both. It puts the ImGuizmo
+  half behind one call.
+- **Two copies of a picture in a pane**, the camera view's and the visibility pane's: a new RGBA8 texture uploaded
+  and kept, a `FrameTexture` provider over it, fit and centre, wrapped warnings over it. They have drifted: one
+  reports a failed upload and the other goes blank. Shape: a `PanePicture` in the app (`show(image)`, `clear()`,
+  `draw(origin, area)`) and `drawNotes`. The Viewport shares only the sizing and stays out.
+- **The camera view's logic is untested.** `CameraViewPane::update` holds the relook, step, gesture and capture
+  rules and compiles only into the executable. Shape: a gui-free `CameraView` (`update(plan, assets, selection,
+  frame, paneSize, gesture)`, `picture()`, `notes()`) tested on devices, as `VisibilitySchedule` is beside its pane.
+  `CaptureKey` plays three partly filled roles (`m_lookFor`, `m_sceneFor` with divisor 0, `m_captured`).
+- **The projection matrix is derived twice**, in `gizmo.cpp` for OpenGL's clip space and in
+  `libs/render/src/view.cpp` for Vulkan's. A public `render::Camera::clipFromCamera()` would leave the gizmo an axis
+  and a depth change. Left alone if ImGuizmo goes; a test holds it to ImGuizmo's own code.
+- **Cleanups.** `test_orbit.cpp`, `test_picking.cpp` and `test_gizmo.cpp` hand-write `fx x / z + cx`, the first
+  calling it "lain's own pinhole projection", where `test_overlays.cpp` calls `camera::project`. `floats()` and
+  `doubles()` in `viewportpane.cpp` and a loop in `gizmo.cpp` convert between `Mat4d` and `Mat4f` by hand.
+  `frustumOutline`'s corners are worked out again in `overlays.cpp`. `pickProp` (`menubar.cpp`) and Add key
+  (`inspector.cpp`) write `ctx.apply` out. `setReference` returns a selection none of its three callers takes.
+  `save` and `saveAs` share a tail. `orbit.cpp`'s `focalLength` repeats `CameraModel::pinhole`'s formula. `cutaway`
+  recomputes the mask the pane has just made. `sensor()` and `monoHd()` in `examples.cpp` build one specification.
+  `Example::summary` and `VisibilitySchedule::Progress::facesDrawn` are written and never read. `RigplanApp`
+  registers the same four codec and backend sets in `onStart` and `onProcess`. `mainwindow.cpp` includes
+  `rigplanapp.h` to fetch two CLI values through `getDelegate`. `newPlan()` cites a test header for its values.
+  Warning and error colours are typed nine times in seven files, in two spellings. `viewportpane.h` has a
+  181-column comment and `inspector.cpp` a 227-column line.
+
+### Owed: the rest of the pull request
+
+- **`gui::FrameTexture` adds a friend and a `detail::` type to a public header** (`frametexture.h`). The friend is
+  already listed for §Every pImpl and friend, reviewed; new is that a better path exists. `FrameTextureSource` holds
+  the provider and nothing else, so the handle can hold a `std::shared_ptr<const FrameTextureProvider>` that
+  `Context` makes and watches, reading the stand-in through `operator ImTextureRef`. The friend, the forward
+  declaration and `standInOf` go, and `detail::resolveStandIns`, public only for a headless test, moves to a private
+  header on `test-gui`'s include path. `frametexture.{h,cpp}`, `context.cpp` and one test.
+- **The document-editor gui is written in both apps**: Open Recent, the unsaved-changes modal, and the "frame not
+  drawn" error logged once on change. The Escape-is-Cancel and shortcut-behind-a-popup fixes were each made twice.
+  `lain::editor` stays gui-free. Shape: two `lain::gui` functions that name no editor type, `RecentChoice
+  recentMenu(label, recent)` and `SaveAnswer askToSave(open, question)`, or a small target over both libraries if
+  `SaveAnswer` beside `editor::UnsavedAnswer` is one enum too many.
+- **flowview handles Quit outside its own `performSwap`**, which treats whatever is not New as an Open, so Quit is
+  special-cased in `requestQuit` and again in the modal. rigplan's `request` and `perform` pair is one switch over
+  all three. Defaults on `PendingSwap` would also end `{DocumentSwap::New, {}, false, std::nullopt}` at five sites.
+- **`lain::editor`'s session header shows its plumbing.** `loadSessionDocument` and `saveSessionDocument` are
+  public and only the two templates beside them call them: `detail`, with `warnSessionShape`.
+- **The Vulkan stack's notices want a module.** The top-level `CMakeLists.txt` gained about 60 lines, a regex
+  parser for SwiftShader's `MANIFEST.txt` among them, where every other dependency registers its notice in its own
+  `cmake/` file.
+- **Cleanups.** flowview's sources are listed and compiled twice, for the app and for `flowview-tested`, whose
+  comment says so: define the object library in `apps/flowview/CMakeLists.txt`, as rigplan does. `--device` is a
+  string compared with `"cpu"` in two places of `application.cpp`. `HeadlessImGui` and `Idle` are in both apps'
+  `test_panes.cpp`. The codec aggregator's CMake is the same 25 lines in image, data, video and mesh.
+  `math/axisconvention.h` cites `rigplan::kPlanFrame`, and `mesh.h`'s `Material` explains what a rig plan does with
+  it. `flowview/src/appcontext.h` says "Every New / Open goes through this" of what Quit goes through too, and
+  `obj.cpp` says "Three readings" and lists four.
+
+### Owed: comments that tell history
+
+A comment says what the code does. These tell how it came to, which this file and git already hold.
+
+- *Camera:* `registration/report.h`, `registration/fitness.h`, `registration/refiner.h`,
+  `calibration/targetless.h`, `capture/location.h`, `feature/extractionsettings.h`, `feature/geometry.h` (dated
+  history and measurements).
+- *rigplan:* `sensor.h` ("It used to be the float curve rounded, until CI found..."); `capture.h` and
+  `sceneassets.h` (slices, core counts, megabytes).
+- *The apps:* milestone and slice tags in `rigplanapp.h`, `main.cpp`, `edits.h`, `inspector.cpp`, rigplan's
+  `CMakeLists.txt` and most of its test headers; `timeline.cpp` ("CI, 2026-11-03"); `visibilityview.cpp` ("The
+  dataviz skill's sequential blue"); rigplan's `CMakeLists.txt` naming types that are no longer public.
+- *The rest:* `gui/texture.h` ("There was an upload()..."), `gui/keys.h` (past bugs of both apps),
+  `app/application.h` ("Revisited when the second app arrived"), `app/src/application.cpp` (how the thread count
+  was chosen), `image/src/convert.cpp`, and "Moved from", "Hoisted from" and "Lifted from" in
+  `io/src/documentpath.cpp`, `image/src/procedural.cpp`, `documentpath.h`, `framepattern.h`, `versioned.h`,
+  `procedural.h` and `libs/editor/CMakeLists.txt`.
+
 ## Outstanding work — one index
 
 Every deferred item, known defect and standing refusal in this file, in one place. It exists because
@@ -22894,15 +23355,43 @@ the review and not built.)*
   reference camera, a header of `RegisteredRig`'s own, a rigid transform's document form, and `onImage`.
 - **The smaller ones**, thirteen of them: names, headers, a link that is wider than its header, a check that is not one.
 
+### Owed — from the M15 and camera review (2026-12-23)
+
+Found by the review and not built, each its own change. *(All: §The M15 pull request and `lain::camera`, reviewed,
+under the heading each row names.)*
+
+- **`lain::camera`, fewer types around its verbs**: twenty-two changes, from one checked result and one rig camera
+  to the two reports stating each fact once. About 48 of 197 public types go. *(› Owed: `lain::camera`, fewer types
+  around its verbs.)*
+- **`lain::camera`'s plain cleanups**: wrong and overgrown comments, bodies written twice, five functions too long
+  to read, a test's copy of production. *(› Owed: `lain::camera`, plain cleanups.)*
+- **`libs/rigplan`**: one posed camera and one map of poses, the document's mirror structs, paths by one protocol,
+  capture options that edit the plan, one diagnostic, a manifest that cannot contradict its plan. *(› Owed:
+  `libs/rigplan`.)*
+- **`libs/render`**: a capture's depth range stated once, the three drawings told things once, ADR-0028 as it
+  stands. *(› Owed: `libs/render`.)*
+- **`apps/rigplan`**: a `Document` that knows it changed, the catalogue out of the edits, one switch over the
+  kinds, overlays into a `Draw`, a gizmo behind one call, one picture in a pane, a camera view that can be tested.
+  *(› Owed: `apps/rigplan`.)*
+- **The rest of the pull request**: `gui::FrameTexture` without its friend, the document-editor gui in one place,
+  flowview's Quit, the session header, the Vulkan notices. *(› Owed: the rest of the pull request.)*
+- **Comments that tell history**, across the tree. *(› Owed: comments that tell history.)*
+
 ### Known defects, each owed its own commit
 
-Not deferred features — acknowledged bugs, listed here so they stop being rediscovered. **One is
+Not deferred features — acknowledged bugs, listed here so they stop being rediscovered. **Two are
 open:**
 
 - **`writeCapture` refuses valid plans**, over camera names that sort differently as folders and as documents.
   *(§The rigplan library, reviewed › Owed, found by the review and not built.)*
+- **`ApplicabilityPolicy::Refuse` refuses every registration**, since `applicability()` never answers Compatible.
+  The repo owner's choice of two ways out. *(§The M15 pull request and `lain::camera`, reviewed › Found and not
+  fixed.)*
 
-**Twelve earlier ones are fixed** — the comparison case failing on Apple Silicon's GPU (2026-12-05: its
+**Seventeen earlier ones are fixed** — five the M15 review found by reading (2026-12-24: a frame pattern with no
+key, the camera view's blank picture, a message that never expired, Cancel reading a catalogue, a rotation of NaN
+norm; see *The M15 pull request and `lain::camera`, reviewed* › *Fixed 2026-12-24*), the comparison case
+failing on Apple Silicon's GPU (2026-12-05: its
 targetless bounds sat inside the method's own spread, and are widened to 8 mm and 2 mrad; see *The
 comparison case fails on Apple Silicon's GPU*), board registration whitening a detector's covariance without
 checking it (2026-11-13; see *Board registration refuses a covariance that is not positive definite*),

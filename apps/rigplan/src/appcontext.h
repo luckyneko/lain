@@ -6,6 +6,7 @@
 #include "selection.h"
 #include "session.h"
 
+#include <lain/core/time.h>
 #include <lain/editor/guard.h>
 #include <lain/editor/playback.h>
 
@@ -45,7 +46,7 @@ namespace rigplan
 	};
 
 	// A specification being saved out to a catalogue that has a different one of its name (or of its
-	// sensor's or lens's), waiting on the answer: Replace, Keep both or Cancel (saveOut, edits.h).
+	// sensor's or lens's), waiting on the answer: Replace or Keep both (saveOut, edits.h), or Cancel, which lets it go.
 	struct SavingOut
 	{
 		std::filesystem::path file;
@@ -109,17 +110,20 @@ namespace rigplan
 		std::vector<std::string> openProblems;
 
 		// A message for a moment: an edit refused, a file that would not open. Shown in the Issues pane,
-		// and in the status bar, for about four seconds.
+		// and in the status bar, for four seconds, whether or not either is drawn.
 		std::string message;
 		bool messageIsError = false;
-		int messageFrames = 0;
+		lain::core::Time messageUntil; // the instant it stops showing
 
 		void note(std::string text, bool error = false)
 		{
 			message = std::move(text);
 			messageIsError = error;
-			messageFrames = 240; // about 4 s at 60 fps
+			messageUntil = lain::core::Time::now() + lain::core::Time::from<lain::core::Time::Seconds>(4.0);
 		}
+
+		// Whether the message is still to be shown at `now`.
+		bool messageShowing(lain::core::Time now = lain::core::Time::now()) const { return now < messageUntil; }
 
 		// Keep the session as it is now: the recents and the plan to reopen change as plans are opened
 		// and saved, so they are written then, and a crash loses none of them.

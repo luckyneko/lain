@@ -89,8 +89,8 @@ namespace rigplan
 	// Saves the specification `kind` `name` of `specifications` out to the catalogue at `path` (saveOut,
 	// edits.h), which is written when it is Saved: a new catalogue where no file is. A file there that does
 	// not read as a catalogue is Refused and left as it was, byte for byte, since writing over it would
-	// lose whatever it holds; a clash with no answer, or Cancel, writes nothing. Saving out is not an edit
-	// of the plan, so it is no step of its history.
+	// lose whatever it holds; a clash with no answer writes nothing. Saving out is not an edit of the
+	// plan, so it is no step of its history.
 	SaveOutResult saveCatalogue(const std::filesystem::path& path, const lain::rigplan::Specifications& specifications, SpecificationKind kind,
 								const std::string& name, std::optional<ClashAnswer> answer);
 

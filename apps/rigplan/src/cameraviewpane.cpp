@@ -125,7 +125,7 @@ namespace rigplan
 			return;
 		if (!m_choice.camera)
 		{
-			m_picture = {};
+			dropPicture();
 			m_look.reset();
 			return;
 		}
@@ -141,13 +141,13 @@ namespace rigplan
 		if (relook)
 		{
 			if (!m_look || key.camera != m_lookFor.camera || key.model != m_lookFor.model)
-				m_picture = {};
+				dropPicture();
 			m_look = lookThrough(plan, key.camera, key.model);
 			m_lookFor = key;
 		}
 		if (!m_look->ready())
 		{
-			m_picture = {};
+			dropPicture();
 			return;
 		}
 
@@ -231,10 +231,16 @@ namespace rigplan
 		m_captureMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 	}
 
+	void CameraViewPane::dropPicture()
+	{
+		m_picture = {};
+		m_captured.reset();
+	}
+
 	void CameraViewPane::release()
 	{
 		m_texture = {};
-		m_picture = {};
+		dropPicture();
 		m_light.reset();
 		m_atStep.reset();
 		m_through.reset();
