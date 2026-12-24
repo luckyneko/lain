@@ -5,6 +5,7 @@
 #include "assets.h"
 #include "blocks.h"
 #include "lain/render/scene.h"
+#include "lain/render/target.h"
 #include "sceneprogram.h"
 
 #include <archimedes/acmBuffer.h>
@@ -12,7 +13,6 @@
 #include <archimedes/acmDescriptorSet.h>
 #include <archimedes/acmDevice.h>
 #include <archimedes/acmError.h>
-#include <archimedes/acmPipeline.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -22,7 +22,7 @@ namespace lain::render::detail
 {
 	// Everything one render's surfaces are drawn from: the copies of its meshes and textures, which outlive
 	// it (Assets), and its instances, materials, lights and views, written afresh. A value made for one
-	// render; what it recorded, the command buffer keeps.
+	// render; what it recorded, the command buffer keeps. The program it is made with must outlive it.
 	class SceneDrawing
 	{
 	public:
@@ -33,9 +33,9 @@ namespace lain::render::detail
 		const acm::Error& error() const { return m_error; }
 		const acm::Buffer& views() const { return m_views; }
 
-		// Draws every surface through `pipeline`, one of the program's, seen from view `view`, into the
-		// rendering scope that is open.
-		void record(acm::CommandBuffer& cmd, const acm::Pipeline& pipeline, std::uint32_t view) const;
+		// Draws every surface, seen from view `view`, into the rendering scope that is open, over a target of
+		// `kind`.
+		void record(acm::CommandBuffer& cmd, Target::Kind kind, std::uint32_t view) const;
 
 	private:
 		// One part of one instance. Its material is the one at the part's own place in m_parts.
@@ -47,6 +47,7 @@ namespace lain::render::detail
 			std::uint32_t indexCount = 0;
 		};
 
+		const SceneProgram* m_program;
 		std::vector<MeshBuffers> m_meshes; // each instance's
 		std::vector<Part> m_parts;
 		std::vector<acm::DescriptorSet> m_sets; // one a texture

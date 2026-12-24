@@ -78,9 +78,9 @@ private:
 
 static constexpr int kSamples = 4; // rays a side per pixel, a target's own default
 
-// `scene` as `table`'s camera records it from `worldFromCamera`, `samples` rays a side per pixel.
-static image::Image capture(acm::Device& device, Renderer& renderer, const Scene& scene, const Table& table, const math::RigidTransformd& worldFromCamera = {},
-							int samples = kSamples)
+// `scene` as `table`'s camera sees it from `worldFromCamera`, `samples` rays a side per pixel.
+static image::Image drawnThrough(acm::Device& device, Renderer& renderer, const Scene& scene, const Table& table, const math::RigidTransformd& worldFromCamera = {},
+								 int samples = kSamples)
 {
 	return render::testing::rendered(device, renderer, scene, Camera{table->model(), worldFromCamera}, Target::Kind::Light, std::uint32_t(samples));
 }
@@ -232,7 +232,7 @@ static std::function<std::pair<double, int>(const math::Vec3d&)> roomRay(const L
 	};
 }
 
-TEST_CASE("an undistorted camera of many samples a pixel is the mean of one drawn that much finer", "[render][capture][gpu]")
+TEST_CASE("an undistorted camera of many samples a pixel is the mean of one drawn that much finer", "[render][raytable][gpu]")
 {
 	// The remap's texel convention, bilinear weights and front face, held against the renderer's own
 	// rasterising: where the picture is smooth a pixel of 4 x 4 rays is the mean of the 4 x 4 pixels that a
@@ -240,14 +240,14 @@ TEST_CASE("an undistorted camera of many samples a pixel is the mean of one draw
 	DEVICE_AND_RENDERER(renderer);
 	const camera::CameraModel model = modelOf(render::testing::strongCamera(0, 0.25));
 	const Scene scene = litPlane(Lighting{});
-	const image::Image captured = capture(*device, renderer, scene, tableOf(model));
+	const image::Image picture = drawnThrough(*device, renderer, scene, tableOf(model));
 	const image::Image finer =
 		render::testing::rendered(*device, renderer, scene, Camera{*camera::scaled(model, {model.image().width * kSamples, model.image().height * kSamples}).model});
 
 	double worst = 0;
-	for (int y = 0; y < captured.height(); ++y)
+	for (int y = 0; y < picture.height(); ++y)
 	{
-		for (int x = 0; x < captured.width(); ++x)
+		for (int x = 0; x < picture.width(); ++x)
 		{
 			double want = 0;
 			for (int j = 0; j < kSamples; ++j)
@@ -255,14 +255,14 @@ TEST_CASE("an undistorted camera of many samples a pixel is the mean of one draw
 				for (int k = 0; k < kSamples; ++k)
 					want += render::testing::pixel(finer, kSamples * x + k, kSamples * y + j).r / double(kSamples * kSamples);
 			}
-			worst = std::max(worst, std::abs(render::testing::pixel(captured, x, y).r - want) / want);
+			worst = std::max(worst, std::abs(render::testing::pixel(picture, x, y).r - want) / want);
 		}
 	}
 	INFO("worst relative difference: " << worst);
 	CHECK(worst < 3e-4);
 }
 
-TEST_CASE("a lit plane through every model is the shading where each of its rays meets it", "[render][capture][gpu]")
+TEST_CASE("a lit plane through every model is the shading where each of its rays meets it", "[render][raytable][gpu]")
 {
 	DEVICE_AND_RENDERER(renderer);
 	const Lighting lighting;
@@ -270,25 +270,25 @@ TEST_CASE("a lit plane through every model is the shading where each of its rays
 	for (int i = 0; i < render::testing::kStrongModelCount; ++i)
 	{
 		const Table table = tableOf(modelOf(render::testing::strongCamera(i, 0.25)));
-		const image::Image captured = capture(*device, renderer, scene, table);
+		const image::Image picture = drawnThrough(*device, renderer, scene, table);
 		const Expected expected = expect(table,
 										 [&](const math::Vec3d& d)
 										 { return std::pair{lighting.at(d * (2 / d.z), {0.0, 0.0, -1.0}), 0}; });
-		const double worst = worstRelative(captured, expected);
+		const double worst = worstRelative(picture, expected);
 		// Measured: 3.4e-5 (inverse Brown-Conrady) to 1.3e-4 (the fisheye), on both devices.
 		INFO(camera::displayName(table->model().distortion()) << ": worst relative difference " << worst);
 		CHECK(worst < 3e-4);
 		std::size_t uncovered = 0;
-		for (int y = 0; y < captured.height(); ++y)
+		for (int y = 0; y < picture.height(); ++y)
 		{
-			for (int x = 0; x < captured.width(); ++x)
-				uncovered += render::testing::pixel(captured, x, y).a != 1.0f;
+			for (int x = 0; x < picture.width(); ++x)
+				uncovered += render::testing::pixel(picture, x, y).a != 1.0f;
 		}
 		CHECK(uncovered == 0); // every ray met the plane, so every pixel is covered exactly
 	}
 }
 
-TEST_CASE("a fisheye in a lit room shows no seam where the intermediate image's faces meet", "[render][capture][gpu]")
+TEST_CASE("a fisheye in a lit room shows no seam where the intermediate image's faces meet", "[render][raytable][gpu]")
 {
 	// The room is turned against the camera, so its creases cross the cube's seams rather than lying
 	// on them: every seam runs through the middle of a wall, where the picture must be smooth.
@@ -299,19 +299,19 @@ TEST_CASE("a fisheye in a lit room shows no seam where the intermediate image's 
 	const Scene scene = boxRoom(lighting, half, turn);
 	const Table table = tableOf(modelOf(render::testing::strongCamera(5, 0.25)));
 	REQUIRE(table->cube());
-	const image::Image captured = capture(*device, renderer, scene, table);
+	const image::Image picture = drawnThrough(*device, renderer, scene, table);
 	const Expected expected = expect(table, roomRay(lighting, half, turn));
-	const double worst = worstRelative(captured, expected);
+	const double worst = worstRelative(picture, expected);
 	// Measured: 3.1e-5 to 3.6e-5.
 	INFO("worst relative difference " << worst);
 	CHECK(worst < 2e-4);
 }
 
-TEST_CASE("a capture draws everything farther than its near plane, at any angle off a face's axis", "[render][capture][gpu]")
+TEST_CASE("a picture through a ray table holds everything farther than the near plane, at any angle off a face's axis", "[render][raytable][gpu]")
 {
 	// A room nearer than the near plane in the middle of each wall and farther toward its corners. A face
 	// measures depth along its own axis, so what lies 54 degrees off it is only 0.58 of its distance
-	// deep there: drawn with the capture's near plane unscaled, it would be cut away.
+	// deep there: drawn with the camera's near plane unscaled, it would be cut away.
 	DEVICE_AND_RENDERER(renderer);
 	const Lighting lighting{{0.1, 0.1, 0.1}, 1.0, 0.5};
 	const math::Mat3d turn = math::mat3_cast(math::angleAxis(0.35, math::Vec3d{0, 1, 0}));
@@ -319,9 +319,9 @@ TEST_CASE("a capture draws everything farther than its near plane, at any angle 
 	const Table table = tableOf(modelOf(render::testing::strongCamera(5, 0.25)));
 	Camera camera{table->model()};
 	camera.nearPlane = 1;
-	const image::Image captured = render::testing::rendered(*device, renderer, boxRoom(lighting, half, turn), camera, Target::Kind::Light, kSamples);
+	const image::Image picture = render::testing::rendered(*device, renderer, boxRoom(lighting, half, turn), camera, Target::Kind::Light, kSamples);
 
-	const int w = captured.width(), h = captured.height(), s = kSamples;
+	const int w = picture.width(), h = picture.height(), s = kSamples;
 	std::size_t far = 0, missing = 0;
 	for (int y = 0; y < h; ++y)
 	{
@@ -339,7 +339,7 @@ TEST_CASE("a capture draws everything farther than its near plane, at any angle 
 			if (nearest < 1.05)
 				continue;
 			++far;
-			missing += render::testing::pixel(captured, x, y).a != 1.0f;
+			missing += render::testing::pixel(picture, x, y).a != 1.0f;
 		}
 	}
 	INFO(far << " pixels see only walls farther than 1.05 m");
@@ -347,42 +347,46 @@ TEST_CASE("a capture draws everything farther than its near plane, at any angle 
 	CHECK(missing == 0);
 }
 
-TEST_CASE("a square's coverage is exact wherever its edges are more than a texel away", "[render][capture][gpu]")
+// A square 1 m across, 2 m ahead and a little off the axis, white under white ambient light, on a background
+// that is not black.
+static Scene squareAhead()
 {
-	// A square 1 m across, 2 m ahead, on a background that is not black: away from its edges a pixel's
-	// rays are all on it or all off it, and its light and coverage are exactly the surface's or exactly
-	// the background's. At its edges the face pass's single sample a texel places the edge to half a
-	// texel, which is measured.
-	DEVICE_AND_RENDERER(renderer);
 	Scene scene;
 	scene.instances.push_back(placed(render::testing::square(), {0.1, -0.05, 2.0}, {0.5, 0.0, 0.0}, {0.0, 0.5, 0.0}, {0.0, 0.0, 1.0}));
 	scene.ambient = image::ColorRGBf{1.0f, 1.0f, 1.0f};
 	scene.background = image::ColorRGBf{0.25f, 0.5f, 0.75f};
+	return scene;
+}
+
+// How far inside squareAhead()'s square (positive) the coordinate `q` of `face` is, in texels: its edges are
+// straight there.
+static double insideSquare(const detail::RayTable::Face& face, const math::Vec2d& q)
+{
+	const std::array<math::Vec3d, 4> world = {math::Vec3d{-0.4, -0.55, 2.0}, math::Vec3d{0.6, -0.55, 2.0}, math::Vec3d{0.6, 0.45, 2.0},
+											  math::Vec3d{-0.4, 0.45, 2.0}};
+	double least = std::numeric_limits<double>::infinity();
+	for (std::size_t c = 0; c < 4; ++c)
+	{
+		const math::Vec2d a = face.texel(world[c]), b = face.texel(world[(c + 1) % 4]), e = math::normalize(b - a);
+		least = std::min(least, (q - a).y * e.x - (q - a).x * e.y);
+	}
+	return least;
+}
+
+TEST_CASE("a square's coverage is exact wherever its edges are more than a texel away", "[render][raytable][gpu]")
+{
+	// Away from the square's edges a pixel's rays are all on it or all off it, and its light and coverage
+	// are exactly the surface's or exactly the background's. At its edges the face pass's single sample a
+	// texel places the edge to half a texel, which is measured.
+	DEVICE_AND_RENDERER(renderer);
+	const Scene scene = squareAhead();
 	for (int i = 0; i < render::testing::kStrongModelCount - 1; ++i) // the front-face cameras: the square is one convex shape on it
 	{
 		const Table table = tableOf(modelOf(render::testing::strongCamera(i, 0.25)));
 		REQUIRE_FALSE(table->cube());
-		const image::Image captured = capture(*device, renderer, scene, table);
+		const image::Image picture = drawnThrough(*device, renderer, scene, table);
 
-		// The square's corners on the face, where its edges are straight.
-		std::array<math::Vec2d, 4> corner;
-		const std::array<math::Vec3d, 4> world = {math::Vec3d{-0.4, -0.55, 2.0}, math::Vec3d{0.6, -0.55, 2.0}, math::Vec3d{0.6, 0.45, 2.0},
-												  math::Vec3d{-0.4, 0.45, 2.0}};
-		for (std::size_t c = 0; c < 4; ++c)
-			corner[c] = table->faces()[0].texel(world[c]);
-		// How far inside the square (positive) a face coordinate is, in texels.
-		const auto inside = [&](const math::Vec2d& q)
-		{
-			double least = std::numeric_limits<double>::infinity();
-			for (std::size_t c = 0; c < 4; ++c)
-			{
-				const math::Vec2d a = corner[c], b = corner[(c + 1) % 4], e = math::normalize(b - a);
-				least = std::min(least, (q - a).y * e.x - (q - a).x * e.y);
-			}
-			return least;
-		};
-
-		const int w = captured.width(), h = captured.height(), s = kSamples;
+		const int w = picture.width(), h = picture.height(), s = kSamples;
 		std::size_t clear = 0, wrong = 0, edges = 0;
 		double worstEdge = 0;
 		for (int y = 0; y < h; ++y)
@@ -394,12 +398,12 @@ TEST_CASE("a square's coverage is exact wherever its edges are more than a texel
 				{
 					for (int k = 0; k < s; ++k)
 					{
-						const double depth = inside(table->faces()[0].texel(table->direction(x + (k + 0.5) / s - 0.5, y + (j + 0.5) / s - 0.5)));
+						const double depth = insideSquare(table->faces()[0], table->faces()[0].texel(table->direction(x + (k + 0.5) / s - 0.5, y + (j + 0.5) / s - 0.5)));
 						least = std::min(least, std::abs(depth));
 						coverage += depth > 0 ? 1.0 / (s * s) : 0.0;
 					}
 				}
-				const image::ColorRGBAf p = render::testing::pixel(captured, x, y);
+				const image::ColorRGBAf p = render::testing::pixel(picture, x, y);
 				if (least > 2)
 				{
 					++clear;
@@ -424,7 +428,51 @@ TEST_CASE("a square's coverage is exact wherever its edges are more than a texel
 	}
 }
 
-TEST_CASE("a picture whose intermediate image takes many tiles shows no seam between them", "[render][capture][gpu]")
+TEST_CASE("a pixel of a target of light is the mean of as many rays as the target's samples say", "[render][raytable][gpu]")
+{
+	// What tells one number of rays from another is a square's edge, through a lens that puts no whole number
+	// of texels in a pixel: each ray blends four texels, each on the square or off it by where its centre is.
+	// Judged where the rasteriser's own rounding of the edge cannot change which.
+	DEVICE_AND_RENDERER(renderer);
+	const Table table = tableOf(modelOf(render::testing::strongCamera(4, 0.25)));
+	REQUIRE_FALSE(table->cube());
+	const detail::RayTable::Face& face = table->faces()[0];
+	for (const int s : {1, 2, 3, 4})
+	{
+		const image::Image picture = drawnThrough(*device, renderer, squareAhead(), table, {}, s);
+		double worst = 0;
+		std::size_t edges = 0;
+		for (int y = 0; y < picture.height(); ++y)
+		{
+			for (int x = 0; x < picture.width(); ++x)
+			{
+				double coverage = 0, nearest = std::numeric_limits<double>::infinity();
+				for (int ray = 0; ray < s * s; ++ray)
+				{
+					const math::Vec2d q = face.texel(table->direction(x + (ray % s + 0.5) / s - 0.5, y + (ray / s + 0.5) / s - 0.5));
+					const math::Vec2d low = math::floor(q), t = q - low;
+					for (int corner = 0; corner < 4; ++corner)
+					{
+						const int right = corner % 2, down = corner / 2;
+						const double depth = insideSquare(face, low + math::Vec2d{right, down});
+						nearest = std::min(nearest, std::abs(depth));
+						if (depth > 0)
+							coverage += (right ? t.x : 1 - t.x) * (down ? t.y : 1 - t.y) / (s * s);
+					}
+				}
+				if (nearest < 0.02)
+					continue;
+				edges += coverage > 0.01 && coverage < 0.99;
+				worst = std::max(worst, std::abs(render::testing::pixel(picture, x, y).a - coverage));
+			}
+		}
+		INFO(s << " rays a side: " << edges << " pixels at an edge, worst coverage difference " << worst);
+		CHECK(edges > 100);
+		CHECK(worst < 1e-3);
+	}
+}
+
+TEST_CASE("a picture whose intermediate image takes many tiles shows no seam between them", "[render][raytable][gpu]")
 {
 	// Four times the resolution, so its one face is wider than a tile both ways. One ray a pixel, which the
 	// tiles' seams run between whatever the samples.
@@ -433,15 +481,15 @@ TEST_CASE("a picture whose intermediate image takes many tiles shows no seam bet
 	const Table table = tableOf(modelOf(render::testing::strongCamera(1, 4)));
 	REQUIRE_FALSE(table->cube());
 	REQUIRE(table->tiles().size() >= 4);
-	const image::Image captured = capture(*device, renderer, litPlane(lighting), table, {}, 1);
+	const image::Image picture = drawnThrough(*device, renderer, litPlane(lighting), table, {}, 1);
 	const Expected expected = expect(table, [&](const math::Vec3d& d)
 									 { return std::pair{lighting.at(d * (2 / d.z), {0.0, 0.0, -1.0}), 0}; }, 1);
-	const double worst = worstRelative(captured, expected);
+	const double worst = worstRelative(picture, expected);
 	INFO(table->tiles().size() << " tiles, worst relative difference " << worst);
 	CHECK(worst < 3e-4);
 }
 
-TEST_CASE("a cube-faced picture whose faces take several tiles shows no seam between them", "[render][capture][gpu]")
+TEST_CASE("a cube-faced picture whose faces take several tiles shows no seam between them", "[render][raytable][gpu]")
 {
 	// A fisheye strip, so wide that its front face takes more than one tile across, and low, so there is
 	// little of it to draw: its picture crosses seams between tiles and between faces.
@@ -457,13 +505,13 @@ TEST_CASE("a cube-faced picture whose faces take several tiles shows no seam bet
 	REQUIRE(*std::max_element(tilesOf.begin(), tilesOf.end()) >= 2);
 	const Lighting lighting{{0.3, -0.2, 0.1}, 3.0, 0.05};
 	const math::Mat3d turn = math::mat3_cast(math::angleAxis(0.35, math::Vec3d{0, 1, 0}) * math::angleAxis(0.2, math::Vec3d{1, 0, 0}));
-	const image::Image captured = capture(*device, renderer, boxRoom(lighting, 2, turn), table, {}, 1);
-	const double worst = worstRelative(captured, expect(table, roomRay(lighting, 2, turn), 1));
+	const image::Image picture = drawnThrough(*device, renderer, boxRoom(lighting, 2, turn), table, {}, 1);
+	const double worst = worstRelative(picture, expect(table, roomRay(lighting, 2, turn), 1));
 	INFO(table->tiles().size() << " tiles, worst relative difference " << worst);
 	CHECK(worst < 3e-4);
 }
 
-TEST_CASE("a distortion of no strength, through a ray table, is the camera drawn directly", "[render][capture][gpu]")
+TEST_CASE("a distortion of no strength, through a ray table, is the camera drawn directly", "[render][raytable][gpu]")
 {
 	// One ray a pixel: the remap's own picture, with no averaging to hide where each ray lands.
 	DEVICE_AND_RENDERER(renderer);
@@ -489,7 +537,7 @@ TEST_CASE("a distortion of no strength, through a ray table, is the camera drawn
 	CHECK(covered);
 }
 
-TEST_CASE("a renderer drawing through one model after another keeps one ray table on the device", "[render][capture][gpu]")
+TEST_CASE("a renderer drawing through one model after another keeps one ray table on the device", "[render][raytable][gpu]")
 {
 	// Each model's corners take over half a block of the device's memory, so a second table beside the first
 	// would need another block, and blocks are never given back: the count is the most ever needed at once.
@@ -534,7 +582,7 @@ TEST_CASE("a renderer drawing through one model after another keeps one ray tabl
 	}
 }
 
-TEST_CASE("a host with a frame to draw is told a camera's ray table is being built, and never waits", "[render][capture][gpu]")
+TEST_CASE("a host with a frame to draw is told a camera's ray table is being built, and never waits", "[render][raytable][gpu]")
 {
 	DEVICE_AND_RENDERER(renderer);
 	lain::testing::ThreadPool pool(1);
@@ -574,7 +622,7 @@ TEST_CASE("a host with a frame to draw is told a camera's ray table is being bui
 	CHECK(frame(camera) == Result::Status::Building); // the one it held was let go
 }
 
-TEST_CASE("a model whose ray table is refused says why each time it is drawn through", "[render][capture][gpu]")
+TEST_CASE("a model whose ray table is refused says why each time it is drawn through", "[render][raytable][gpu]")
 {
 	// Near its fold, as test_raytable.cpp has it: accepted as a camera, but misplaced by 0.017 px.
 	DEVICE_AND_RENDERER(renderer);
@@ -594,14 +642,14 @@ TEST_CASE("a model whose ray table is refused says why each time it is drawn thr
 	CHECK(renderer.render(target, litPlane(Lighting{}), Camera{modelOf(render::testing::strongCamera(1, 0.125))}).drawn());
 }
 
-TEST_CASE("a capture into a display is the capture of light through lain's sRGB curve, opaque", "[render][capture][gpu]")
+TEST_CASE("a display drawn through a ray table is the light drawn through it, by lain's sRGB curve and opaque", "[render][raytable][gpu]")
 {
 	// The resolve divides each pixel's sum on the device, into whatever the target holds: a display
 	// gets the same light encoded, as its pane shows it.
 	DEVICE_AND_RENDERER(renderer);
 	const Table table = tableOf(modelOf(render::testing::strongCamera(5, 0.25)));
 	const Scene scene = boxRoom(Lighting{}, 3, math::Mat3d{1.0});
-	const image::Image light = capture(*device, renderer, scene, table);
+	const image::Image light = drawnThrough(*device, renderer, scene, table);
 	const image::Image shown = render::testing::rendered(*device, renderer, scene, Camera{table->model()}, Target::Kind::Display, kSamples);
 	REQUIRE(shown.pixelFormat() == image::PixelFormat::RGBA8);
 	CHECK(shown.colorSpace() == image::ColorSpace::sRGB);
@@ -629,7 +677,7 @@ TEST_CASE("a capture into a display is the capture of light through lain's sRGB 
 	CHECK(opaque);
 }
 
-TEST_CASE("renders through ray tables in one command buffer each keep their own picture", "[render][capture][gpu]")
+TEST_CASE("renders through ray tables in one command buffer each keep their own picture", "[render][raytable][gpu]")
 {
 	// They share the renderer's intermediate image and sums, so each must clear what the one before added
 	// and not overtake its reads: two through one model, as two panes would be, then one of another size,

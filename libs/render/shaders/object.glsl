@@ -5,7 +5,7 @@ struct Object
 {
 	mat4 worldFromMesh;
 	mat4 normalFromMesh; // the inverse transpose of worldFromMesh's 3x3, so a scaled mesh's normals stay normal
-	uint flags;			 // bit 0: the mesh has normals
+	uint flags;			 // kHasNormals (shared.glsl)
 };
 
 layout(std430, set = 0, binding = 1) readonly buffer Objects

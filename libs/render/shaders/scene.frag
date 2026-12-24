@@ -8,6 +8,7 @@
 
 #include "frame.glsl"
 #include "object.glsl"
+#include "shared.glsl"
 
 struct Material
 {
@@ -48,7 +49,7 @@ void main()
 	const Frame frame = frames[push.view];
 	const Material material = materials[push.material];
 	// A mesh without normals is shaded flat, by the face's own normal.
-	vec3 n = (objects[push.object].flags & 1u) != 0u ? normalize(worldNormal) : normalize(cross(dFdx(worldPosition), dFdy(worldPosition)));
+	vec3 n = (objects[push.object].flags & uint(kHasNormals)) != 0u ? normalize(worldNormal) : normalize(cross(dFdx(worldPosition), dFdy(worldPosition)));
 	const vec3 v = normalize(frame.eye.xyz - worldPosition);
 	if (dot(n, v) < 0.0)
 		n = -n;

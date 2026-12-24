@@ -16,6 +16,7 @@
 #include <archimedes/acmError.h>
 #include <archimedes/acmRenderTarget.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -42,24 +43,23 @@ namespace lain::render::detail
 	// One render through a ray table: the table, the scratch it is drawn with, and the sets that name both. A
 	// value made for one render, as SceneDrawing is; what it recorded, the command buffer keeps. It clears and
 	// fills the scratch on the device, waiting for the render before to have read it, so renders recorded into
-	// one command buffer, or into several in flight, keep apart.
+	// one command buffer, or into several in flight, keep apart. The program it is made with must outlive it.
 	class RemapDrawing
 	{
 	public:
-		// Draws through `table`, with `scratch` fitted to it.
-		RemapDrawing(acm::Device& device, const RemapProgram& program, const RemapScratch& scratch, std::shared_ptr<const DeviceRayTable> table);
+		// Draws through `table`, `samples` rays a side per pixel, fitting `scratch` to it.
+		RemapDrawing(acm::Device& device, const RemapProgram& program, RemapScratch& scratch, std::shared_ptr<const DeviceRayTable> table,
+					 std::uint32_t samples);
 
 		// The device's refusal, or nothing.
 		const acm::Error& error() const { return m_error; }
 
-		// Draws `scene`, whose view t sees the table's tile t, tile by tile through `surfaces` (a Light
-		// target's pipeline), and adds each to the sums, `samples` rays a side per pixel. Outside any
-		// rendering scope, and before resolve().
-		void record(acm::CommandBuffer& cmd, const RemapProgram& program, const SceneDrawing& scene, const acm::Pipeline& surfaces,
-					const image::ColorRGBf& background, std::uint32_t samples) const;
+		// Draws `scene`, whose view t sees the table's tile t, tile by tile over `background`, and adds each to
+		// the sums. Outside any rendering scope, and before resolve().
+		void record(acm::CommandBuffer& cmd, const SceneDrawing& scene, const image::ColorRGBf& background) const;
 
 		// Writes the mean of each pixel's rays into the rendering scope that is open, over a target of `kind`.
-		void resolve(acm::CommandBuffer& cmd, const RemapProgram& program, Target::Kind kind, std::uint32_t samples) const;
+		void resolve(acm::CommandBuffer& cmd, Target::Kind kind) const;
 
 	private:
 		struct Band
@@ -69,9 +69,11 @@ namespace lain::render::detail
 			acm::DescriptorSet remapSet; // with what they are summed from
 		};
 
-		void addTile(acm::CommandBuffer& cmd, const RemapProgram& program, std::size_t tile, std::uint32_t samples) const;
+		void addTile(acm::CommandBuffer& cmd, std::size_t tile) const;
 
+		const RemapProgram* m_program;
 		std::shared_ptr<const DeviceRayTable> m_table;
+		std::uint32_t m_samples = 1; // rays a side per pixel
 		acm::RenderTarget m_intermediate;
 		std::vector<Band> m_bands;
 		acm::Error m_error;

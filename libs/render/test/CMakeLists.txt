@@ -1,9 +1,9 @@
 # lain::render tests (Catch2). test_camera.cpp, test_scene.cpp and test_raytable.cpp are pure CPU
-# checks. test_renderer.cpp, test_distance.cpp, test_record.cpp, test_draw.cpp and test_capture.cpp draw
+# checks. test_renderer.cpp, test_distance.cpp, test_record.cpp, test_draw.cpp and test_remap.cpp draw
 # on every kind of device the machine offers (gpu.h): its hardware GPU, and archimedes' CPU device
 # (SwiftShader) staged beside the test. They go through the public headers, but for what is private to
 # lain::render (src/) and has a rule of its own: a value's checks, a view's clip space, the copies of
-# assets, and the ray table, whose own rays test_capture.cpp casts to know what a picture must show.
+# assets, and the ray table, whose own rays test_remap.cpp casts to know what a picture must show.
 
 add_executable(test-render
 	test_camera.cpp
@@ -13,7 +13,7 @@ add_executable(test-render
 	test_record.cpp
 	test_draw.cpp
 	test_raytable.cpp
-	test_capture.cpp
+	test_remap.cpp
 )
 
 target_compile_features(test-render PRIVATE cxx_std_17)

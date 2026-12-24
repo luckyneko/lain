@@ -142,7 +142,7 @@ static bool coveredEverywhere(const RayTable& table, const math::Vec3d& d, const
 	return true;
 }
 
-TEST_CASE("a direction lands on a face where a pinhole turned to the face's axis draws it", "[render][capture]")
+TEST_CASE("a direction lands on a face where a pinhole turned to the face's axis draws it", "[render][raytable]")
 {
 	// What a visibility map relies on: a face drawn as its camera, its distance looked up at its texel.
 	// So texel must agree with how the renderer projects (View::clipFromView), from a camera that is
@@ -169,7 +169,7 @@ TEST_CASE("a direction lands on a face where a pinhole turned to the face's axis
 	}
 }
 
-TEST_CASE("a pinhole's ray table is one front face at m times its longer focal length", "[render][capture]")
+TEST_CASE("a pinhole's ray table is one front face at m times its longer focal length", "[render][raytable]")
 {
 	camera::CameraModelParameters p;
 	p.image = {160, 120};
@@ -187,7 +187,7 @@ TEST_CASE("a pinhole's ray table is one front face at m times its longer focal l
 	CHECK(table.tiles().size() == 1);
 }
 
-TEST_CASE("every model's interpolation error is measured, and no sub-sample is worse", "[render][capture]")
+TEST_CASE("every model's interpolation error is measured, and no sub-sample is worse", "[render][raytable]")
 {
 	for (int i = 0; i < render::testing::kStrongModelCount; ++i)
 	{
@@ -231,7 +231,7 @@ TEST_CASE("every model's interpolation error is measured, and no sub-sample is w
 	}
 }
 
-TEST_CASE("a model whose lattice interpolates it too coarsely is refused, saying by how much", "[render][capture]")
+TEST_CASE("a model whose lattice interpolates it too coarsely is refused, saying by how much", "[render][raytable]")
 {
 	// Brown-Conrady with k1 alone folds at a distorted radius of 0.7698; this camera's far corner is at
 	// 0.765, just inside. CameraModel::create accepts it, since it checks only the image's corners.
@@ -258,7 +258,7 @@ TEST_CASE("a model whose lattice interpolates it too coarsely is refused, saying
 	CHECK_FALSE(RayTable::build(model).table); // and so do a renderer's own settings
 }
 
-TEST_CASE("a narrow lens is one front face; a fisheye is the cube's", "[render][capture]")
+TEST_CASE("a narrow lens is one front face; a fisheye is the cube's", "[render][raytable]")
 {
 	const RayTable pinhole = tableOf(modelOf(render::testing::strongCamera(0)));
 	CHECK_FALSE(pinhole.cube());
@@ -287,13 +287,13 @@ TEST_CASE("a narrow lens is one front face; a fisheye is the cube's", "[render][
 	}
 }
 
-TEST_CASE("every step of a pixel spans at least m texels of the face its centre is given to", "[render][capture]")
+TEST_CASE("every step of a pixel spans at least m texels of the face its centre is given to", "[render][raytable]")
 {
 	for (int i = 0; i < render::testing::kStrongModelCount; ++i)
 	{
 		const camera::CameraModel model = modelOf(render::testing::strongCamera(i, 0.5));
 		const RayTable table = tableOf(model);
-		const double m = RayTableSettings{}.oversampling;
+		const double m = RayTable::kOversampling;
 		const std::size_t w = model.image().width, h = model.image().height, row = w + 1;
 		double least = std::numeric_limits<double>::infinity();
 		std::size_t faceless = 0;
@@ -326,7 +326,7 @@ TEST_CASE("every step of a pixel spans at least m texels of the face its centre 
 	}
 }
 
-TEST_CASE("every sub-sample belongs to exactly one tile of any face it may be given to", "[render][capture]")
+TEST_CASE("every sub-sample belongs to exactly one tile of any face it may be given to", "[render][raytable]")
 {
 	for (std::uint32_t side : {std::uint32_t{4096}, std::uint32_t{64}})
 	{
@@ -372,7 +372,7 @@ TEST_CASE("every sub-sample belongs to exactly one tile of any face it may be gi
 	}
 }
 
-TEST_CASE("a ray on a seam between faces, or where three meet, is drawn by each face", "[render][capture]")
+TEST_CASE("a ray on a seam between faces, or where three meet, is drawn by each face", "[render][raytable]")
 {
 	// A seam between faces along axes a and b holds the directions a + b + t (a x b), up to where it
 	// meets a third face at t = +-1. Those inside the fisheye's image are rays a remap may give to
@@ -415,7 +415,7 @@ TEST_CASE("a ray on a seam between faces, or where three meet, is drawn by each 
 	}
 }
 
-TEST_CASE("a band of the ray table fits the least storage buffer", "[render][capture]")
+TEST_CASE("a band of the ray table fits the least storage buffer", "[render][raytable]")
 {
 	const std::size_t limit = std::size_t{1} << 27;
 	for (std::uint32_t width : {64u, 960u, 1920u, 7680u, 16384u})
@@ -429,7 +429,7 @@ TEST_CASE("a band of the ray table fits the least storage buffer", "[render][cap
 	}
 }
 
-TEST_CASE("a ray table is the same however many threads build it", "[render][capture]")
+TEST_CASE("a ray table is the same however many threads build it", "[render][raytable]")
 {
 	const camera::CameraModel model = modelOf(render::testing::strongCamera(5, 0.5));
 	RayTableSettings settings;
@@ -454,7 +454,7 @@ TEST_CASE("a ray table is the same however many threads build it", "[render][cap
 	}
 }
 
-TEST_CASE("a camera a renderer draws through is drawn through at an eighth of its resolution too", "[render][capture]")
+TEST_CASE("a camera a renderer draws through is drawn through at an eighth of its resolution too", "[render][raytable]")
 {
 	// The error grows as one over the resolution: at 80 pixels wide it is up to 0.019 px (rational), past the
 	// 0.01 px a full picture is held to. The rays are no less right, so what is allowed grows with it.

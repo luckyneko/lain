@@ -23,7 +23,8 @@ namespace lain::render::detail
 
 	MarkDrawing::MarkDrawing(acm::Device& device, const MarkProgram& program, const Draw& draw, const acm::Buffer& views, std::uint32_t view,
 							 const acm::Texture& distances)
-		: m_view(view)
+		: m_program(&program)
+		, m_view(view)
 	{
 		std::vector<MarkConstants> records;
 		for (const Draw::Mark& mark : draw.marks())
@@ -41,12 +42,12 @@ namespace lain::render::detail
 			m_error = acm::Error("the device refused the marks drawn over the scene: " + m_error.message());
 	}
 
-	void MarkDrawing::record(acm::CommandBuffer& cmd, const MarkProgram& program, Target::Kind kind) const
+	void MarkDrawing::record(acm::CommandBuffer& cmd, Target::Kind kind) const
 	{
 		const ScenePush push{m_view, 0, 0}; // the rest is a surface's
 		for (const Run& run : m_runs)
 		{
-			const acm::Pipeline& pipeline = program.pipeline(run.shape, kind);
+			const acm::Pipeline& pipeline = m_program->pipeline(run.shape, kind);
 			const std::uint32_t vertices = verticesOf(run.shape);
 			cmd.bindPipeline(pipeline);
 			cmd.bindDescriptorSet(pipeline, m_set);

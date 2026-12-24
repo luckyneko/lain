@@ -23,10 +23,10 @@ float sceneDistance(ivec2 pixel)
 }
 
 // Whether `mark`, `markDistance` from the eye, standing for the scene's pixel `pixel` from up to
-// `offset` pixels away, is in front of what the scene shows there or on it, or always shown: 1 drawn, 0 hidden. The
-// scene's distance may change by its slope times `offset` between the pixel's centre and the mark's own
-// point; its slope is read from its neighbours, the smaller step each way, so a silhouette beside the
-// pixel does not count as a slope across it.
+// `offset` pixels away, is in front of what the scene shows there or on it, or always shown: 1 drawn, 0
+// hidden. The scene's distance may change by its slope times `offset` between the pixel's centre and the
+// mark's own point; its slope is read from its neighbours, the smaller step each way, so a silhouette
+// beside the pixel does not count as a slope across it.
 float shown(Mark mark, float markDistance, ivec2 pixel, float offset)
 {
 	const float here = sceneDistance(pixel);

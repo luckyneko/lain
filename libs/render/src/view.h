@@ -10,6 +10,7 @@
 #include <lain/math/rigidtransform.h>
 #include <lain/math/types.h>
 
+#include <cstddef>
 #include <cstdint>
 
 namespace lain::render::detail

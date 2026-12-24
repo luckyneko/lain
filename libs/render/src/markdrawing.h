@@ -18,7 +18,8 @@
 
 namespace lain::render::detail
 {
-	// Everything one render's marks are drawn from. A value made for one render, as SceneDrawing is.
+	// Everything one render's marks are drawn from. A value made for one render, as SceneDrawing is, with a
+	// program that must outlive it.
 	class MarkDrawing
 	{
 	public:
@@ -31,7 +32,7 @@ namespace lain::render::detail
 		const acm::Error& error() const { return m_error; }
 
 		// Draws every mark, in order, into the rendering scope that is open, over a target of `kind`.
-		void record(acm::CommandBuffer& cmd, const MarkProgram& program, Target::Kind kind) const;
+		void record(acm::CommandBuffer& cmd, Target::Kind kind) const;
 
 	private:
 		// Marks of one shape that follow one another, drawn at once.
@@ -42,6 +43,7 @@ namespace lain::render::detail
 			std::uint32_t count = 0;
 		};
 
+		const MarkProgram* m_program;
 		std::uint32_t m_view = 0;
 		std::vector<Run> m_runs;
 		acm::DescriptorSet m_set;

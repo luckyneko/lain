@@ -22784,29 +22784,50 @@ their places; about 14 could go, round the verbs.
   no rigplan file names. Shape, in `libs/rigplan/scene`: the two constants and `render::Camera
   captureCamera(const camera::CameraModel&, const math::RigidTransformd& planFromCamera)`, used by the three
   capture sites, the cube and the map. `lain::render` does not change.
-- **The three drawings told things once.** Each is made with its program and handed programs or pipelines again,
-  three ways (`renderer.cpp`): `record(cmd, surfaces.pipeline(kind), ownView)`, `record(cmd, marks, kind)`,
-  `record(cmd, remap, surfacesDrawn, surfaces.pipeline(Kind::Light), background, samples)`. A drawing can be
-  recorded through a program its sets were not made for, and `RemapDrawing` needs `RemapScratch::fit` already run.
-  Shape: each drawing keeps a `const XProgram*`, and `RemapDrawing`'s constructor takes the samples and fits its
-  scratch. Six private files and about six lines of `renderer.cpp`.
-- **ADR-0028 contradicts itself**, and explains through names that are gone: "a host may ask for larger tiles"
-  against "no host's to set", `Renderer::update(GpuScene&...)`, `Renderer::upload` and `maxTileSide`,
-  `renderDistance`, `Shading::Distance` and `onFace`, `render::Grid`. Its Decision and Consequences want rewriting
-  as they stand; the dated sections here keep the history.
-- **Cleanups.** `throughout()` in rigplan's `scenebuild.cpp` is unneeded at six call sites (every mesh rigplan
-  builds has one material; a static scene's default is what the renderer draws for an empty list). `distance.frag`
-  says its picture is "for the visibility map", and it also hides every `Draw`'s marks. The turn to a cube face is
-  written in `raytable.cpp` and `distancecube.cpp`: `camera::cameraFromFace` could answer the `RigidTransformd`.
-  Nothing ties `CubeFace`'s order to `remap.comp`'s `kFront..kUp`, `kGroupSide` to its `local_size`, or
-  `kHasNormals` to `scene.frag`'s `1u`; a `static_assert` beside `modelrays.cpp`'s covers the likeliest slip.
-  `distorted(const Camera&)` is in `checks.h` and is not a check: `CameraModel::distorted()`.
-  `RayTableSettings::oversampling` is set by nobody. "Capture" survives from the old design in `test_capture.cpp`,
-  its `[capture]` tag and `testcameras.h`. Comments left unwrapped by a rename in `remap.comp`, `resolve.frag`,
-  `resolve.vert` and `resolve.glsl`. `raytable.cpp` respells `cornerRow()` twice. `view.h`, `sceneprogram.h` and
-  `remapdrawing.h` use `std::size_t` without `<cstddef>`.
+- **Cleanups, each reaching into another library.** `throughout()` in rigplan's `scenebuild.cpp` is unneeded at six
+  call sites (every mesh rigplan builds has one material; a static scene's default is what the renderer draws for an
+  empty list). The turn to a cube face is written in `raytable.cpp` and `distancecube.cpp`: `camera::cameraFromFace`
+  could answer the `RigidTransformd`. `distorted(const Camera&)` is in `checks.h` and is not a check:
+  `CameraModel::distorted()`.
 - **Left as it is:** `Target`'s `samples` means nothing to a Distance target or an undistorted Display, which
   `target.h` says. A factory per kind would be more surface for the same information.
+
+**Built 2026-12-24**, the rest of it, inside `libs/render` and ADR-0028. The five public headers are unchanged, and no
+picture is.
+
+- **The three drawings are told things once.** `SceneDrawing`, `MarkDrawing` and `RemapDrawing` each keep a pointer to
+  the program they were made with, and are recorded by the kind of target alone: `record(cmd, kind, view)`,
+  `record(cmd, kind)`, and `record(cmd, scene, background)` then `resolve(cmd, kind)`. `RemapDrawing`'s constructor
+  takes the samples and fits the `RemapScratch` it is given, so a refusal of either is its one `error()`.
+  `renderer.cpp` hands no program or pipeline to a `record`.
+- **ADR-0028's Decision and Consequences are rewritten as the library stands**, without dates or amendments: the two
+  sections are 153 lines where they were 277, and the whole file 183 where it was 311. Its Context and Considered
+  options are as they were.
+- **The numbers the host and the shaders share are written once**, in `shaders/shared.glsl`: the cube's faces,
+  `kGroupSide` and `kHasNormals`. Both languages read it (`blocks.h` includes it), since an assertion in C++ cannot see
+  a shader's own constants: beside a second copy it would only compare C++ with itself. The workgroup's side and the
+  normals' flag so have nothing left to assert, and a `static_assert` in `modelrays.cpp` ties `camera::CubeFace` to the
+  faces.
+- **`RayTable::kOversampling`** is a constant, where it was a setting nobody set. `cornerRow()` is public in
+  `RayTable`, and `raytable.cpp`'s two respellings and one in `modelrays.cpp` call it.
+- **"Capture" is gone from render's tests.** `test_capture.cpp` is `test_remap.cpp`, and its tag and
+  `test_raytable.cpp`'s are `[raytable]`.
+- **Comments and includes**: `distance.frag` says what both its readers use it for, the long lines in `remap.comp`,
+  `resolve.*` and `hidden.glsl` are wrapped, and `view.h`, `sceneprogram.h`, `remapdrawing.h` and the testing `gpu.h`
+  include `<cstddef>`.
+- **One case added**: *a pixel of a target of light is the mean of as many rays as the target's samples say*. With two
+  rays a side drawn where four were asked for, all 66 of render's cases passed: every other expectation is a smooth
+  light, which the number of rays hardly moves, or a loose bound. The case judges a square's edge, each pixel against
+  its own rays' blends of texels on the square or off it, at one to four rays a side; the pictures agree to 1.1e-5 on
+  both devices.
+- **Sabotages caught**: the scratch not fitted (14 cases); the samples taken as two, or as one (the new case; the
+  second fails two more); distances drawn through the light's pipeline (18); two faces swapped in `shared.glsl`, which
+  no longer compiles. With `kGroupSide` or `kHasNormals` changed there, every case still passes, as it should: both
+  sides follow.
+- **Verified** on the Mac, Release, with video, OpenCV and Ceres on: every target builds with no compiler warning in
+  lain's code, `ctest` passes **1759/1759** (+1), 13 of them skipped as before, and `format-check` exits 0.
+  `rigplan render` of `three-poles.json` and `two-methods.json` writes the same bytes as before, all 236 files.
+  **Not run:** the editor's window, MSVC, GCC, Debug, CI.
 
 ### Owed: `apps/rigplan`
 
@@ -23411,8 +23432,8 @@ and the same section says how the work is cut into lanes (*› Decided 2026-12-2
 - **`libs/rigplan`**: one posed camera and one map of poses, the document's mirror structs, paths by one protocol,
   capture options that edit the plan, one diagnostic, a manifest that cannot contradict its plan. *(› Owed:
   `libs/rigplan`.)*
-- **`libs/render`**: a capture's depth range stated once, the three drawings told things once, ADR-0028 as it
-  stands. *(› Owed: `libs/render`.)*
+- **`libs/render`**: a capture's depth range stated once, and three cleanups that reach into `libs/rigplan` and
+  `lain::camera`. The rest was built on 2026-12-24. *(› Owed: `libs/render`.)*
 - **`apps/rigplan`**: a `Document` that knows it changed, the catalogue out of the edits, one switch over the
   kinds, overlays into a `Draw`, a gizmo behind one call, one picture in a pane, a camera view that can be tested.
   *(› Owed: `apps/rigplan`.)*

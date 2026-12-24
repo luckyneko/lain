@@ -1,8 +1,8 @@
 #pragma once
 
 // What lain::render's shaders read, as the host writes it: the std430 records of their storage buffers,
-// their push constants, and a mesh's vertex. Each must match its declaration in shaders/ exactly. Private
-// to lain::render.
+// their push constants, and a mesh's vertex. Each must match its declaration in shaders/ exactly. And the
+// numbers both sides use, which are the shaders' own (shared.glsl). Private to lain::render.
 
 #include <lain/math/types.h>
 
@@ -10,6 +10,8 @@
 
 namespace lain::render::detail
 {
+#include "../shaders/shared.glsl"
+
 	// One view of a scene (frame.glsl's Frame): a pinhole camera's constants. A drawing reads the view its
 	// push constants name, so a ray table's tiles, each a view, are drawn from one buffer of them.
 	struct FrameConstants
@@ -33,7 +35,6 @@ namespace lain::render::detail
 		std::uint32_t padding[3];
 	};
 	static_assert(sizeof(ObjectConstants) == 144, "an Object is 144 bytes under std430");
-	inline constexpr std::uint32_t kHasNormals = 1u;
 
 	// One drawn part's material (scene.frag's Material).
 	struct MaterialConstants

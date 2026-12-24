@@ -16,7 +16,7 @@ namespace lain::render::detail
 		const math::Mat3d linear{instance.worldFromMesh};
 		const bool invertible = std::abs(math::determinant(linear)) > 0;
 		copyMatrix(math::Mat4d{invertible ? math::transpose(math::inverse(linear)) : math::Mat3d{1.0}}, constants.normalFromMesh);
-		constants.flags = instance.mesh->normals.empty() ? 0u : kHasNormals;
+		constants.flags = instance.mesh->normals.empty() ? 0u : std::uint32_t(kHasNormals);
 		return constants;
 	}
 
@@ -40,6 +40,7 @@ namespace lain::render::detail
 	}
 
 	SceneDrawing::SceneDrawing(acm::Device& device, const SceneProgram& program, Assets& assets, const Scene& scene, const std::vector<FrameConstants>& views)
+		: m_program(&program)
 	{
 		std::vector<ObjectConstants> objects;
 		std::vector<MaterialConstants> materials;
@@ -86,8 +87,9 @@ namespace lain::render::detail
 			m_error = acm::Error("the device refused the scene: " + m_error.message());
 	}
 
-	void SceneDrawing::record(acm::CommandBuffer& cmd, const acm::Pipeline& pipeline, std::uint32_t view) const
+	void SceneDrawing::record(acm::CommandBuffer& cmd, Target::Kind kind, std::uint32_t view) const
 	{
+		const acm::Pipeline& pipeline = m_program->pipeline(kind);
 		cmd.bindPipeline(pipeline);
 		for (std::size_t p = 0; p < m_parts.size(); ++p)
 		{
