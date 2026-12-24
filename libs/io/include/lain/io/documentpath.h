@@ -8,8 +8,7 @@ namespace lain::io
 	// ADR-0027 for ONE path: a document names the files it needs relative to itself on disk, and holds
 	// them absolute in memory. Every document format that stores a path applies these two at the file
 	// boundary (a graph document's path params, a rig plan's meshes and textures), so the rule has one
-	// implementation, and its subtleties stay fixed once. Hoisted from flow::serialize when the rig plan
-	// document became its second user.
+	// implementation, and its subtleties stay fixed once.
 	//
 	// All of it is LEXICAL. Nothing reads the file system: whether a path is "inside" a folder is a
 	// question about spellings, answered the same way for a file that does not exist yet. Both sides are

@@ -18,34 +18,8 @@ if(LAIN_FFMPEG_UNAVAILABLE)
 endif()
 add_feature_info(LAIN_IO_VIDEO_FFMPEG "TARGET lain::io::video::ffmpeg" "${_lain_ffmpeg_summary}")
 
-# Turn the discovered codec list into the aggregator's #includes and registerCodec() calls. Each
-# entry is both the link target and the namespace: "lain::io::video::ffmpeg" ->
-# include <lain/io/video/ffmpeg/register.h> + call lain::io::video::ffmpeg::registerCodec().
-get_property(_lain_video_codecs GLOBAL PROPERTY LAIN_VIDEO_CODECS)
-
-set(LAIN_VIDEO_CODEC_INCLUDES "")
-set(LAIN_VIDEO_CODEC_CALLS "")
-foreach(_codec IN LISTS _lain_video_codecs)
-	string(REPLACE "::" "/" _codec_path "${_codec}")
-	string(APPEND LAIN_VIDEO_CODEC_INCLUDES "#include <${_codec_path}/register.h>\n")
-	string(APPEND LAIN_VIDEO_CODEC_CALLS "\t\t${_codec}::registerCodec();\n")
-endforeach()
-
-configure_file(
-	"${CMAKE_CURRENT_SOURCE_DIR}/registervideocodecs.cpp.in"
-	"${CMAKE_CURRENT_BINARY_DIR}/registervideocodecs.cpp"
-	@ONLY
-)
-
-add_library(io-video-codecs STATIC "${CMAKE_CURRENT_BINARY_DIR}/registervideocodecs.cpp")
-add_library(lain::io::video::codecs ALIAS io-video-codecs)
-
-target_compile_features(io-video-codecs PUBLIC cxx_std_17)
-target_include_directories(io-video-codecs PUBLIC include)
-target_link_libraries(io-video-codecs
-	PUBLIC lain::io::video
-	PRIVATE ${_lain_video_codecs} lain::warnings
-)
+include(lainCodecAggregator)
+lain_add_codec_aggregator(video)
 
 if(LAIN_BUILD_TESTING)
 	add_subdirectory(test)

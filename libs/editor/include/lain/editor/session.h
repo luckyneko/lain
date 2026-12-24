@@ -25,16 +25,15 @@ namespace lain::editor
 	// directory can't be resolved, in which case the session simply isn't persisted.
 	std::filesystem::path sessionFile(std::string_view app);
 
-	// Read a session file as a document. A missing file is the normal first-run state and yields
-	// nothing without a word; an unreadable or invalid one is logged by the read and yields nothing.
-	std::optional<lain::data::Value> loadSessionDocument(const std::filesystem::path& file);
-
-	// Write a session document. Best-effort: a failure is logged, never surfaced to the user — losing
-	// convenience state must not interrupt what they were doing. An empty path writes nothing.
-	void saveSessionDocument(const std::filesystem::path& file, const lain::data::Value& document);
-
 	namespace detail
 	{
+		// Reads a session file as a document. A missing file is the normal first-run state and yields
+		// nothing without a word; an unreadable or invalid one is logged by the read and yields nothing.
+		std::optional<lain::data::Value> loadSessionDocument(const std::filesystem::path& file);
+
+		// Writes `document` to `file` as JSON. An empty path writes nothing, and a failed write is logged.
+		void saveSessionDocument(const std::filesystem::path& file, const lain::data::Value& document);
+
 		// Logs that `file` does not have the session's shape, and that the session starts clean.
 		void warnSessionShape(const std::filesystem::path& file);
 	} // namespace detail
@@ -44,7 +43,7 @@ namespace lain::editor
 	template <typename Session>
 	Session loadSession(const std::filesystem::path& file)
 	{
-		const std::optional<lain::data::Value> document = loadSessionDocument(file);
+		const std::optional<lain::data::Value> document = detail::loadSessionDocument(file);
 		if (!document)
 			return {};
 		std::optional<Session> session = lain::data::fromValue<Session>(*document);
@@ -56,10 +55,11 @@ namespace lain::editor
 		return std::move(*session);
 	}
 
-	// Write `session` to `file`, best-effort (see saveSessionDocument).
+	// Write `session` to `file`. Best-effort: a failure is logged, never surfaced to the user — losing
+	// convenience state must not interrupt what they were doing. An empty path writes nothing.
 	template <typename Session>
 	void saveSession(const std::filesystem::path& file, const Session& session)
 	{
-		saveSessionDocument(file, lain::data::toValue(session));
+		detail::saveSessionDocument(file, lain::data::toValue(session));
 	}
 } // namespace lain::editor

@@ -22210,12 +22210,12 @@ What the review covers, as of 2026-12-09:
 
 - **pImpls:** `app::Application::impl`, `app::Window::impl` and `gui::Context::impl`. *(Render's
   three, `Renderer`, `Display` and `RayTable`, went on 2026-12-09.)*
-- **Friend classes** (the class that grants ← the classes it lets in): `app::Window` ← `Application`
-  (its parent-factory); `string::Dictionary` ← `Pattern`; `gui::Texture` and `gui::FrameTexture` ←
-  `Context`; in `flow`, `NodeEvaluation` ← `Evaluation`, `Scheduler`; `Evaluation` ←
-  `NodeEvaluation`, `Scheduler`, `PublishedEvaluation`, `StaleClosure`, `NodeRecord`; `NodeRecord` ←
-  `Scheduler`, `PublishedEvaluation`; `Port` and `Param` ← `Node`; `Node` ← `Graph`; `RunControl` ←
-  `Scheduler`. *(Render's three went on 2026-12-09.)*
+- **Friend classes** (the class that grants ← the classes it lets in): `app::Window` ← `Application` (its
+  parent-factory); `string::Dictionary` ← `Pattern`; `gui::Texture` ← `Context`; in `flow`, `NodeEvaluation` ←
+  `Evaluation`, `Scheduler`; `Evaluation` ← `NodeEvaluation`, `Scheduler`, `PublishedEvaluation`,
+  `StaleClosure`, `NodeRecord`; `NodeRecord` ← `Scheduler`, `PublishedEvaluation`; `Port` and `Param` ←
+  `Node`; `Node` ← `Graph`; `RunControl` ← `Scheduler`. *(Render's three went on 2026-12-09, and
+  `gui::FrameTexture` ← `Context` on 2026-12-24.)*
 - **Hidden-friend operators** (`core::Uuid`, `Uri`, `Sha256Digest`, `flow`'s id types) grant no class
   access and are a spelling of a comparison, which CLAUDE.md lets stand either way; the review says
   whether they are in its scope.
@@ -22538,6 +22538,11 @@ it renames a field at call sites in four areas. Three follow it: `lain::camera`;
 app's view half after it; and the app's model half. Four changes run alone after those: the checked result (item 1),
 the rig plan's mirror structs and paths, the document-editor gui both menus share, and a rig relative to a reference
 camera.
+
+The first three were merged into `feature/M15` on 2026-12-24: `ce1ad73` (`StrictRead`), `200dcda` (render) and
+`6910c35` (gui, editor, flowview, cmake). Each is one commit, read in full by an independent reviewer before it was
+committed, with what that found in it. On the merged tree `ctest -j8` is **1763/1763** macOS Release with video,
+OpenCV and Ceres on, and `format-check` is clean. Not run: either app's window, MSVC, GCC, a Debug build, CI.
 
 ### Found and not fixed: `ApplicabilityPolicy::Refuse` refuses every registration
 
@@ -22907,32 +22912,56 @@ picture is.
 
 ### Owed: the rest of the pull request
 
-- **`gui::FrameTexture` adds a friend and a `detail::` type to a public header** (`frametexture.h`). The friend is
-  already listed for §Every pImpl and friend, reviewed; new is that a better path exists. `FrameTextureSource` holds
-  the provider and nothing else, so the handle can hold a `std::shared_ptr<const FrameTextureProvider>` that
-  `Context` makes and watches, reading the stand-in through `operator ImTextureRef`. The friend, the forward
-  declaration and `standInOf` go, and `detail::resolveStandIns`, public only for a headless test, moves to a private
-  header on `test-gui`'s include path. `frametexture.{h,cpp}`, `context.cpp` and one test.
+**Built 2026-12-24:** every item but the two under *Left*. `ctest -j4` **1761/1761** macOS Release with video,
+OpenCV and Ceres on (+3), fourteen of them skipped, and `format-check` clean. Twelve of the fourteen are the
+windowed cases (`LAIN_GUI_SMOKE=1`), one of them new, run by hand and passing. flowview's two added tests were
+seen to fail with `perform`'s Open or its Quit taken out, and with the modal carrying nothing out. A configure
+without tests and one with lain as a subproject were made and not built. Not run: gui-mode, MSVC, GCC, a Debug
+build, CI.
+
+- **`gui::FrameTexture` has no friend and its header no `detail::`.** It is made with its Context,
+  `FrameTexture(Context&, FrameTextureProvider)`, and holds a `std::shared_ptr<const FrameTextureProvider>`
+  whose address is its stand-in. The constructor registers through one public method, `Context::watch`, so
+  every handle that is not empty is watched. The repo owner chose it ("Take the Context") over a
+  constructor from the `shared_ptr`, which let a caller make a handle no Context resolved, whose stand-in
+  then reached ImGui's backend as a descriptor. `Context::frameTexture(provider)` stays and builds its
+  handle that way, so rigplan's three panes compile unchanged. `detail::standInOf` and
+  `detail::resolveStandIns` are in `libs/gui/src/standins.h`, which `test-gui` includes. The test
+  (`test_texture.cpp`, windowed) draws a handle of each making; with the registration taken out it dies in
+  the driver.
+- **flowview's New, Open and Quit go through one `request` and one `perform`**, as rigplan's do: `requestNew`,
+  `requestOpen`, `requestQuit`, `requestSwap` and `performSwap` are gone, the modal no longer knows a Quit
+  from the rest, and the window's close button asks `request` too. `PendingSwap`'s fields have defaults, so a
+  caller writes `{DocumentSwap::New}`. The tests (`test_panes.cpp`) carry out an Open, refused because its
+  file is no graph, and a Quit, each unguarded and answered with Discard, and a Quit answered with Cancel. The
+  Quit is seen to end the application by the status a headless `run()` returns. Not tested here: Save answered
+  in the question, which rests on `libs/editor`'s guard tests, and a New or an Open that succeeds, since both
+  write the user's own session file. *(Owed: the repo owner's eyeball of Quit, New and Open over unsaved work,
+  in flowview's window.)*
+- **`loadSessionDocument` and `saveSessionDocument` are in `lain::editor::detail`**, beside
+  `warnSessionShape`.
+- **The Vulkan stack's notices are `cmake/lainVulkanNotices.cmake`**, moved as they were. `--licenses`
+  prints the same bytes as before.
+- **One codec aggregator**: `lain_add_codec_aggregator(<medium>)` in `cmake/lainCodecAggregator.cmake`, with
+  one template for the four. The generated sources differ from the old ones in their header comment alone.
+  The video aggregator's test counted its codecs from a variable the inline code left in the directory's
+  scope, which a function does not, so it reads the global property. `plugins/camera`'s aggregator is the
+  same shape over backends, and is not on it.
+- **flowview is compiled once.** `flowview-tested` is defined in `apps/flowview/CMakeLists.txt` and the app
+  is `main.cpp` linked with it.
+- **`--device` is compared with `"cpu"` once**, in the option's own callback; its help text is unchanged.
+- **Comments:** those named here in `axisconvention.h`, `mesh.h`, `appcontext.h` and `obj.cpp`, and every
+  line under *The rest* of *Owed: comments that tell history*, next, but `versioned.h`'s, which is the
+  `StrictRead` lane's.
+
+**Left**, each because it edits rigplan's files too:
+
 - **The document-editor gui is written in both apps**: Open Recent, the unsaved-changes modal, and the "frame not
   drawn" error logged once on change. The Escape-is-Cancel and shortcut-behind-a-popup fixes were each made twice.
   `lain::editor` stays gui-free. Shape: two `lain::gui` functions that name no editor type, `RecentChoice
   recentMenu(label, recent)` and `SaveAnswer askToSave(open, question)`, or a small target over both libraries if
   `SaveAnswer` beside `editor::UnsavedAnswer` is one enum too many.
-- **flowview handles Quit outside its own `performSwap`**, which treats whatever is not New as an Open, so Quit is
-  special-cased in `requestQuit` and again in the modal. rigplan's `request` and `perform` pair is one switch over
-  all three. Defaults on `PendingSwap` would also end `{DocumentSwap::New, {}, false, std::nullopt}` at five sites.
-- **`lain::editor`'s session header shows its plumbing.** `loadSessionDocument` and `saveSessionDocument` are
-  public and only the two templates beside them call them: `detail`, with `warnSessionShape`.
-- **The Vulkan stack's notices want a module.** The top-level `CMakeLists.txt` gained about 60 lines, a regex
-  parser for SwiftShader's `MANIFEST.txt` among them, where every other dependency registers its notice in its own
-  `cmake/` file.
-- **Cleanups.** flowview's sources are listed and compiled twice, for the app and for `flowview-tested`, whose
-  comment says so: define the object library in `apps/flowview/CMakeLists.txt`, as rigplan does. `--device` is a
-  string compared with `"cpu"` in two places of `application.cpp`. `HeadlessImGui` and `Idle` are in both apps'
-  `test_panes.cpp`. The codec aggregator's CMake is the same 25 lines in image, data, video and mesh.
-  `math/axisconvention.h` cites `rigplan::kPlanFrame`, and `mesh.h`'s `Material` explains what a rig plan does with
-  it. `flowview/src/appcontext.h` says "Every New / Open goes through this" of what Quit goes through too, and
-  `obj.cpp` says "Three readings" and lists four.
+- **`HeadlessImGui` and `Idle` are in both apps' `test_panes.cpp`.**
 
 ### Owed: comments that tell history
 
@@ -22946,11 +22975,8 @@ A comment says what the code does. These tell how it came to, which this file an
 - *The apps:* milestone and slice tags in `rigplanapp.h`, `main.cpp`, `edits.h`, `inspector.cpp`, rigplan's
   `CMakeLists.txt` and most of its test headers; `timeline.cpp` ("CI, 2026-11-03"); `visibilityview.cpp` ("The
   dataviz skill's sequential blue"); rigplan's `CMakeLists.txt` naming types that are no longer public.
-- *The rest:* `gui/texture.h` ("There was an upload()..."), `gui/keys.h` (past bugs of both apps),
-  `app/application.h` ("Revisited when the second app arrived"), `app/src/application.cpp` (how the thread count
-  was chosen), `image/src/convert.cpp`, and "Moved from", "Hoisted from" and "Lifted from" in
-  `io/src/documentpath.cpp`, `image/src/procedural.cpp`, `documentpath.h`, `framepattern.h`,
-  `procedural.h` and `libs/editor/CMakeLists.txt`.
+- *The rest* (gui, app, image, io, editor, data) is done, 2026-12-24: the gui lane took out every one it listed
+  (*Owed: the rest of the pull request*), and item 2 took out `versioned.h`'s.
 
 ## Outstanding work — one index
 
@@ -23450,8 +23476,8 @@ and the same section says how the work is cut into lanes (*› Decided 2026-12-2
 - **`apps/rigplan`**: a `Document` that knows it changed, the catalogue out of the edits, one switch over the
   kinds, overlays into a `Draw`, a gizmo behind one call, one picture in a pane, a camera view that can be tested.
   *(› Owed: `apps/rigplan`.)*
-- **The rest of the pull request**: `gui::FrameTexture` without its friend, the document-editor gui in one place,
-  flowview's Quit, the session header, the Vulkan notices. *(› Owed: the rest of the pull request.)*
+- **The rest of the pull request**: the document-editor gui in one place, and the two test fixtures both apps
+  have a copy of. *(› Owed: the rest of the pull request.)*
 - **Comments that tell history**, across the tree. *(› Owed: comments that tell history.)*
 
 ### Known defects, each owed its own commit

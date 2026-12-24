@@ -1,6 +1,5 @@
 #include "menubar.h"
 
-#include "../appcontext.h"
 #include "../flowviewapp.h"
 #include "../graphio.h"	  // loadGraph / saveGraph
 #include "../groupedit.h" // the group-authoring gestures (Edit menu)
@@ -54,51 +53,43 @@ namespace flowview
 		saveSession(ctx.session);
 	}
 
-	// Ask for a document swap, guarding unsaved work. Both entry points funnel here so New and Open
-	// can't diverge: with nothing unsaved the guard hands the swap straight back, otherwise it holds
-	// it for the modal (drawConfirmModal opens it next time it runs).
-	void MenuBarPane::requestSwap(AppContext& ctx, PendingSwap swap)
+	bool MenuBarPane::request(AppContext& ctx, app::Application& app, PendingSwap swap)
 	{
-		if (std::optional<PendingSwap> now = ctx.guard.request(std::move(swap), ctx.dirty))
-			performSwap(ctx, *now);
-	}
-
-	void MenuBarPane::requestNew(AppContext& ctx)
-	{
-		requestSwap(ctx, {DocumentSwap::New, {}, false, std::nullopt});
-	}
-
-	void MenuBarPane::requestOpen(AppContext& ctx, const std::filesystem::path& path)
-	{
-		requestSwap(ctx, {DocumentSwap::Open, path, false, std::nullopt});
-	}
-
-	bool MenuBarPane::requestQuit(AppContext& ctx, app::Application& app)
-	{
-		if (!ctx.guard.request({DocumentSwap::Quit, {}, false, std::nullopt}, ctx.dirty))
+		const std::optional<PendingSwap> now = ctx.guard.request(std::move(swap), ctx.dirty);
+		if (!now)
 			return false;
-		app.exit();
+		perform(ctx, app, *now);
 		return true;
 	}
 
-	void MenuBarPane::returnToDocument(AppContext& ctx, std::size_t index)
+	void MenuBarPane::perform(AppContext& ctx, app::Application& app, const PendingSwap& swap)
+	{
+		switch (swap.kind)
+		{
+			case DocumentSwap::New:
+				newGraph(ctx);
+				return;
+			case DocumentSwap::Open:
+				open(ctx, swap);
+				return;
+			case DocumentSwap::Quit:
+				app.exit();
+				return;
+		}
+	}
+
+	void MenuBarPane::returnToDocument(AppContext& ctx, app::Application& app, std::size_t index)
 	{
 		if (index >= ctx.returnStack.size())
 			return;
 		// Guarded like any Open — the template may have unsaved edits, which is exactly the work a
 		// one-way trip would have thrown away. Everything from `index` on is consumed, so clicking an
 		// outer document crumb unwinds several templates at once.
-		requestSwap(ctx, {DocumentSwap::Open, ctx.returnStack[index], false, index});
+		request(ctx, app, {DocumentSwap::Open, ctx.returnStack[index], false, index});
 	}
 
-	void MenuBarPane::performSwap(AppContext& ctx, const PendingSwap& swap)
+	void MenuBarPane::open(AppContext& ctx, const PendingSwap& swap)
 	{
-		if (swap.kind == DocumentSwap::New)
-		{
-			newGraph(ctx);
-			return;
-		}
-
 		// The document being left, read before the open replaces currentPath: it is what Edit
 		// Template... comes back to.
 		const std::filesystem::path leaving = ctx.currentPath;
@@ -166,10 +157,8 @@ namespace flowview
 				const std::optional<PendingSwap> swap = ctx.guard.answer(answer, [&]
 																		 { return saveToCurrentPath(ctx, graph); });
 				gui::CloseCurrentPopup();
-				if (swap && swap->kind == DocumentSwap::Quit)
-					app.exit();
-				else if (swap)
-					performSwap(ctx, *swap); // last: an Open... prompts with a native dialog
+				if (swap)
+					perform(ctx, app, *swap); // last: an Open... prompts with a native dialog
 			};
 
 			if (gui::Button("Save"))
@@ -292,7 +281,7 @@ namespace flowview
 		return true;
 	}
 
-	void MenuBarPane::editTemplate(AppContext& ctx, const flow::LinkedGroupNode& linked)
+	void MenuBarPane::editTemplate(AppContext& ctx, app::Application& app, const flow::LinkedGroupNode& linked)
 	{
 		if (linked.source().empty())
 			return;
@@ -304,7 +293,7 @@ namespace flowview
 
 		// The same guarded destructive swap as Open — unsaved work is protected — but flagged to
 		// remember where we came from, so this is a round trip and not a one-way door.
-		requestSwap(ctx, {DocumentSwap::Open, target, true, std::nullopt});
+		request(ctx, app, {DocumentSwap::Open, target, true});
 	}
 
 	void MenuBarPane::reloadTemplates(AppContext& ctx, const flow::Graph& activeGraph)
@@ -399,7 +388,7 @@ namespace flowview
 		return openGraphPath(ctx, *path);
 	}
 
-	void MenuBarPane::drawOpenRecent(AppContext& ctx)
+	void MenuBarPane::drawOpenRecent(AppContext& ctx, app::Application& app)
 	{
 		const std::vector<std::filesystem::path>& recent = ctx.session.graphs.recent;
 		if (!gui::BeginMenu("Open Recent", !recent.empty())) // greyed out with no history
@@ -429,7 +418,7 @@ namespace flowview
 		}
 		else if (!chosen.empty())
 		{
-			requestOpen(ctx, chosen); // guarded like Open... — replacing the graph discards unsaved work
+			request(ctx, app, {DocumentSwap::Open, chosen}); // guarded like Open... — replacing the graph discards unsaved work
 		}
 	}
 
@@ -525,13 +514,13 @@ namespace flowview
 		{
 			const std::size_t index = *ctx.returnRequest;
 			ctx.returnRequest.reset();
-			returnToDocument(ctx, index);
+			returnToDocument(ctx, app, index);
 		}
 		if (ctx.editTemplateRequested)
 		{
 			ctx.editTemplateRequested = false;
 			if (const flow::LinkedGroupNode* linked = enclosingLinkedGroup(ctx.app->graph(), ctx.activePath))
-				editTemplate(ctx, *linked);
+				editTemplate(ctx, app, *linked);
 		}
 
 		if (gui::BeginMainMenuBar())
@@ -539,10 +528,10 @@ namespace flowview
 			if (gui::BeginMenu("File"))
 			{
 				if (gui::MenuItem("New", (m + "N").c_str()))
-					requestNew(ctx);
+					request(ctx, app, {DocumentSwap::New});
 				if (gui::MenuItem("Open...", (m + "O").c_str()))
-					requestOpen(ctx);
-				drawOpenRecent(ctx);
+					request(ctx, app, {DocumentSwap::Open});
+				drawOpenRecent(ctx, app);
 				if (gui::MenuItem("Save", (m + "S").c_str()))
 					saveToCurrentPath(ctx, graph);
 				if (gui::MenuItem("Save As...", (m + "Shift+S").c_str()))
@@ -555,7 +544,7 @@ namespace flowview
 					reloadTemplates(ctx, graph);
 				gui::Separator();
 				if (gui::MenuItem("Quit", (m + "Q").c_str()))
-					requestQuit(ctx, app);
+					request(ctx, app, {DocumentSwap::Quit});
 				gui::EndMenu();
 			}
 			if (gui::BeginMenu("Edit"))
@@ -678,9 +667,9 @@ namespace flowview
 		// ImGuiMod_Ctrl: ImGui remaps it to Cmd on macOS (ConfigMacOSXBehaviors), so an explicit
 		// ImGuiMod_Super would NOT match. Mods match exactly, so Ctrl+Shift+S and Ctrl+S don't collide.
 		if (gui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal))
-			requestNew(ctx);
+			request(ctx, app, {DocumentSwap::New});
 		if (gui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal))
-			requestOpen(ctx);
+			request(ctx, app, {DocumentSwap::Open});
 		// Undo / redo: Ctrl+Z and Ctrl+Shift+Z (mods match exactly, so the two don't collide).
 		if (gui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal))
 			undo(ctx);
@@ -697,7 +686,7 @@ namespace flowview
 		if (gui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal))
 			saveToCurrentPath(ctx, graph);
 		if (gui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Q, ImGuiInputFlags_RouteGlobal))
-			requestQuit(ctx, app);
+			request(ctx, app, {DocumentSwap::Quit});
 		// Run / Run Selection / Stop. Cmd+Period is the macOS convention for "stop what you are doing"; Ctrl+Period
 		// elsewhere, by the same Ctrl -> Cmd remap as every other chord here.
 		if (gui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Enter, ImGuiInputFlags_RouteGlobal))

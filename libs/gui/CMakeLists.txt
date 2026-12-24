@@ -15,6 +15,7 @@ add_library(gui STATIC
 	src/dialogs.cpp
 	src/dock.cpp
 	src/frametexture.cpp
+	src/standins.cpp
 	src/texture.cpp
 )
 add_library(lain::gui ALIAS gui)

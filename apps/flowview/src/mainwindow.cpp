@@ -329,7 +329,7 @@ namespace flowview
 	{
 		// With nothing unsaved this quits at once; otherwise the guard holds it for the modal, which
 		// quits on Save or Discard and keeps the window on Cancel.
-		return m_menuBar.requestQuit(m_ctx, window.app());
+		return m_menuBar.request(m_ctx, window.app(), {DocumentSwap::Quit});
 	}
 
 	void MainWindow::onShutdown(app::Window&)

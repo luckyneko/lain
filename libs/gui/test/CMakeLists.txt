@@ -10,6 +10,7 @@ add_executable(test-gui
 )
 
 target_compile_features(test-gui PRIVATE cxx_std_17)
+target_include_directories(test-gui PRIVATE ../src) # standins.h
 # The windowed gate reads an env var via std::getenv, which MSVC flags C4996 under /WX.
 target_compile_definitions(test-gui PRIVATE $<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
 target_link_libraries(test-gui PRIVATE lain::gui Vulkan::Loader lain::warnings Catch2::Catch2WithMain)

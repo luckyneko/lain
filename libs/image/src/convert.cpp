@@ -142,10 +142,9 @@ namespace lain::image
 		return PixelFormat::RGBA32F;
 	}
 
-	// The curve is undone in the source's own channels, not in the target's: widened to RGBA first, an
-	// 8192 x 8192 Gray32F bake (268 MB) became two RGBA32F copies of 1 GB each, and a room's bakes, run
-	// at once on the pool, peaked near 7 GB that the allocator then kept (WORK.md M15, *the 20 m room's
-	// footprint*). Each step is its own statement, so what it was made from is let go of before the
+	// The curve is undone in the source's own channels, not in the target's, which keeps what is held at
+	// once small: widened to RGBA first, an 8192 x 8192 Gray32F image (268 MB) would become two RGBA32F
+	// copies of 1 GB each. Each step is its own statement, so what it was made from is let go of before the
 	// next is made.
 	Image convert(const Image& src, PixelFormat dstFormat, ColorSpace dstSpace)
 	{

@@ -31,9 +31,7 @@ namespace lain::gui
 	// it replaces is released, which is the only safe way to change what is shown: archimedes'
 	// upload starts its transfer from UNDEFINED with no wait on earlier work, so writing into a
 	// texture the frames in flight may still be sampling is a write-after-read hazard, and nothing
-	// orders it after their reads. Releasing defers the old one past them instead. (There was an
-	// upload() that rewrote in place when the size matched; both its callers, flowview's sequence
-	// player and its preview cache, had the hazard, so it went rather than gaining a wait.)
+	// orders it after their reads. Releasing defers the old one past them instead.
 	//
 	// A Texture holds NO device or Context: allocation (which needs the device) is a
 	// Context::createTexture concern. Nor does it need its Context to die: nothing of ImGui's
