@@ -46,11 +46,10 @@ TEST_CASE("the plan the edit tests start from checks clean", "[rigplan][edits]")
 
 TEST_CASE("deleting a mount takes its cameras and lights with it, as one step", "[rigplan][edits]")
 {
-	rigplan::Document document = rigplan::newDocument();
-	document.plan = plan();
-	document.plan.reference = editorplan::cam1Id;
-	document.history.reset(rigplan::snapshot(document.plan));
-	const lain::data::Value before = rigplan::snapshot(document.plan);
+	rp::RigPlan held = plan();
+	held.reference = editorplan::cam1Id;
+	rigplan::Document document(held);
+	const lain::data::Value before = rp::rigPlanToValue(document.plan);
 
 	const rigplan::EditResult removed = rigplan::remove(document.plan, Selection::object(Selected::Mount, editorplan::poleId));
 	REQUIRE(removed.changed());
@@ -61,10 +60,9 @@ TEST_CASE("deleting a mount takes its cameras and lights with it, as one step", 
 	CHECK_FALSE(document.plan.reference.has_value()); // its reference camera went with it
 	CHECK(firstProblem(document.plan).empty());
 
-	document.markChanged();
-	rigplan::commit(document);
-	REQUIRE(rigplan::undo(document));
-	CHECK(rigplan::snapshot(document.plan) == before);
+	document.settle(false);
+	REQUIRE(document.undo());
+	CHECK(rp::rigPlanToValue(document.plan) == before);
 
 	// The bracket takes its light.
 	REQUIRE(rigplan::remove(document.plan, Selection::object(Selected::Mount, editorplan::bracketId)).changed());
@@ -75,14 +73,14 @@ TEST_CASE("deleting a mount takes its cameras and lights with it, as one step", 
 TEST_CASE("a specification is not deleted while anything names it", "[rigplan][edits]")
 {
 	rp::RigPlan p = plan();
-	const lain::data::Value before = rigplan::snapshot(p);
+	const lain::data::Value before = rp::rigPlanToValue(p);
 	const rigplan::EditResult lens = rigplan::remove(p, Selection::specificationOf(SpecificationKind::Lens, "4mm"));
 	CHECK_FALSE(lens.changed());
 	CHECK(lens.refusal.find("hd-4mm") != std::string::npos);
 	const rigplan::EditResult spec = rigplan::remove(p, Selection::specificationOf(SpecificationKind::Camera, "hd-4mm"));
 	CHECK_FALSE(spec.changed());
 	CHECK(spec.refusal.find("cam1") != std::string::npos);
-	CHECK(rigplan::snapshot(p) == before);
+	CHECK(rp::rigPlanToValue(p) == before);
 
 	// With nothing naming them, each goes.
 	REQUIRE(rigplan::remove(p, Selection::object(Selected::Mount, editorplan::poleId)).changed());
@@ -221,12 +219,12 @@ TEST_CASE("keying a mover where its path already puts it moves no frame", "[rigp
 TEST_CASE("keying a frame that has a key changes nothing, and only a mover is keyed", "[rigplan][edits][keys]")
 {
 	rp::RigPlan p = plan();
-	const lain::data::Value before = rigplan::snapshot(p);
+	const lain::data::Value before = rp::rigPlanToValue(p);
 
 	const rigplan::EditResult same = rigplan::setKey(p, Selection::object(Selected::Board, editorplan::boardId), 10);
 	CHECK_FALSE(same.changed());
 	CHECK(same.refusal.empty());
-	CHECK(rigplan::snapshot(p) == before);
+	CHECK(rp::rigPlanToValue(p) == before);
 
 	// A static prop has no path to key; a camera is not a mover.
 	const rigplan::EditResult prop = rigplan::setKey(p, Selection::object(Selected::Prop, editorplan::propId), 2);
@@ -247,7 +245,7 @@ TEST_CASE("keying a frame that has a key changes nothing, and only a mover is ke
 TEST_CASE("a refused rename changes nothing", "[rigplan][edits]")
 {
 	rp::RigPlan p = plan();
-	const lain::data::Value before = rigplan::snapshot(p);
+	const lain::data::Value before = rp::rigPlanToValue(p);
 	const Selection cam1 = Selection::object(Selected::Camera, editorplan::cam1Id);
 
 	const rigplan::EditResult taken = rigplan::rename(p, cam1, "CAM2"); // another camera's, ignoring case
@@ -258,7 +256,7 @@ TEST_CASE("a refused rename changes nothing", "[rigplan][edits]")
 	CHECK_FALSE(folder.refusal.empty());
 	CHECK_FALSE(rigplan::rename(p, cam1, "").changed());
 	CHECK_FALSE(rigplan::rename(p, Selection::specificationOf(SpecificationKind::Light, "flood"), "").changed());
-	CHECK(rigplan::snapshot(p) == before);
+	CHECK(rp::rigPlanToValue(p) == before);
 
 	// Its own name is nothing to do, and no refusal.
 	const rigplan::EditResult same = rigplan::rename(p, cam1, "cam1");
@@ -289,9 +287,9 @@ TEST_CASE("a specification renamed is renamed everywhere it is named", "[rigplan
 
 	// Onto another of its kind's name is refused.
 	REQUIRE(rigplan::duplicate(p, Selection::specificationOf(SpecificationKind::Lens, "fisheye")).changed());
-	const lain::data::Value before = rigplan::snapshot(p);
+	const lain::data::Value before = rp::rigPlanToValue(p);
 	CHECK_FALSE(rigplan::rename(p, Selection::specificationOf(SpecificationKind::Lens, "fisheye 2"), "fisheye").changed());
-	CHECK(rigplan::snapshot(p) == before);
+	CHECK(rp::rigPlanToValue(p) == before);
 }
 
 TEST_CASE("the reference is a camera of the plan, or none", "[rigplan][edits]")

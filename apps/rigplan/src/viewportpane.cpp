@@ -131,9 +131,8 @@ namespace rigplan
 					const float rotateSnap[3] = {kRotateSnapDegrees, kRotateSnapDegrees, kRotateSnapDegrees};
 					const float* snap = io.KeyCtrl ? (m_mode == GizmoMode::Translate ? translateSnap : rotateSnap) : nullptr;
 					if (gui::gizmo::Manipulate(matrices.view.data(), matrices.projection.data(), op, m_local ? gui::gizmo::LOCAL : gui::gizmo::WORLD,
-											   matrix.data(), nullptr, snap) &&
-						apply(plan, layout, ctx.selection, ctx.frame, m_mode, doubles(matrix)))
-						ctx.changed();
+											   matrix.data(), nullptr, snap))
+						apply(plan, layout, ctx.selection, ctx.frame, m_mode, doubles(matrix));
 				}
 			}
 			// A drag takes over from playback, as a scrub does: a mover dragged while the frame ran on would

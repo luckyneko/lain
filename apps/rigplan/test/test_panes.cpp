@@ -25,6 +25,7 @@
 #include <lain/editor/guard.h>
 #include <lain/gui/gui.h>
 #include <lain/gui/keys.h>
+#include <lain/image/procedural.h>
 #include <lain/io/data/codecs.h>
 #include <lain/io/data/save.h>
 #include <lain/rigplan/serialize/rigplan.h>
@@ -33,10 +34,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <imgui_internal.h> // GImGui->ErrorCountCurrentFrame: the errors ImGui recovered from this frame
 
+#include <cmath>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -105,11 +110,13 @@ TEST_CASE("every pane draws every kind of selection, and leaves ImGui nothing to
 	Idle idle;
 	lain::app::Application app(idle, {"test-rigplan-app", {0, 0, 0}});
 	rigplan::AppContext ctx;
-	ctx.document.plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
 	// A prop that moves, so a prop's key table is drawn too; and a camera on no mount, a problem check()
 	// reports with an owner, so the Issues pane draws a row that selects.
-	ctx.document.plan.props.front().path = rp::Path{{rp::PathKey{0, {1.0, 1.0, 0.0}, {}}, rp::PathKey{5, {1.5, 1.0, 0.0}, {}}}};
-	ctx.document.plan.cameras.back().mount = editorplan::id("a999");
+	rp::RigPlan plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
+	plan.props.front().path = rp::Path{{rp::PathKey{0, {1.0, 1.0, 0.0}, {}}, rp::PathKey{5, {1.5, 1.0, 0.0}, {}}}};
+	plan.cameras.back().mount = editorplan::id("a999");
+	ctx.document = rigplan::Document(plan);
+	REQUIRE_FALSE(ctx.document.problems().empty());
 
 	rigplan::MenuBarPane menuBar;
 	rigplan::OutlinerPane outliner;
@@ -128,7 +135,7 @@ TEST_CASE("every pane draws every kind of selection, and leaves ImGui nothing to
 		statusBar.draw(ctx);
 		menuBar.drawModals(ctx, app);
 	};
-	const lain::data::Value before = rigplan::snapshot(ctx.document.plan);
+	const lain::data::Value before = rp::rigPlanToValue(ctx.document.plan);
 	for (const Selection& selection : everySelection())
 	{
 		INFO("selection kind " << int(selection.kind) << " " << selection.name);
@@ -139,12 +146,264 @@ TEST_CASE("every pane draws every kind of selection, and leaves ImGui nothing to
 		CHECK(ctx.selection == selection);	// drawing selects nothing
 	}
 	// Drawing changes nothing either: only an edit does.
-	CHECK(rigplan::snapshot(ctx.document.plan) == before);
-	CHECK_FALSE(ctx.document.dirty);
+	CHECK(rp::rigPlanToValue(ctx.document.plan) == before);
+	ctx.document.settle(false);
+	CHECK_FALSE(ctx.document.dirty());
 
 	// With every Begin answering false, as ImGui's own check of the Begin/End pairing makes it.
 	ImGui::GetIO().ConfigDebugBeginReturnValueOnce = true;
 	CHECK(imgui.frame(everyPane) == 0);
+}
+
+// The Inspector drawn on the editor's plan and worked as a person works it, by the keyboard and the mouse
+// through ImGui itself, each frame ended as the window ends it: so what changes the plan is the Inspector's
+// own code, and nothing says so to the document.
+struct InspectorDriver
+{
+	HeadlessImGui imgui;
+	rigplan::AppContext ctx;
+	rigplan::InspectorPane inspector;
+
+	InspectorDriver() { ctx.document = rigplan::Document(editorplan::plan(lain::core::Uri{"/assets/chair.obj"})); }
+
+	void select(const Selection& selection)
+	{
+		ctx.selection = selection;
+		frames(2); // the window and its fields known
+	}
+
+	void frames(int count = 1)
+	{
+		for (int i = 0; i < count; ++i)
+		{
+			REQUIRE(imgui.frame([&]
+								{
+									ImGui::SetNextWindowPos({0.0f, 0.0f});
+									ImGui::SetNextWindowSize({500.0f, 780.0f});
+									inspector.draw(ctx); }) == 0);
+			ctx.settle(ImGui::IsAnyItemActive());
+		}
+	}
+
+	// The id of the item under `labels`, each but the last an id pushed round the next, in `window`.
+	static ImGuiID idOf(std::initializer_list<const char*> labels, const char* window = "Inspector")
+	{
+		const ImGuiWindow* in = ImGui::FindWindowByName(window);
+		REQUIRE(in);
+		ImGuiID id = in->ID;
+		for (const char* label : labels)
+			id = ImGui::GetIDWithSeed(label, nullptr, id);
+		return id;
+	}
+
+	void press(ImGuiID id)
+	{
+		ImGui::ActivateItemByID(id);
+		frames(3); // pressed, acted on, and let go of
+	}
+
+	void key(ImGuiKey key)
+	{
+		ImGui::GetIO().AddKeyEvent(key, true);
+		frames();
+		ImGui::GetIO().AddKeyEvent(key, false);
+		frames(2);
+	}
+
+	// Types over what the field `id` holds, as a Ctrl-click on it or a Tab to it lets a person do, and leaves
+	// it with Enter.
+	void type(ImGuiID id, const char* text)
+	{
+		GImGui->NavNextActivateId = id;
+		GImGui->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+		frames(2);
+		REQUIRE(ImGui::GetActiveID() == id);
+		ImGui::GetIO().AddInputCharactersUTF8(text);
+		frames(2);
+		key(ImGuiKey_Enter);
+		REQUIRE(ImGui::GetActiveID() == 0);
+	}
+
+	// Drags the field `id` by `points` to the right, over ten frames.
+	void drag(ImGuiID id, float points)
+	{
+		ImGuiIO& io = ImGui::GetIO();
+		ImVec2 at{60.0f, 0.0f};
+		while (GImGui->HoveredId != id)
+		{
+			at.y += 4.0f;
+			REQUIRE(at.y < 780.0f);
+			io.AddMousePosEvent(at.x, at.y);
+			frames();
+		}
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		frames();
+		for (int i = 1; i <= 10; ++i)
+		{
+			io.AddMousePosEvent(at.x + points * float(i) / 10.0f, at.y);
+			frames();
+		}
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		frames(2);
+	}
+};
+
+TEST_CASE("an edit in the Inspector reaches the document, and is one step of history", "[rigplan][panes]")
+{
+	InspectorDriver driver;
+	rigplan::Document& document = driver.ctx.document;
+	rp::RigPlan& plan = document.plan;
+	// A second camera specification, for the combo to pick, and a shininess with room under it.
+	rp::RigPlan held = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
+	held.specifications.cameras.push_back({"other", "hd", "4mm"});
+	held.boxes.front().material.shininess = 20.0;
+	document = rigplan::Document(held);
+	const lain::data::Value before = rp::rigPlanToValue(plan);
+	const Selection box = Selection::object(Selected::Box, editorplan::boxId);
+
+	SECTION("a number typed")
+	{
+		driver.select(box);
+		driver.type(driver.idOf({"Yaw"}), "45");
+		CHECK(plan.boxes.front().yawDegrees == 45.0);
+	}
+	SECTION("a number typed past its bounds, which is the bound")
+	{
+		driver.select(box);
+		driver.type(driver.idOf({"Shininess"}), "1e9");
+		CHECK(plan.boxes.front().material.shininess == 10000.0);
+	}
+	SECTION("and past the lower")
+	{
+		driver.select(box);
+		driver.type(driver.idOf({"Shininess"}), "-5");
+		CHECK(plan.boxes.front().material.shininess == 0.0);
+	}
+	SECTION("a number dragged")
+	{
+		driver.select(box);
+		const double from = plan.boxes.front().yawDegrees;
+		driver.drag(driver.idOf({"Yaw"}), -50.0f);
+		CHECK(plan.boxes.front().yawDegrees < from - 1.0);
+	}
+	SECTION("a combo's pick")
+	{
+		driver.select(Selection::object(Selected::Camera, editorplan::cam1Id));
+		driver.press(driver.idOf({"Specification"}));
+		driver.press(driver.idOf({"other"}, "##Combo_00"));
+		CHECK(plan.cameras.front().camera == "other");
+	}
+	SECTION("a rename")
+	{
+		driver.select(box);
+		driver.type(driver.idOf({"Name"}), "chest");
+		CHECK(plan.boxes.front().name == "chest");
+	}
+	SECTION("a file")
+	{
+		driver.select(Selection::object(Selected::Prop, editorplan::propId));
+		driver.type(driver.idOf({"Mesh", "##uri"}), "/assets/table.obj");
+		CHECK(plan.props.front().mesh == lain::core::Uri{"/assets/table.obj"});
+	}
+	SECTION("a tick")
+	{
+		driver.select(Selection::object(Selected::Prop, editorplan::propId));
+		driver.press(driver.idOf({"A mesh clip"}));
+		CHECK(plan.props.front().clip);
+	}
+	SECTION("a button")
+	{
+		driver.select(Selection::object(Selected::Board, editorplan::boardId));
+		driver.press(driver.idOf({"Add key"}));
+		CHECK(plan.boards.front().path.keys.size() == 3);
+		CHECK(driver.ctx.selection == Selection::keyOf(editorplan::boardId, 2));
+	}
+
+	CHECK(document.dirty());
+	REQUIRE(document.undo());
+	CHECK(rp::rigPlanToValue(plan) == before);
+	CHECK_FALSE(document.canUndo());
+}
+
+// Every double in `value`, in the order it holds them.
+static void doublesOf(const lain::data::Value& value, std::vector<double>& out)
+{
+	if (value.type() == lain::data::Value::Type::Double)
+		out.push_back(*value.asDouble());
+	else if (const auto* array = value.asArray())
+	{
+		for (const lain::data::Value& item : *array)
+			doublesOf(item, out);
+	}
+	else if (const auto* object = value.asObject())
+	{
+		for (const auto& [name, member] : *object)
+			doublesOf(member, out);
+	}
+}
+
+static std::vector<double> doublesOf(const rp::RigPlan& plan)
+{
+	std::vector<double> out;
+	doublesOf(rp::rigPlanToValue(plan), out);
+	return out;
+}
+
+TEST_CASE("no field of the Inspector takes a number that is not finite", "[rigplan][panes]")
+{
+	// Every field of every editor, by tabbing from each to the next and typing over it: a drag field is
+	// typed into where Tab reaches it. "3" is the control, a number each of them takes.
+	for (const char* text : {"3", "nan", "inf", "-inf", "1e999"})
+	{
+		INFO("typing " << text);
+		std::size_t changed = 0;
+		for (const Selection& selection : everySelection())
+		{
+			INFO("selection kind " << int(selection.kind) << " " << selection.name);
+			InspectorDriver driver;
+			rp::RigPlan held = driver.ctx.document.plan;
+			held.scales.locked = false; // so the installation scale is a field too
+			held.planes.front().material.surface = lain::image::ProceduralTexture{3, 1.0};
+			held.props.front().path = rp::Path{{rp::PathKey{0, {1.0, 1.0, 0.0}, {}}, rp::PathKey{5, {1.5, 1.0, 0.0}, {}}}};
+			driver.ctx.document = rigplan::Document(held);
+			const std::vector<double> before = doublesOf(held);
+			driver.select(selection);
+			for (int tab = 0; tab < 40; ++tab)
+			{
+				driver.key(ImGuiKey_Tab);
+				ImGui::GetIO().AddInputCharactersUTF8(text);
+				driver.frames(2);
+			}
+			const std::vector<double> after = doublesOf(driver.ctx.document.plan);
+			REQUIRE(after.size() == before.size());
+			for (std::size_t i = 0; i < after.size(); ++i)
+			{
+				CHECK(std::isfinite(after[i]));
+				changed += after[i] != before[i];
+			}
+		}
+		// The control says it is the fields that were typed into. Of the others a length would show nothing as a
+		// number that is not finite, having none, but would come out another length.
+		if (std::string(text) == "3")
+			CHECK(changed > 60);
+		else
+			CHECK(changed == 0);
+	}
+
+	// Typed, and then dragged to the left, where infinity less infinity would be no number at all.
+	InspectorDriver driver;
+	const double& yaw = driver.ctx.document.plan.boxes.front().yawDegrees;
+	const double from = yaw;
+	driver.select(Selection::object(Selected::Box, editorplan::boxId));
+	driver.type(driver.idOf({"Yaw"}), "inf");
+	CHECK(yaw == from);
+	driver.drag(driver.idOf({"Yaw"}), -50.0f);
+	CHECK(std::isfinite(yaw));
+	CHECK(yaw < from);
+	// One the plan holds already, from elsewhere, is no worse for it.
+	driver.ctx.document.plan.boxes.front().yawDegrees = std::numeric_limits<double>::infinity();
+	driver.drag(driver.idOf({"Yaw"}), -50.0f);
+	CHECK(yaw == std::numeric_limits<double>::infinity());
 }
 
 TEST_CASE("the Timeline draws a timeline of one frame, keys past it and a plan with nothing moving", "[rigplan][panes]")
@@ -156,7 +415,7 @@ TEST_CASE("the Timeline draws a timeline of one frame, keys past it and a plan w
 	{ timeline.draw(ctx); };
 
 	// One frame, so the board's key at 10 and the prop's at 5 are both past it, in the strip.
-	ctx.document.plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
+	ctx.document = rigplan::Document(editorplan::plan(lain::core::Uri{"/assets/chair.obj"}));
 	ctx.document.plan.props.front().path = rp::Path{{rp::PathKey{0, {1.0, 1.0, 0.0}, {}}, rp::PathKey{5, {1.5, 1.0, 0.0}, {}}}};
 	ctx.document.plan.timeline.frames = 1;
 	for (const Selection& selection : everySelection())
@@ -201,7 +460,7 @@ TEST_CASE("K keys the selected mover at the frame shown, and Space plays the tim
 	};
 
 	// The board, at frame 3 of 12: K makes its key there, selected, and the frame stays.
-	ctx.document.plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
+	ctx.document = rigplan::Document(editorplan::plan(lain::core::Uri{"/assets/chair.obj"}));
 	ctx.selection = Selection::object(Selected::Board, editorplan::boardId);
 	ctx.frame = 3;
 	press(ImGuiKey_K);
@@ -209,8 +468,8 @@ TEST_CASE("K keys the selected mover at the frame shown, and Space plays the tim
 	REQUIRE(path.keys.size() == 3);
 	CHECK(path.keys[1].frame == 3);
 	CHECK(ctx.selection == Selection::keyOf(editorplan::boardId, 1));
-	CHECK(ctx.document.dirty);
-	ctx.followFrame();
+	ctx.settle(false);
+	CHECK(ctx.document.dirty());
 	CHECK(ctx.frame == 3);
 	// Again, on the key it made: that frame is keyed already, so nothing changes.
 	press(ImGuiKey_K);
@@ -248,7 +507,7 @@ TEST_CASE("the Timeline's clock runs while its pane is not drawn", "[rigplan][pa
 	ImGui::GetIO().ConfigDebugBeginReturnValueOnce = true;
 	ImGui::GetIO().DeltaTime = 0.26f;
 	rigplan::AppContext ctx;
-	ctx.document.plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
+	ctx.document = rigplan::Document(editorplan::plan(lain::core::Uri{"/assets/chair.obj"}));
 	ctx.playback.play();
 	rigplan::TimelinePane timeline;
 	CHECK(imgui.frame([&]
@@ -284,15 +543,16 @@ TEST_CASE("the unsaved-changes question draws, and a held request waits for it",
 	rigplan::MenuBarPane menuBar;
 
 	// With nothing unsaved a New is carried out at once.
-	ctx.document.plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
+	ctx.document = rigplan::Document(editorplan::plan(lain::core::Uri{"/assets/chair.obj"}));
 	ctx.selection = Selection::object(Selected::Box, editorplan::boxId);
 	CHECK(menuBar.request(ctx, app, {rigplan::DocumentRequest::Kind::New, {}}));
 	CHECK(ctx.document.plan.boxes.empty());
 	CHECK(ctx.selection == Selection::nothing());
 
 	// With unsaved work it is held, and the question opens on the next frame.
-	ctx.document.plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
-	ctx.document.dirty = true;
+	ctx.document = rigplan::Document(editorplan::plan(lain::core::Uri{"/assets/chair.obj"}));
+	ctx.document.plan.seed += 1;
+	ctx.settle(false);
 	CHECK_FALSE(menuBar.request(ctx, app, {rigplan::DocumentRequest::Kind::New, {}}));
 	CHECK(ctx.document.plan.boxes.size() == 1);
 	REQUIRE(ctx.guard.pending());
@@ -319,13 +579,13 @@ TEST_CASE("a plan that will not open keeps the open one, and says why", "[rigpla
 	rigplan::MenuBarPane menuBar;
 	const fs::path folder = lain::testing::scratchDir() / "panes-open";
 	fs::create_directories(folder);
-	ctx.document.plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
-	REQUIRE(rigplan::saveDocument(ctx.document, folder / "plan.json").empty());
+	ctx.document = rigplan::Document(editorplan::plan(lain::core::Uri{"/assets/chair.obj"}));
+	REQUIRE(ctx.document.save(folder / "plan.json").empty());
 
 	// A recent file that has gone leaves the list; the open plan stays, its reasons said.
 	ctx.session.plans.recent = {folder / "gone.json", folder / "plan.json"};
 	CHECK_FALSE(menuBar.openPath(ctx, folder / "gone.json"));
-	CHECK(ctx.document.path == folder / "plan.json");
+	CHECK(ctx.document.path() == folder / "plan.json");
 	CHECK(ctx.session.plans.recent == std::vector<fs::path>{folder / "plan.json"});
 	REQUIRE(ctx.openProblems.size() == 1);
 	CHECK(ctx.messageIsError);
@@ -402,7 +662,7 @@ TEST_CASE("Copy In from Catalogue opens a picker on a catalogue, and copies what
 	};
 
 	// It opens on the first specification of the first kind the catalogue has: a camera specification.
-	const lain::data::Value before = rigplan::snapshot(ctx.document.plan);
+	const lain::data::Value before = rp::rigPlanToValue(ctx.document.plan);
 	REQUIRE(specifications.beginCopyIn(ctx, file));
 	REQUIRE(ctx.copyingIn);
 	CHECK(ctx.copyingIn->kind == rigplan::SpecificationKind::Camera);
@@ -423,7 +683,7 @@ TEST_CASE("Copy In from Catalogue opens a picker on a catalogue, and copies what
 		CHECK(imgui.frame(modals) == 0);
 		CHECK(open);
 	}
-	CHECK(rigplan::snapshot(ctx.document.plan) == before); // drawing it copies nothing
+	CHECK(rp::rigPlanToValue(ctx.document.plan) == before); // drawing it copies nothing
 
 	// Copied: the camera specification arrives numbered, its 1080p sensor with it and numbered too, its lens
 	// the plan's already. Selected, said, and the picker closed.
@@ -436,22 +696,22 @@ TEST_CASE("Copy In from Catalogue opens a picker on a catalogue, and copies what
 	CHECK(ctx.selection == Selection::specificationOf(rigplan::SpecificationKind::Camera, "hd-4mm 2"));
 	CHECK(ctx.message == "Copied in camera specification 'hd-4mm 2' and sensor 'hd 2' from catalogue.json");
 	CHECK_FALSE(ctx.messageIsError);
-	CHECK(ctx.document.dirty);
+	ctx.settle(false);
+	CHECK(ctx.document.dirty());
 	CHECK(imgui.frame(modals) == 0);
 	CHECK_FALSE(open);
 
 	// One step of history.
-	rigplan::commit(ctx.document);
-	REQUIRE(rigplan::undo(ctx.document));
-	CHECK(rigplan::snapshot(ctx.document.plan) == before);
-	CHECK_FALSE(rigplan::undo(ctx.document));
+	REQUIRE(ctx.document.undo());
+	CHECK(rp::rigPlanToValue(ctx.document.plan) == before);
+	CHECK_FALSE(ctx.document.undo());
 
 	// A question opened over the picker (the unsaved-changes one, asked by a shortcut) closes it, and it is
 	// let go of rather than left waiting.
 	REQUIRE(specifications.beginCopyIn(ctx, file));
 	CHECK(imgui.frame(modals) == 0);
 	REQUIRE(open);
-	ctx.document.dirty = true;
+	REQUIRE(ctx.document.dirty()); // an undo is a change too
 	REQUIRE_FALSE(menuBar.request(ctx, app, {rigplan::DocumentRequest::Kind::New, {}}));
 	CHECK(imgui.frame(modals) == 0);
 	CHECK_FALSE(open);
@@ -465,7 +725,7 @@ TEST_CASE("Copy In from Catalogue opens a picker on a catalogue, and copies what
 	ctx.copyingIn->kind = rigplan::SpecificationKind::Lens;
 	ctx.copyingIn->name = "4mm";
 	specifications.copyPicked(ctx);
-	CHECK(rigplan::snapshot(ctx.document.plan) == before);
+	CHECK(rp::rigPlanToValue(ctx.document.plan) == before);
 	CHECK(ctx.selection == Selection::specificationOf(rigplan::SpecificationKind::Lens, "4mm"));
 	CHECK_FALSE(ctx.messageIsError);
 }
@@ -480,7 +740,7 @@ TEST_CASE("Copy In from a file that is not a catalogue opens no picker, and says
 
 	// A rig plan is a document, of another kind.
 	const fs::path plan = folder / "plan.json";
-	REQUIRE(rigplan::saveDocument(ctx.document, plan).empty());
+	REQUIRE(ctx.document.save(plan).empty());
 	CHECK_FALSE(specifications.beginCopyIn(ctx, plan));
 	CHECK_FALSE(ctx.copyingIn);
 	CHECK(ctx.messageIsError);
@@ -660,13 +920,13 @@ TEST_CASE("Escape is Cancel in each of the menu bar's questions", "[rigplan][pan
 	};
 
 	// The picker: closed, copying nothing.
-	const lain::data::Value before = rigplan::snapshot(ctx.document.plan);
+	const lain::data::Value before = rp::rigPlanToValue(ctx.document.plan);
 	REQUIRE(specifications.beginCopyIn(ctx, file));
 	REQUIRE(isOpen("Copy In from Catalogue"));
 	escape();
 	CHECK_FALSE(ctx.copyingIn);
 	CHECK_FALSE(isOpen("Copy In from Catalogue"));
-	CHECK(rigplan::snapshot(ctx.document.plan) == before);
+	CHECK(rp::rigPlanToValue(ctx.document.plan) == before);
 
 	// The clash question: closed, saving nothing.
 	const std::string original = bytesOf(file);
@@ -679,13 +939,14 @@ TEST_CASE("Escape is Cancel in each of the menu bar's questions", "[rigplan][pan
 	CHECK(bytesOf(file) == original);
 
 	// The unsaved-changes question: closed, the request dropped and the plan kept.
-	ctx.document.dirty = true;
+	ctx.document.plan.seed += 1;
+	ctx.settle(false);
 	REQUIRE_FALSE(menuBar.request(ctx, app, {rigplan::DocumentRequest::Kind::New, {}}));
 	REQUIRE(isOpen("Unsaved changes"));
 	escape();
 	CHECK_FALSE(ctx.guard.pending());
 	CHECK_FALSE(isOpen("Unsaved changes"));
-	CHECK(ctx.document.dirty);
+	CHECK(ctx.document.dirty());
 }
 
 TEST_CASE("a key or a shortcut edits nothing behind an open question", "[rigplan][panes][catalogue]")
@@ -702,7 +963,7 @@ TEST_CASE("a key or a shortcut edits nothing behind an open question", "[rigplan
 	fs::create_directories(folder);
 	const fs::path file = folder / "catalogue.json";
 	writeCatalogue(file);
-	ctx.document.plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
+	ctx.document = rigplan::Document(editorplan::plan(lain::core::Uri{"/assets/chair.obj"}));
 	const auto draw = [&]
 	{
 		bool resetLayout = false;
@@ -730,7 +991,7 @@ TEST_CASE("a key or a shortcut edits nothing behind an open question", "[rigplan
 	REQUIRE(specifications.beginCopyIn(ctx, file));
 	CHECK(imgui.frame(draw) == 0);
 	REQUIRE(ctx.copyingIn);
-	const lain::data::Value before = rigplan::snapshot(ctx.document.plan);
+	const lain::data::Value before = rp::rigPlanToValue(ctx.document.plan);
 	for (ImGuiKey key : {ImGuiKey_Delete, ImGuiKey_Backspace, ImGuiKey_K, ImGuiKey_Space})
 	{
 		INFO("key " << int(key));
@@ -741,7 +1002,7 @@ TEST_CASE("a key or a shortcut edits nothing behind an open question", "[rigplan
 		INFO("ctrl key " << int(key));
 		press(key, true);
 	}
-	CHECK(rigplan::snapshot(ctx.document.plan) == before);
+	CHECK(rp::rigPlanToValue(ctx.document.plan) == before);
 	CHECK(ctx.selection == Selection::object(Selected::Box, editorplan::boxId));
 	CHECK_FALSE(ctx.playback.playing());
 	CHECK(ctx.copyingIn); // the picker is still open: none of them answered it

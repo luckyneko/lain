@@ -1,5 +1,6 @@
-// The current frame (M15 slice 9a, CONTEXT.md "Current frame"): which capture frame the editor shows,
-// and what selecting, scrubbing, an edit and an undo do to it.
+// The current frame (CONTEXT.md, "Current frame"): which capture frame the editor shows, and what
+// selecting, scrubbing, an edit and an undo do to it. And the end of a frame of the window
+// (AppContext::settle), which brings the selection, the document and the plan's assets up to date in turn.
 
 #include "appcontext.h"
 #include "editorplan.h"
@@ -9,6 +10,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
+#include <cstdint>
+
 using rigplan::AppContext;
 using rigplan::Selected;
 using rigplan::Selection;
@@ -16,7 +20,7 @@ using rigplan::Selection;
 // The editor's plan opened in `ctx`. An AppContext is not copied: the asset jobs it holds cannot be.
 static void openPlan(AppContext& ctx)
 {
-	ctx.document.plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
+	ctx.document = rigplan::Document(editorplan::plan(lain::core::Uri{"/assets/chair.obj"}));
 }
 
 TEST_CASE("while a key is selected the frame shown is the key's", "[rigplan][frame]")
@@ -97,4 +101,53 @@ TEST_CASE("a timeline shortened under the editor brings the frame back within it
 	ctx.document.plan.timeline.frames = 0; // a timeline check() refuses still has a frame to show
 	ctx.followFrame();
 	CHECK(ctx.frame == 0);
+}
+
+TEST_CASE("the end of a frame lets go of what an edit removed, records it, and brings the assets to it", "[rigplan][frame]")
+{
+	AppContext ctx;
+	openPlan(ctx);
+	ctx.settle(false);
+	CHECK_FALSE(ctx.document.dirty());
+	CHECK(ctx.assets.planRevision() == ctx.document.revision());
+	const std::size_t posted = ctx.assets.posted();
+
+	SECTION("an edit that removes what is selected")
+	{
+		ctx.selection = Selection::keyOf(editorplan::boardId, 1);
+		ctx.followFrame();
+		REQUIRE(ctx.frame == 10);
+		ctx.document.plan.boards.clear();
+		ctx.document.plan.timeline.frames = 5;
+		ctx.settle(false);
+		CHECK(ctx.selection == Selection::nothing());
+		CHECK(ctx.frame == 4);
+		CHECK(ctx.document.dirty());
+		CHECK(ctx.document.canUndo());
+		CHECK(ctx.assets.planRevision() == ctx.document.revision()); // this frame's edit, not the last one's
+	}
+	SECTION("a drag, whose step and whose asset jobs both wait for its end")
+	{
+		for (int i = 1; i <= 3; ++i)
+		{
+			ctx.document.plan.boards.front().pixelsPerSquare += 1; // a drawing of its own at each
+			ctx.settle(true);
+			CHECK(ctx.document.dirty());
+			CHECK(ctx.assets.planRevision() == ctx.document.revision());
+			CHECK(ctx.assets.posted() == posted);
+		}
+		ctx.settle(false);
+		CHECK(ctx.assets.posted() == posted + 1); // the board as the drag left it, and no size it passed
+		REQUIRE(ctx.document.undo());
+		CHECK_FALSE(ctx.document.canUndo());
+	}
+	SECTION("a plan opened over this one, as many edits old, is drawn by assets of its own")
+	{
+		const std::uint64_t before = ctx.assets.planRevision();
+		openPlan(ctx);
+		ctx.settle(false);
+		CHECK_FALSE(ctx.document.dirty());
+		CHECK(ctx.assets.planRevision() == ctx.document.revision());
+		CHECK(ctx.assets.planRevision() != before); // what every pane that draws the plan builds again by
+	}
 }

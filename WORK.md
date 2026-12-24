@@ -22531,6 +22531,7 @@ built.
 5. **Poses are maps by identity** ("Maps by identity"; *Owed: `libs/rigplan`*, its first item).
 6. **One `Problem` and one `Diagnostic` in `lain::rigplan`** ("One Problem, one Diagnostic"; the same subsection).
 7. **`Document` detects that the plan changed** ("Document detects it"; *Owed: `apps/rigplan`*, its first item).
+   Built the same day.
 
 The owed work is cut along files, so that no two sessions edit one. Three lanes wait on nothing: `libs/render`; the
 gui, editor, flowview and cmake items; and `data::StrictRead` (item 2, built 2026-12-24), which lands first because
@@ -22848,17 +22849,60 @@ picture is.
 
 ### Owed: `apps/rigplan`
 
-- **"The plan changed" is worked out three ways.** Every writer has to call `ctx.changed()`, which sets flags;
-  `PlanAssets::update` serialises the whole plan every frame and compares it; `UndoStack::push` compares it again.
-  A writer that forgot `changed()` would redraw, not be dirty and have no undo step. None does today. `Document` is
-  a struct of public `dirty`, `pendingSnapshot` and `history` with free functions round it, so `menubar.cpp` knows
-  `history.canUndo() || pendingSnapshot`. Shape: a `Document` class with `plan` edited in place, `settle(bool
-  gesture)` once a frame, `revision()`, `dirty()`, `canUndo()`, `canRedo()`, `undo()`, `redo()` and `save(path)`.
-  `markChanged`, `AppContext::changed`, `pendingSnapshot`, `commit`, `PlanAssets`' snapshot and the Inspector's
-  `changed |=` plumbing go, `rp::check(plan)` (run three times a frame, by the outliner, the Issues pane and the
-  status bar) can be kept by revision, and the end-of-frame order in `mainwindow.cpp` becomes testable. `dirty`
-  would lag an edit to the end of its frame. **Decided 2026-12-24:** this shape. No reader was found that would
-  show the lag: the title is set after the end-of-frame step, and the guard asks on a later frame.
+- **`Document` detects that the plan changed: built 2026-12-24**, in the shape decided that day. Every writer had to
+  call `ctx.changed()`, and one that forgot would have redrawn, not been dirty and had no undo step.
+  - **`Document` is a class** (`document.h`): `plan` is public and edited in place, and `settle(bool gesture)`, once a
+    frame, compares it with the plan it last saw. `revision()`, `problems()`, `dirty()`, `canUndo()` and `canRedo()`
+    are as of the last settle. `path()`, `undo()`, `redo()` and `save(path)` are its members. `markChanged`,
+    `AppContext::changed`, `pendingSnapshot`, `commit`, `saveDocument` and `PlanAssets`' snapshot are gone, and so is
+    every `changed |=` in the Inspector and in `fields.cpp`: a field returns nothing.
+  - **What it costs:** the plan is still serialised and compared whole every frame, once and in one place, and
+    `UndoStack::push` compares it again on a change. A settle that finds nothing changed took 17 us on the tests'
+    plan, 0.37 ms with 1,000 path keys and 3.7 ms with 10,000 (macOS Release, by hand, on a busy machine).
+  - **Any plan equals itself.** `Value`'s `==` makes a NaN another value from itself, so a plan holding one would be a
+    change and a step of history every frame, until no older step was left. `document.cpp`'s `same` is that `==` but
+    for two NaNs, which it calls equal.
+  - **No field of the plan takes a number that is not finite.** ImGui reads a typed `nan`, `inf` or `1e999` as the
+    number it names, in every double field, a bounded one included, and a document can hold none of them.
+    `fields.cpp`'s `keepFinite` puts the value before it back. It is under every double field, through `drag`, and
+    under the colours; the key table's cells, which were ImGui's own, are fields now. A bounded field is held to its
+    bounds after that and not by ImGui, which would make a typed `inf` the bound. ImGui takes a number in as each
+    character is typed, so `1e999` typed by hand leaves the `1e99` it was before the last 9: finite, and one undo away
+    from the old value.
+  - **A revision is unique across documents**, not counted from one in each. New and Open replace the `Document`, and
+    three panes build from `PlanAssets::planRevision()`, now the document's own number, so a plan opened over another
+    at the same count would have been drawn as the plan before it. A `Document` moves and does not copy, since a copy
+    edited apart from its original would share its number.
+  - **`undo`, `redo` and `save` look at the plan first**, so an edit made earlier in the same frame is not lost. For
+    `redo` that is new: it used to restore over an edit not yet recorded. Now the edit is recorded, and there is
+    nothing left to redo.
+  - **`rigplan::check` runs once a change**, where three panes each ran it every frame.
+  - **The end of a frame is `AppContext::settle(gesture)`**: the selection and the frame shown, then the document,
+    then the assets. No device is needed to test it. **That `MainWindow::onRender` calls it, after the modals and
+    before the three view panes' `update`, has no test:** `mainwindow.cpp` needs a window and a device, and compiles
+    only into the executable.
+  - Tests, each through production code: `test_document.cpp` (a writer that says nothing; a gesture; an undo, a redo
+    or a save in the frame of an edit; a revision moving exactly when the plan does, with `check` run no oftener; a
+    plan holding a NaN; revisions across documents), the end of a frame in `test_frame.cpp`, and in `test_panes.cpp`
+    the Inspector worked by keyboard and mouse through ImGui: a number typed, typed past each bound and dragged, a
+    combo, a rename, a file, a tick and a button, each one step to undo, and every field of every editor typed into
+    with `nan`, `inf`, `-inf` and `1e999`. `test_assetjobs.cpp`'s case about the plan's revision went, its subject
+    being the document's now. Twenty-nine sabotages, each built and each caught.
+  - **Verified** on the Mac, Release, with video, OpenCV and Ceres on: `ctest -j4` **1771/1771** (+8), 14 of them
+    skipped, and `format-check` clean. **Not run:** the editor's window, MSVC, GCC, a Debug build, CI. *(Owed: the
+    repo owner's eyeball of an edit and its undo, a drag as one undo, the title's unsaved mark, and New over unsaved
+    work.)*
+- **A name being typed is lost without a question on New.** Found by the review of the change above, and older than
+  it. A name or a file is committed when its field is left (`name` in `inspector.cpp`, `file` in `fields.cpp`), so
+  while it is typed it is ImGui's alone: the plan has not changed, the document is not dirty, and Cmd+N replaces it
+  unasked. Cmd+O, Cmd+Q and the close button take the same path, and Cmd+S saves without the name. A number is safe,
+  being written as it is typed. **Next**, as a change of its own with a test.
+- **Tab from one field to the next makes one undo step of both edits**, found by the same review and as old.
+  `IsAnyItemActive()` is what says a gesture is under way, and it is never false between the two. Recorded, and
+  nothing is decided.
+- **A length field takes a number no `Length` holds.** `length` in `fields.cpp` hands what was typed to
+  `Length::from`, whose precondition is a number in range: `1e99` asserts in Debug and saturates in Release. Read in
+  the code, not run. The document's reader refuses such a number, and the field should.
 - **Saving out to a catalogue is not an edit of the plan.** `copyIn`, `arrivals`, `merge`, `readCatalogue` and
   `saveCatalogue` want `catalogue.{h,cpp}`, about 230 lines out of `edits.cpp`, with one `OnClash` where
   `ClashAnswer` maps onto a private one value for value.
@@ -22900,8 +22944,8 @@ picture is.
 - **Cleanups.** `test_orbit.cpp`, `test_picking.cpp` and `test_gizmo.cpp` hand-write `fx x / z + cx`, the first
   calling it "lain's own pinhole projection", where `test_overlays.cpp` calls `camera::project`. `floats()` and
   `doubles()` in `viewportpane.cpp` and a loop in `gizmo.cpp` convert between `Mat4d` and `Mat4f` by hand.
-  `frustumOutline`'s corners are worked out again in `overlays.cpp`. `pickProp` (`menubar.cpp`) and Add key
-  (`inspector.cpp`) write `ctx.apply` out. `setReference` returns a selection none of its three callers takes.
+  `frustumOutline`'s corners are worked out again in `overlays.cpp`. *(`pickProp` and Add key call `ctx.apply` as of
+  2026-12-24, with the `Document`.)* `setReference` returns a selection none of its three callers takes.
   `save` and `saveAs` share a tail. `orbit.cpp`'s `focalLength` repeats `CameraModel::pinhole`'s formula. `cutaway`
   recomputes the mask the pane has just made. `sensor()` and `monoHd()` in `examples.cpp` build one specification.
   `Example::summary` and `VisibilitySchedule::Progress::facesDrawn` are written and never read. `RigplanApp`
@@ -23473,9 +23517,9 @@ and the same section says how the work is cut into lanes (*› Decided 2026-12-2
   `libs/rigplan`.)*
 - **`libs/render`**: a capture's depth range stated once, and three cleanups that reach into `libs/rigplan` and
   `lain::camera`. The rest was built on 2026-12-24. *(› Owed: `libs/render`.)*
-- **`apps/rigplan`**: a `Document` that knows it changed, the catalogue out of the edits, one switch over the
-  kinds, overlays into a `Draw`, a gizmo behind one call, one picture in a pane, a camera view that can be tested.
-  *(› Owed: `apps/rigplan`.)*
+- **`apps/rigplan`**: the catalogue out of the edits, one switch over the kinds, overlays into a `Draw`, a gizmo
+  behind one call, one picture in a pane, a camera view that can be tested; and first, a name being typed that New
+  loses without a question. A `Document` that knows it changed is built (2026-12-24). *(› Owed: `apps/rigplan`.)*
 - **The rest of the pull request**: the document-editor gui in one place, and the two test fixtures both apps
   have a copy of. *(› Owed: the rest of the pull request.)*
 - **Comments that tell history**, across the tree. *(› Owed: comments that tell history.)*

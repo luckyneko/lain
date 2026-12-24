@@ -155,15 +155,14 @@ TEST_CASE("a camera specification without its sensor or lens beside it is refuse
 TEST_CASE("copying a specification in is one step of history", "[rigplan][catalogue]")
 {
 	rigplan::Document document = rigplan::newDocument();
-	const lain::data::Value before = rigplan::snapshot(document.plan);
+	const lain::data::Value before = rp::rigPlanToValue(document.plan);
 	REQUIRE(rigplan::copyIn(document.plan, catalogue(), SpecificationKind::Camera, "uhd-8mm").changed());
-	document.markChanged();
-	rigplan::commit(document);
+	document.settle(false);
 
-	REQUIRE(rigplan::undo(document));
-	CHECK(rigplan::snapshot(document.plan) == before);
-	CHECK_FALSE(rigplan::undo(document));
-	REQUIRE(rigplan::redo(document));
+	REQUIRE(document.undo());
+	CHECK(rp::rigPlanToValue(document.plan) == before);
+	CHECK_FALSE(document.undo());
+	REQUIRE(document.redo());
 	CHECK(rp::findCamera(document.plan.specifications, "uhd-8mm"));
 }
 
