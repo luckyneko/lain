@@ -18,7 +18,7 @@ namespace lain::editor
 		return dir / "session.json";
 	}
 
-	std::optional<data::Value> loadSessionDocument(const std::filesystem::path& file)
+	std::optional<data::Value> detail::loadSessionDocument(const std::filesystem::path& file)
 	{
 		// Checked, not attempted: no session file is the normal first-run state, and io::data::load
 		// logs a failed read — an error line on every fresh install would be noise, not a diagnostic.
@@ -29,7 +29,7 @@ namespace lain::editor
 		return io::data::load(core::Uri::fromPath(file));
 	}
 
-	void saveSessionDocument(const std::filesystem::path& file, const data::Value& document)
+	void detail::saveSessionDocument(const std::filesystem::path& file, const data::Value& document)
 	{
 		if (file.empty())
 			return;

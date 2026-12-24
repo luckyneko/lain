@@ -85,7 +85,7 @@ namespace lain::io::mesh::obj
 	// (position, normal, texture coordinate) a corner names. Its faces are grouped into one part per
 	// material, in the order the materials are listed.
 	//
-	// Three readings of what an OBJ leaves open, each a choice rather than an error:
+	// Four readings of what an OBJ leaves open, each a choice rather than an error:
 	//   * normals are all or none: if any corner lacks one the mesh has none, and a renderer derives
 	//     each face's own, since a mesh with half its normals would shade inconsistently;
 	//   * a corner with no texture coordinate gets (0, 0) when others have them, since untextured parts

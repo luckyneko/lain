@@ -3,8 +3,13 @@
 # cli-mode dump performs. Vulkan::Loader resolves archimedes' vk* symbols for the
 # executable. gui-mode (default) opens a window with the inspector; cli-mode (--headless)
 # needs no window and dumps the graph.
-add_executable(flowview
-	src/main.cpp
+
+# Every source of flowview's but main.cpp, compiled ONCE into an object library that the app and its two
+# test executables (test/) link, as rigplan-tested is, so the tests run the one flowview the app is and
+# the two cannot drift. An OBJECT library, so every object is linked whether or not something names it.
+# Its link libraries are what these sources need, PUBLIC so each consumer inherits them. Driver-free
+# unless a window is opened: the panes draw with ImGui, which a headless ImGui frame runs in the tests.
+add_library(flowview-tested OBJECT
 	src/flowviewapp.cpp
 	src/mainwindow.cpp
 	src/appcontext.cpp
@@ -40,16 +45,22 @@ add_executable(flowview
 	src/canvasstyle.cpp
 	src/dump.cpp
 )
-
-target_compile_features(flowview PRIVATE cxx_std_17)
-target_link_libraries(flowview
-	PRIVATE lain::app lain::core lain::gui lain::flow-example lain::io lain::io::sequence lain::media::serialize lain::io::image lain::io::image::codecs lain::io::video::codecs
-			lain::flow::serialize lain::io::data::codecs # graph <-> data::Value <-> json
-			lain::camera::flow lain::camera::backends # camera node kinds, and the backends that run them
-			lain::camera::serialize # camera models as files: --imported model.json, and a model output
-			lain::editor # undo, recents, the session file, the unsaved-changes guard
-			lain::string lain::log archimedes Vulkan::Loader lain::warnings
+target_compile_features(flowview-tested PUBLIC cxx_std_17)
+target_include_directories(flowview-tested PUBLIC src)
+target_link_libraries(flowview-tested
+	PUBLIC lain::app lain::core lain::data lain::gui lain::flow lain::flow-example lain::image
+		   lain::io lain::io::sequence lain::media::serialize lain::io::image lain::io::image::codecs lain::io::video::codecs
+		   lain::flow::serialize lain::io::data::codecs # graph <-> data::Value <-> json
+		   lain::camera::flow lain::camera::backends # camera node kinds, and the backends that run them
+		   lain::camera::serialize # camera models as files: --imported model.json, and a model output
+		   lain::editor # undo, recents, the session file, the unsaved-changes guard
+		   lain::string lain::log archimedes Vulkan::Loader
+	PRIVATE lain::warnings
 )
+
+add_executable(flowview src/main.cpp)
+target_compile_features(flowview PRIVATE cxx_std_17)
+target_link_libraries(flowview PRIVATE flowview-tested lain::warnings)
 
 # Stage the vendored MoltenVK ICD next to the binary (macOS; no-op elsewhere) so
 # acm::useStagedVulkanRuntime() finds it and acm::Instance creation succeeds without a
@@ -79,7 +90,6 @@ if(WIN32)
 		COMMENT "Staging the Vulkan loader beside flowview")
 endif()
 
-# Driver-free unit tests for the app's testable internals (the undo history).
 # flowview-examples writes the example documents in examples/, and with --data the data sets they
 # read. It is BUILT with everything, so every platform keeps compiling it, but only RUN through
 # `examples` (documents) or `examples-data` (documents and data), which mirror `format`: commit what

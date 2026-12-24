@@ -4,8 +4,8 @@
 
 #include <system_error>
 
-// Moved from flow::serialize's documentpaths.cpp, expression for expression: the graph documents'
-// committed examples are byte-compared with what the builder writes, so a change here would show.
+// The committed example documents are byte-compared with what their builders write, so a change to what
+// these return shows there.
 namespace lain::io
 {
 	// A lexically normal path without a trailing separator. lexically_normal keeps the separator a

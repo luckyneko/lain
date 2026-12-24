@@ -125,10 +125,10 @@ namespace lain::app
 
 		ApplicationDelegate& delegate;
 		AppInfo info;
-		int verbosity{0};				 // -v/--verbose count, filled in by initialise()'s parse
-		int threads{-1};				 // --threads, filled in by initialise()'s parse; -1 = hardware_concurrency() - 1
-		std::string deviceChoice{"gpu"}; // --device, filled in by initialise()'s parse: "gpu" or "cpu"
-		int exitCode{0};				 // what run() returns; a delegate sets it when its own work fails
+		int verbosity{0};	   // -v/--verbose count, filled in by initialise()'s parse
+		int threads{-1};	   // --threads, filled in by initialise()'s parse; -1 = hardware_concurrency() - 1
+		bool cpuDevice{false}; // --device cpu, filled in by initialise()'s parse
+		int exitCode{0};	   // what run() returns; a delegate sets it when its own work fails
 
 		// How far the lifecycle got. `Initialised` is reached ONLY by an initialise() that
 		// returned nullopt, so an early exit (--version, a bad command line) leaves it at
@@ -188,28 +188,25 @@ namespace lain::app
 	}
 
 	// What the CPU device may run its shaders on: every logical core, beside the pool's own workers
-	// (--threads). Half was chosen first (M15 slice 3d), on the reasoning that a capture keeps the device
-	// and the pool busy at once. Measured, it does not: on the CPU device a capture frame takes about
-	// 260 ms to render and the pool's recording and encoding hide behind it, so the pool sits idle while
-	// the device is the bottleneck. On 14 logical cores (10 performance), 7 device threads took 8.0 s and
-	// 14 took 6.3 s (WORK.md M15, *Sub-slice 5e built*), and a 4-core CI runner had been giving the
-	// device 2. What the two then share at once (a gui baking on the pool while the CPU device draws)
-	// is oversubscribed, which costs time and never a result, and only on a machine with no GPU.
+	// (--threads). Drawing on the CPU device is a capture's bottleneck: the pool's recording and encoding
+	// hide behind it, so cores held back for the pool would sit idle. When both are busy at once (a gui
+	// baking on the pool while the CPU device draws) the machine is oversubscribed, which costs time and
+	// never a result, and only where there is no GPU.
 	static acm::RuntimeConfig runtimeConfig()
 	{
 		return acm::RuntimeConfig{std::max(1u, std::thread::hardware_concurrency())};
 	}
 
-	static acm::DevicePreferences devicePreferences(const std::string& device)
+	static acm::DevicePreferences devicePreferences(bool cpuDevice)
 	{
-		return device == "cpu" ? acm::DevicePreferences::Cpu() : acm::DevicePreferences::Default();
+		return cpuDevice ? acm::DevicePreferences::Cpu() : acm::DevicePreferences::Default();
 	}
 
 	// The options that can draw to `surface`, ranked by --device first.
 	static std::vector<acm::SurfaceOption> rankedSurfaceOptions(const acm::Instance& instance, const acm::Surface& surface,
-																const std::string& device)
+																bool cpuDevice)
 	{
-		return instance.surfaceOptions(std::vector<acm::Surface>{surface}, acm::SurfacePreferences::Default(), devicePreferences(device));
+		return instance.surfaceOptions(std::vector<acm::Surface>{surface}, acm::SurfacePreferences::Default(), devicePreferences(cpuDevice));
 	}
 
 	Window& Application::createWindow(const WindowSpec& spec, WindowDelegate& delegate)
@@ -226,7 +223,7 @@ namespace lain::app
 
 		// The same ranked options acm used to pick the device also carry the swapchain's
 		// format / present mode / capabilities; front() is the best per SurfacePreferences.
-		const std::vector<acm::SurfaceOption> options = rankedSurfaceOptions(s.instance, window->surface(), s.deviceChoice);
+		const std::vector<acm::SurfaceOption> options = rankedSurfaceOptions(s.instance, window->surface(), s.cpuDevice);
 		if (options.empty() || !window->createSwapChain(s.device, options.front()))
 			lain::log::error("swapchain creation failed for '{}'", spec.title);
 
@@ -287,9 +284,11 @@ namespace lain::app
 			// Which device draws (ADR-0028), over archimedes' rankings: the best hardware device, falling
 			// back to the CPU device where there is none, or the CPU device on purpose, so a capture
 			// rendered in CI can be reproduced on the same kind of device anywhere.
-			cliApp.add_option("--device", s.deviceChoice, "the device to draw on, before any subcommand (gpu: the best hardware device, else the CPU device; cpu: the CPU device)")
+			const auto chooseDevice = [&s](const std::string& device)
+			{ s.cpuDevice = device == "cpu"; };
+			cliApp.add_option_function<std::string>("--device", chooseDevice, "the device to draw on, before any subcommand (gpu: the best hardware device, else the CPU device; cpu: the CPU device)")
 				->check(cli::IsMember({"gpu", "cpu"}))
-				->capture_default_str();
+				->default_str("gpu");
 			if (!s.delegate.onInit(*this, cliApp))
 				return EXIT_FAILURE;
 		}
@@ -536,7 +535,7 @@ namespace lain::app
 		acm::DeviceOption option;
 		if (present.valid())
 		{
-			const std::vector<acm::SurfaceOption> options = rankedSurfaceOptions(s.instance, present, s.deviceChoice);
+			const std::vector<acm::SurfaceOption> options = rankedSurfaceOptions(s.instance, present, s.cpuDevice);
 			if (options.empty())
 			{
 				lain::log::error("no GPU / queue can present to the window surface");
@@ -546,7 +545,7 @@ namespace lain::app
 		}
 		else
 		{
-			const std::vector<acm::DeviceOption> options = s.instance.graphicsOptions(devicePreferences(s.deviceChoice));
+			const std::vector<acm::DeviceOption> options = s.instance.graphicsOptions(devicePreferences(s.cpuDevice));
 			if (options.empty())
 			{
 				lain::log::error("no graphics-capable GPU / queue found");
@@ -555,7 +554,7 @@ namespace lain::app
 			option = options.front();
 		}
 		// The CPU ranking still lists hardware after the CPU device, so --device cpu must be checked.
-		if (s.deviceChoice == "cpu" && s.instance.devices()[option.deviceIndex].type != acm::PhysicalDeviceType::Cpu)
+		if (s.cpuDevice && s.instance.devices()[option.deviceIndex].type != acm::PhysicalDeviceType::Cpu)
 		{
 			lain::log::error("--device cpu: there is no CPU device (no CPU driver is staged in this executable's vulkan/ folder)");
 			return s.device;

@@ -1,5 +1,7 @@
 #include "lain/gui/context.h"
 
+#include "standins.h"
+
 #include <lain/app/application.h>
 #include <lain/app/window.h>
 #include <lain/image/convert.h> // normalise any image to RGBA8 (the bridge's sampled format)
@@ -25,14 +27,6 @@
 
 namespace lain::gui
 {
-	namespace detail
-	{
-		struct FrameTextureSource
-		{
-			FrameTextureProvider provider;
-		};
-	} // namespace detail
-
 	struct Context::impl
 	{
 		ImGuiContext* ctx{nullptr};
@@ -49,9 +43,9 @@ namespace lain::gui
 		acm::DescriptorSetLayout textureLayout;
 
 		// --- Frame-resolved textures (FrameTexture) ---
-		// Every one made, by its stand-in. Watched, not owned: a handle that has died expires here,
+		// Every one's provider, by its stand-in. Watched, not owned: a handle that has died expires here,
 		// and is dropped at the next render.
-		std::unordered_map<ImTextureID, std::weak_ptr<detail::FrameTextureSource>> frameSources;
+		std::unordered_map<ImTextureID, std::weak_ptr<const FrameTextureProvider>> frameProviders;
 		// A descriptor for each texture a provider answered lately, keyed by the texture's backend
 		// object, and holding the texture: while the entry is here, that address cannot come to name
 		// another texture, which a stale descriptor would then draw.
@@ -172,10 +166,14 @@ namespace lain::gui
 
 	FrameTexture Context::frameTexture(FrameTextureProvider provider)
 	{
-		auto source = std::make_shared<detail::FrameTextureSource>(detail::FrameTextureSource{std::move(provider)});
-		// A dead handle's source may have stood at this address: this one replaces its entry.
-		m->frameSources[detail::standInOf(source.get())] = source;
-		return FrameTexture(std::move(source));
+		return FrameTexture(*this, std::move(provider));
+	}
+
+	std::shared_ptr<const FrameTextureProvider> Context::watch(FrameTextureProvider provider)
+	{
+		auto held = std::make_shared<const FrameTextureProvider>(std::move(provider));
+		m->frameProviders[detail::standInOf(held.get())] = held;
+		return held;
 	}
 
 	std::optional<ImTextureID> Context::impl::descriptorFor(const acm::Texture& texture)
@@ -207,23 +205,23 @@ namespace lain::gui
 		detail::resolveStandIns(data,
 								[&](ImTextureID id) -> std::optional<ImTextureID>
 								{
-									const auto source = frameSources.find(id);
-									if (source == frameSources.end())
+									const auto watched = frameProviders.find(id);
+									if (watched == frameProviders.end())
 										return std::nullopt; // not a stand-in: a gui::Texture, say
 									if (const auto known = answered.find(id); known != answered.end())
 										return known->second;
 									ImTextureID drawn = transparentId;
-									if (const std::shared_ptr<detail::FrameTextureSource> live = source->second.lock())
+									if (const std::shared_ptr<const FrameTextureProvider> provider = watched->second.lock())
 									{
-										if (const std::optional<ImTextureID> descriptor = descriptorFor(live->provider(frame)))
+										if (const std::optional<ImTextureID> descriptor = descriptorFor((*provider)(frame)))
 											drawn = *descriptor;
 									}
 									answered.emplace(id, drawn);
 									return drawn;
 								});
 
-		for (auto it = frameSources.begin(); it != frameSources.end();)
-			it = it->second.expired() ? frameSources.erase(it) : std::next(it);
+		for (auto it = frameProviders.begin(); it != frameProviders.end();)
+			it = it->second.expired() ? frameProviders.erase(it) : std::next(it);
 		// A descriptor not drawn in either frame in flight is dropped. archimedes defers destroying it,
 		// and the texture it holds, until every submission already made is done, so a frame that drew
 		// it and is still running keeps both.

@@ -10,8 +10,7 @@ namespace lain::io
 	// The key a numbered run of files names its frame number by: "shot.<frame:04>.png" (lain::string's
 	// pattern grammar). ONE spelling for every reader and writer of such a run — a render sweep writes
 	// it, an image sequence and a mesh clip read it — since two spellings would mean what one writes
-	// cannot be read back, and the disagreement would be silent. Hoisted from io::image when a mesh clip
-	// became its second reader.
+	// cannot be read back, and the disagreement would be silent.
 	//
 	// ":04" is the padding CONVENTION, not part of the key: a width is a writing decision and no filter
 	// at all on the way in, so "shot.7.png" and "shot.0007.png" both match.

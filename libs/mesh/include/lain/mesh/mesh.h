@@ -15,7 +15,7 @@
 namespace lain::mesh
 {
 	// A surface's material as a mesh file states it (an OBJ's MTL): what the file says, unjudged.
-	// A rig plan maps it onto its own closed set of materials (CONTEXT.md, "Material").
+	// Whoever draws the mesh decides what to make of it.
 	struct Material
 	{
 		std::string name;

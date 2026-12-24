@@ -275,6 +275,35 @@ TEST_CASE("a frame-resolved texture draws the texture of the frame being recorde
 	}
 }
 
+TEST_CASE("a frame-resolved texture made with its context is resolved as one the context made", "[gui][gpu]")
+{
+	if (!std::getenv("LAIN_GUI_SMOKE"))
+		SKIP("set LAIN_GUI_SMOKE=1 to run the windowed cases (needs a display + driver)");
+
+	// A stand-in nothing resolved would reach ImGui's backend as a descriptor it is not. So the id each
+	// draw command carried once it was recorded is compared too: both handles show one texture, for which
+	// the Context has one descriptor.
+	std::optional<Drawn> constructed;
+	std::optional<Drawn> made;
+	runProbe([&](app::Window& window, gui::Context& ctx)
+			 {
+		const acm::Texture magenta = solidTexture(window.app().device(), 64, 255, 0, 255);
+		const auto provider = [&](std::uint32_t) { return magenta; };
+		const gui::FrameTexture own(ctx, provider);
+		const gui::FrameTexture contexts = ctx.frameTexture(provider);
+		Offscreen offscreen;
+		if (!offscreen.make(window))
+			return;
+		constructed = drawOne(window, ctx, offscreen, own, 0);
+		made = drawOne(window, ctx, offscreen, contexts, 0); });
+
+	REQUIRE(constructed.has_value());
+	REQUIRE(made.has_value());
+	CHECK(constructed->centre == 0xFF00FFu);
+	CHECK(made->centre == 0xFF00FFu);
+	CHECK(constructed->texture == made->texture);
+}
+
 TEST_CASE("a frame-resolved texture replaced after the UI is built draws the replacement", "[gui][gpu]")
 {
 	if (!std::getenv("LAIN_GUI_SMOKE"))

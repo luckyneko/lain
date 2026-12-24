@@ -9,9 +9,9 @@
 #include <cmath>
 #include <cstdint>
 
-// Moved from lain/camera/testing/texturedscene.h, where M9's synthetic scene still samples it per ray:
-// every expression is the one it was, so that scene draws the same footage byte for byte. The scramble
-// was SplitMix64's one-step mix written out, and is core::splitMix64(x, 1), bit for bit.
+// Every expression is fixed, to the bit: the camera tests' synthetic scene
+// (lain/camera/testing/texturedscene.h) samples this per ray, and its footage is the same byte for byte
+// only while these are.
 namespace lain::image
 {
 	// A value in [0, 1) for lattice point (i, j): the point's coordinates scrambled, then the seed with

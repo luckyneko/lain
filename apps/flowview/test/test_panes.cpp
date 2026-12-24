@@ -26,13 +26,19 @@
 #include <lain/gui/gui.h>
 #include <lain/gui/keys.h>
 #include <lain/gui/nodes.h>
+#include <lain/io/data/codecs.h> // registerDataCodecs: an Open reads json
+#include <lain/testing/scratch.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <imgui_internal.h> // GImGui->ErrorCountCurrentFrame: the errors ImGui recovered from this frame
 
 #include <cstdint>
+#include <cstdlib> // EXIT_SUCCESS
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
+#include <string>
 
 using namespace lain;
 
@@ -72,10 +78,20 @@ struct HeadlessImGui
 	}
 };
 
-// An Application for the menu bar's Quit to end, never run.
+// What the menu bar's Application runs: no window and no work, whose status is Worked, and then
+// `stopping`. An exit asked for in there replaces that status, so what run() returns tells whether one was.
 struct Idle : app::ApplicationDelegate
 {
+	static constexpr int Worked = 7;
+	std::function<void()> stopping;
+
 	bool onStart(app::Application&) override { return true; }
+	int onProcess(app::Application&) override { return Worked; }
+	void onStop(app::Application&) override
+	{
+		if (stopping)
+			stopping();
+	}
 };
 
 // flowview's window without its device: the canvas, the menu bar and its question, drawn in the order
@@ -155,6 +171,32 @@ struct Editor
 		return open;
 	}
 
+	// Answers the unsaved-changes question with the button `label`: pressed in the next frame that draws
+	// it, and a frame more to close.
+	void answer(const char* label)
+	{
+		CHECK(frame() == 0);
+		ImGuiWindow* question = ImGui::FindWindowByName("Unsaved changes");
+		REQUIRE(question != nullptr);
+		ImGui::ActivateItemByID(question->GetID(label));
+		CHECK(frame() == 0);
+		CHECK(frame() == 0);
+	}
+
+	// Whether `act` asks the application to exit, seen by running it once with `act` done as it stops. An
+	// Application runs once, so a test asks this once of an Editor.
+	bool exits(const std::function<void()>& act)
+	{
+		idle.stopping = act;
+		char name[] = "test-flowview";
+		char* argv[] = {name};
+		REQUIRE_FALSE(application.initialise(1, argv).has_value());
+		const int status = application.run();
+		application.shutdown();
+		REQUIRE((status == EXIT_SUCCESS || status == Idle::Worked));
+		return status == EXIT_SUCCESS;
+	}
+
 	// A press of `key`, with what the shortcuts call Ctrl held when `command`, and Shift when `shift`: on
 	// macOS ImGui swaps Cmd and Ctrl as a key comes in, so that is the Cmd key (Super) there.
 	void press(ImGuiKey key, bool command, bool shift)
@@ -183,7 +225,7 @@ TEST_CASE("a shortcut or a key edits nothing behind the unsaved-changes question
 	REQUIRE_FALSE(editor.anyPopupOpen());
 
 	// Quit, with unsaved work: the question is asked, and held open.
-	REQUIRE_FALSE(editor.menuBar.requestQuit(ctx, editor.application));
+	REQUIRE_FALSE(editor.menuBar.request(ctx, editor.application, {flowview::DocumentSwap::Quit}));
 	REQUIRE(editor.anyPopupOpen());
 	REQUIRE(ctx.guard.pending() != nullptr);
 	REQUIRE(ctx.guard.pending()->kind == flowview::DocumentSwap::Quit);
@@ -264,4 +306,71 @@ TEST_CASE("the canvas deletes nothing behind its own add-node palette", "[flowvi
 	editor.press(ImGuiKey_Delete, false, false);
 	CHECK(editor.edits == 1);
 	CHECK_FALSE(editor.app.graph().contains(editor.tint));
+}
+
+TEST_CASE("an Open goes through the guarded request, and is carried out once it may be", "[flowview][panes]")
+{
+	// A document that reads and is no graph, so an Open of it is refused, which shows that it was carried
+	// out. It replaces nothing and, since the file is there, leaves the session file unwritten.
+	io::data::registerDataCodecs();
+	const std::filesystem::path file = lain::testing::scratchDir() / "panes-not-a-graph.json";
+	std::ofstream(file) << R"({"note": "not a graph"})";
+	Editor editor;
+	flowview::AppContext& ctx = editor.ctx;
+	const auto refusedAsNoGraph = [&ctx]
+	{
+		return ctx.loadIssues.size() == 1 && ctx.loadIssues.front().message.find("no version field") != std::string::npos;
+	};
+
+	// With nothing unsaved it is carried out at once.
+	ctx.dirty = false;
+	CHECK(editor.menuBar.request(ctx, editor.application, {flowview::DocumentSwap::Open, file}));
+	CHECK(refusedAsNoGraph());
+	CHECK(ctx.guard.pending() == nullptr);
+	ctx.loadIssues.clear();
+
+	// With unsaved work it waits for the question, and Discard carries it out.
+	ctx.dirty = true;
+	CHECK_FALSE(editor.menuBar.request(ctx, editor.application, {flowview::DocumentSwap::Open, file}));
+	CHECK(ctx.loadIssues.empty());
+	editor.answer("Discard");
+	CHECK(refusedAsNoGraph());
+	CHECK(ctx.guard.pending() == nullptr);
+	CHECK_FALSE(ctx.loadRequested);
+	CHECK_FALSE(editor.anyPopupOpen());
+}
+
+TEST_CASE("a Quit goes through the guarded request, and ends the application once it may", "[flowview][panes]")
+{
+	Editor editor;
+	flowview::AppContext& ctx = editor.ctx;
+	const auto quit = [&]
+	{ return editor.menuBar.request(ctx, editor.application, {flowview::DocumentSwap::Quit}); };
+
+	SECTION("at once, with nothing unsaved")
+	{
+		ctx.dirty = false;
+		const bool ended = editor.exits([&]
+										{ CHECK(quit()); });
+		CHECK(ended);
+	}
+	SECTION("on Discard, with unsaved work")
+	{
+		const bool ended = editor.exits([&]
+										{
+			CHECK_FALSE(quit());
+			editor.answer("Discard"); });
+		CHECK(ended);
+	}
+	SECTION("not on Cancel")
+	{
+		const bool ended = editor.exits([&]
+										{
+			CHECK_FALSE(quit());
+			editor.answer("Cancel"); });
+		CHECK_FALSE(ended);
+	}
+	CHECK(ctx.guard.pending() == nullptr);
+	CHECK_FALSE(ctx.loadRequested); // a Quit replaces nothing
+	CHECK_FALSE(editor.anyPopupOpen());
 }

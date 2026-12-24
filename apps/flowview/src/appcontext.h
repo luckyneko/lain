@@ -96,7 +96,7 @@ namespace flowview
 	struct PendingSwap
 	{
 		DocumentSwap kind = DocumentSwap::New;
-		std::filesystem::path path; // Open only: the file to open; empty means "ask with the file dialog"
+		std::filesystem::path path = {}; // Open only: the file to open; empty means "ask with the file dialog"
 
 		// The return stack (Edit Template… and its way back). Applied when the swap is CARRIED OUT,
 		// not when it is requested, so a cancelled guard leaves the stack untouched — and so a Save
@@ -104,7 +104,7 @@ namespace flowview
 		bool pushReturn = false; // remember the document being left
 		// This swap IS a return: the size the return stack should have once it lands. A depth rather
 		// than a flag so the breadcrumb can jump back several documents at once, not just one.
-		std::optional<std::size_t> returnDepth;
+		std::optional<std::size_t> returnDepth = std::nullopt;
 	};
 
 	// The shared model the panes read and write — graph-adjacent metadata plus the cross-pane
@@ -131,7 +131,7 @@ namespace flowview
 		// One definition per template file, shared by every linked group built from it (ADR-0013).
 		// Owned here for the same reason as `canvas`: it spans edits and undo/redo — which is what
 		// keeps a template's inner node ids, and so its preview keys and canvas ints, steady across
-		// one — and is cleared only when the DOCUMENT changes (performSwap), so opening a document
+		// one — and is cleared only when the DOCUMENT changes (a New or an Open), so opening a document
 		// re-reads its templates from disk. flow owns the type; the host owns the instance and the
 		// question of when an entry is wrong.
 		lain::flow::serialize::TemplateCache templates;
@@ -270,7 +270,7 @@ namespace flowview
 		// dirty but is NOT an undo step, so an undo or a template reload leaves them alone.
 		DocumentOptions options;
 		bool dirty = false; // unsaved changes since the last save / load / new (drives the discard guard)
-		// Every New / Open goes through this. With unsaved changes the swap waits here until the
+		// Every New, Open and Quit goes through this. With unsaved changes the swap waits here until the
 		// unsaved-changes modal answers it (Save / Discard / Cancel); a Save that does not go through
 		// cancels the swap (lain::editor's rule, shared with every editor).
 		lain::editor::DocumentGuard<PendingSwap> guard;

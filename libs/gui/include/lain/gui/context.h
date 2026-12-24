@@ -90,6 +90,10 @@ namespace lain::gui
 		// another texture while the descriptor does.
 		FrameTexture frameTexture(FrameTextureProvider provider);
 
+		// Watches `provider`, so that render() asks it for as long as what this answers is held. What a
+		// FrameTexture registers itself through as it is made; a pane wants frameTexture().
+		std::shared_ptr<const FrameTextureProvider> watch(FrameTextureProvider provider);
+
 	private:
 		struct impl;
 		std::unique_ptr<impl> m;
