@@ -5,6 +5,7 @@
 #include <lain/string/format.h>
 
 #include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -150,6 +151,22 @@ namespace lain::camera
 	Applicability applicability(const CameraModel& model, const ImageGeometry& footage)
 	{
 		return model.image() == footage ? Applicability::Unknown : Applicability::Incompatible;
+	}
+
+	std::optional<math::Vec2d> project(const CameraModel& model, const math::Vec3d& point)
+	{
+		const Projection<double> pixel = project(model, point.x, point.y, point.z);
+		if (!pixel.ok())
+			return std::nullopt;
+		return math::Vec2d{pixel.u, pixel.v};
+	}
+
+	std::optional<math::Vec3d> unproject(const CameraModel& model, const math::Vec2d& pixel)
+	{
+		const Unprojection<double> ray = unproject(model, pixel.x, pixel.y);
+		if (!ray.ok())
+			return std::nullopt;
+		return math::Vec3d{ray.x, ray.y, ray.z};
 	}
 
 	bool contains(const CameraModel& model, double u, double v)

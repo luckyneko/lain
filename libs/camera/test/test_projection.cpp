@@ -11,9 +11,11 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <type_traits>
 #include <variant>
 
+using namespace lain;
 using namespace lain::camera;
 using namespace lain::camera::testing;
 
@@ -60,6 +62,32 @@ TEST_CASE("every model projects and unprojects a point back to its direction", "
 	}
 }
 
+TEST_CASE("the vector overloads answer as the scalar ones do, and nothing where those fail", "[camera][projection]")
+{
+	for (int m = 0; m < kModelCount; ++m)
+	{
+		const CameraModel model = cameraWith(everyModel(m));
+		INFO(displayName(model.distortion()));
+		const math::Vec3d point{0.3, -0.2, 1.1};
+		const Projection<double> scalarPixel = project(model, point.x, point.y, point.z);
+		REQUIRE(scalarPixel.ok());
+		const std::optional<math::Vec2d> pixel = project(model, point);
+		REQUIRE(pixel.has_value());
+		CHECK(pixel->x == scalarPixel.u);
+		CHECK(pixel->y == scalarPixel.v);
+
+		const Unprojection<double> scalarRay = unproject(model, pixel->x, pixel->y);
+		REQUIRE(scalarRay.ok());
+		const std::optional<math::Vec3d> ray = unproject(model, *pixel);
+		REQUIRE(ray.has_value());
+		CHECK(ray->x == scalarRay.x);
+		CHECK(ray->y == scalarRay.y);
+		CHECK(ray->z == scalarRay.z);
+
+		CHECK_FALSE(project(model, math::Vec3d{0.1, 0.1, -1.0}).has_value());
+	}
+}
+
 TEST_CASE("a point that is not in front of the camera is BehindCamera", "[camera][projection]")
 {
 	for (int m = 0; m < kModelCount; ++m)
@@ -92,6 +120,7 @@ TEST_CASE("a barrel fold bounds the domain where the radial mapping stops increa
 	// ...and a pixel whose distorted radius no ray inside the domain reaches is too.
 	const double pastImage = 320.0 + 800.0 * (model.domain().limitImage + 0.05);
 	CHECK(unproject(model, pastImage, 240.0).status == ProjectionStatus::OutsideDomain);
+	CHECK_FALSE(unproject(model, math::Vec2d{pastImage, 240.0}).has_value());
 }
 
 TEST_CASE("a Kannala-Brandt fold bounds the angle", "[camera][projection]")

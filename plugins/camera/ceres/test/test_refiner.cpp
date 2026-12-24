@@ -86,9 +86,9 @@ namespace
 		{
 			const math::Vec3d corner = *spec.cornerPosition(id);
 			const math::Vec3d p = body.apply(corner);
-			const Projection<double> pixel = project(problem.models[0], p.x, p.y, p.z);
-			REQUIRE(pixel.ok());
-			problem.observations.push_back({0, 0, corner, {pixel.u, pixel.v}, std::nullopt});
+			const std::optional<math::Vec2d> pixel = project(problem.models[0], p);
+			REQUIRE(pixel.has_value());
+			problem.observations.push_back({0, 0, corner, *pixel, std::nullopt});
 		}
 		problem.loss.family = LossFamily::None;
 		return problem;
@@ -109,8 +109,7 @@ TEST_CASE("the refiner whitens each corner by its covariance, else by the noise 
 	for (const BodyObservation& o : problem.observations)
 	{
 		const math::Vec3d p = problem.referenceFromBody[0].apply(o.point);
-		const Projection<double> predicted = project(problem.models[0], p.x, p.y, p.z);
-		const math::Vec2d r = math::Vec2d{predicted.u, predicted.v} - o.pixel;
+		const math::Vec2d r = project(problem.models[0], p).value() - o.pixel;
 		expected += math::dot(r, r);
 	}
 
@@ -129,8 +128,7 @@ TEST_CASE("the refiner whitens each corner by its covariance, else by the noise 
 		{
 			o.covariance = c;
 			const math::Vec3d p = problem.referenceFromBody[0].apply(o.point);
-			const Projection<double> predicted = project(problem.models[0], p.x, p.y, p.z);
-			const math::Vec2d r = math::Vec2d{predicted.u, predicted.v} - o.pixel;
+			const math::Vec2d r = project(problem.models[0], p).value() - o.pixel;
 			const double det = c[0] * c[2] - c[1] * c[1];
 			whitened += (c[2] * r.x * r.x - 2 * c[1] * r.x * r.y + c[0] * r.y * r.y) / det;
 		}
@@ -179,9 +177,9 @@ TEST_CASE("a pose-only refinement holds a camera that is not the reference too",
 	for (std::size_t i = 0; i < first; ++i)
 	{
 		const math::Vec3d p = (secondTruth * body).apply(problem.observations[i].point);
-		const Projection<double> pixel = project(problem.models[1], p.x, p.y, p.z);
-		REQUIRE(pixel.ok());
-		problem.observations.push_back({1, 0, problem.observations[i].point, {pixel.u, pixel.v}, std::nullopt});
+		const std::optional<math::Vec2d> pixel = project(problem.models[1], p);
+		REQUIRE(pixel.has_value());
+		problem.observations.push_back({1, 0, problem.observations[i].point, *pixel, std::nullopt});
 	}
 	const Solution solution = refine(problem);
 	REQUIRE(solution.usable());

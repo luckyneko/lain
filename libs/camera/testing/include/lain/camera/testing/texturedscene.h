@@ -255,11 +255,10 @@ namespace lain::camera::synthetic
 									  const math::RigidTransformd& referenceFromCamera, const math::Vec2d& pixel,
 									  std::size_t frame = 0)
 	{
-		const Unprojection<double> ray = unproject(model, pixel.x, pixel.y);
-		if (!ray.ok())
+		const std::optional<math::Vec3d> ray = unproject(model, pixel);
+		if (!ray)
 			return std::nullopt;
-		return cast(scene, referenceFromCamera.translation(), referenceFromCamera.rotate(math::Vec3d{ray.x, ray.y, ray.z}),
-					frame);
+		return cast(scene, referenceFromCamera.translation(), referenceFromCamera.rotate(*ray), frame);
 	}
 
 	// Where `model` at `referenceFromCamera` sees `point`, or nothing: truthAt's inverse.
@@ -269,10 +268,7 @@ namespace lain::camera::synthetic
 		const math::Vec3d p = referenceFromCamera.inverse().apply(point);
 		if (p.z <= 0)
 			return std::nullopt;
-		const Projection<double> px = project(model, p.x, p.y, p.z);
-		if (!px.ok())
-			return std::nullopt;
-		return math::Vec2d{px.u, px.v};
+		return project(model, p);
 	}
 
 	// What `model` at `referenceFromCamera` sees of `scene` in frame `frame`, as 8-bit grey: each pixel
@@ -308,12 +304,11 @@ namespace lain::camera::synthetic
 					{
 						const double px = x + (i + 0.5) / samples - 0.5;
 						const double py = y + (j + 0.5) / samples - 0.5;
-						const Unprojection<double> ray = unproject(model, px, py);
+						const std::optional<math::Vec3d> ray = unproject(model, math::Vec2d{px, py});
 						double grey = scene.background;
-						if (ray.ok())
+						if (ray)
 						{
-							if (const std::optional<Hit> hit =
-									cast(scene, origin, referenceFromCamera.rotate(math::Vec3d{ray.x, ray.y, ray.z}), frame))
+							if (const std::optional<Hit> hit = cast(scene, origin, referenceFromCamera.rotate(*ray), frame))
 								grey = hit->grey;
 						}
 						sum += grey;

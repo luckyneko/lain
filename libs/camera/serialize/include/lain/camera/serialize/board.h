@@ -26,8 +26,8 @@ namespace lain::camera::board
 
 	data::Value specificationToValue(const Specification& specification);
 
-	// A specification from its parts, through Pattern::create and Specification::create, with every
-	// diagnostic as a problem.
+	// A specification from its parts, through Specification::create, with every diagnostic as a
+	// problem.
 	data::StrictRead<Specification> specificationFrom(const SpecificationParameters& parameters);
 
 	// A board specification from a document, read strictly (data::fromValueStrict): a misspelled

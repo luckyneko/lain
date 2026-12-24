@@ -52,11 +52,12 @@ namespace
 		p.distortion = NoDistortion{};
 		const ModelResult pinhole = CameraModel::create(p);
 		REQUIRE(pinhole.model.has_value());
-		const Unprojection<double> ray = unproject(lens, -0.5, -0.5);
-		REQUIRE(ray.ok());
-		const Projection<double> moved = project(*pinhole.model, ray.x, ray.y, ray.z);
-		REQUIRE(moved.ok());
-		return std::hypot(moved.u + 0.5, moved.v + 0.5);
+		const math::Vec2d corner{-0.5, -0.5};
+		const std::optional<math::Vec3d> ray = unproject(lens, corner);
+		REQUIRE(ray.has_value());
+		const std::optional<math::Vec2d> moved = project(*pinhole.model, *ray);
+		REQUIRE(moved.has_value());
+		return math::length(*moved - corner);
 	}
 
 	double halfDiagonal(const CameraModel& m)

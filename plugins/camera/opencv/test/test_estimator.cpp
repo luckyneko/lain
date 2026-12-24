@@ -48,7 +48,7 @@ namespace
 		cb::Instance instance;
 		instance.identity = "synthetic";
 		instance.squareLength.value = core::Length::from<core::Length::Millimetres>(24.0);
-		return *cb::Specification::create(*cb::Pattern::create(p).pattern, instance).specification;
+		return *cb::Specification::create(p, instance).specification;
 	}
 
 	CameraModel cameraWith(const Distortion& distortion, double focal = 900.0)
@@ -96,10 +96,10 @@ namespace
 			for (std::uint32_t id = 0; id < spec.pattern().cornerCount(); ++id)
 			{
 				const math::Vec3d p = pose.apply(*spec.cornerPosition(id));
-				const Projection<double> pixel = project(camera, p.x, p.y, p.z);
-				if (!pixel.ok() || !contains(camera, pixel.u, pixel.v))
+				const std::optional<math::Vec2d> pixel = project(camera, p);
+				if (!pixel || !contains(camera, pixel->x, pixel->y))
 					continue;
-				observation.features.push_back({id, {pixel.u + noise.next(sigma), pixel.v + noise.next(sigma)}, std::nullopt});
+				observation.features.push_back({id, {pixel->x + noise.next(sigma), pixel->y + noise.next(sigma)}, std::nullopt});
 			}
 			cb::DetectionReport report;
 			if (observation.features.size() >= 4)
@@ -248,10 +248,12 @@ TEST_CASE("from exact views, each model's coefficients come back in their own sl
 		{
 			for (double v = 0; v < 720; v += 120)
 			{
-				const Unprojection<double> ray = unproject(truth, u, v);
-				const Projection<double> back = project(model, ray.x, ray.y, ray.z);
-				REQUIRE(back.ok());
-				worst = std::max(worst, std::hypot(back.u - u, back.v - v));
+				const math::Vec2d pixel{u, v};
+				const std::optional<math::Vec3d> ray = unproject(truth, pixel);
+				REQUIRE(ray.has_value());
+				const std::optional<math::Vec2d> back = project(model, *ray);
+				REQUIRE(back.has_value());
+				worst = std::max(worst, math::length(*back - pixel));
 			}
 		}
 		INFO("worst disagreement with the true projection: " << worst << " px");

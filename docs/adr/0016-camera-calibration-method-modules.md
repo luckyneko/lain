@@ -148,10 +148,11 @@ remain deferred until a concrete camera requires them. Every built-in variant ha
 golden tests for coefficient ordering, projection, unprojection, and round-trip behavior across its
 declared valid domain.
 
-Projection and unprojection return a lain-owned value plus structured status. Ordinary invalid input,
-behind-camera geometry, model-domain violations, and iterative non-convergence
-do not produce NaN sentinels or throw exceptions. Bulk operations retain per-element outcomes and
-summarize failure counts for reports and validation.
+Projection and unprojection in scalars return a lain-owned value plus structured status. Their vector
+forms return the value alone, or nothing where that status is not Ok, for a caller that does not ask
+which failure it was. In either form, ordinary invalid input, behind-camera geometry, model-domain
+violations, and iterative non-convergence do not produce NaN sentinels or throw exceptions.
+Bulk operations retain per-element outcomes and summarize failure counts for reports and validation.
 *(Amended 2026-10-20, from the M9 review: **no bulk operation is built.** Calibration, registration
 and validation project one point at a time, and each counts its own failures where it reports them.
 Deferred, decided with the repo owner. **Trigger:** the first caller that projects many points and

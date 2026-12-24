@@ -198,8 +198,23 @@ TEST_CASE("parameters that are not a board suppress everything downstream", "[ca
 	// And the specification says why, where a gui shows a failure; the render was only suppressed.
 	const std::string* failure = evaluation.failure(spec);
 	REQUIRE(failure != nullptr);
-	CHECK(failure->rfind("not a board ", 0) == 0);
+	CHECK(failure->rfind("not a board specification: ", 0) == 0);
 	CHECK(evaluation.failure(render) == nullptr);
+}
+
+TEST_CASE("a board specification fails with what is wrong with its pattern and its instance together", "[camera][flow]")
+{
+	reset();
+	flow::Graph graph;
+	const flow::NodeId spec = graph.add<camera::BoardSpecificationNode>();
+	setParam(graph, spec, "squaresX", 1);
+	setParam(graph, spec, "identity", std::string{});
+
+	flow::Evaluation evaluation{graph};
+	flow::SerialScheduler{}.run(graph, evaluation);
+	const std::string* failure = evaluation.failure(spec);
+	REQUIRE(failure != nullptr);
+	CHECK(*failure == "not a board specification: a ChArUco board needs at least 2x2 squares, not 1x5; a board instance needs an identity");
 }
 
 TEST_CASE("renderBoard fails with render's reason when it cannot draw", "[camera][flow]")

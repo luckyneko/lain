@@ -22686,11 +22686,39 @@ Each its own change. None changes a saved document; those that reach a report mo
     files pass `p.x, p.y, p.z`, and about 15 rebuild `{ray.x, ray.y, ray.z}`. Additive:
     `std::optional<math::Vec2d> project(const CameraModel&, const math::Vec3d&)` and its inverse, or `pixel()` and
     `direction()` on the two results.
+    **Built 2026-12-24**, as the two overloads: nothing where the scalar function's status is not Ok, and a caller
+    that wants to know which failure asks that function. Every call in `libs/camera` and `plugins/camera` with a
+    vector in hand uses them. The scalar form stays for solver scalars, for a status, and for coordinates that are
+    not in a `math` vector. **Owed:** the 24 calls outside those paths that take a vector apart, or rebuild one from
+    a ray: ten in `libs/render` (eight in its tests), eleven in `libs/rigplan` (seven in its tests, one in its
+    testing header; `distancecube.cpp` and its test are the two that only rebuild), three in `apps/rigplan` (one in
+    its tests).
 21. **A board specification in one step.** `Pattern::create`, a check, `Specification::create`, a check is spelled
     out in five places outside the core library: `boardspecificationnode.cpp`, `serialize/src/board.cpp`,
     `rigplan/src/mover.cpp`, `testboard.h`, and `examples/src/camerafootage.cpp`, which dereferences both unchecked.
     Shape: `Specification::create(const PatternParameters&, const Instance&)`. `Pattern` stays: rendering needs one
     alone.
+    **Built 2026-12-24.** It reports everything wrong with the pattern and the instance together, a pattern's
+    reasons under one new enumerator, `SpecificationProblem::InvalidPattern`, in `Pattern::create`'s own words. Two
+    texts follow: a board document wrong in both parts names both, where it named the pattern's alone, and the
+    BoardSpecification node says "not a board specification" for a bad pattern, where it said "not a board pattern".
+    **Owed:** `rigplan/src/mover.cpp` (two functions; the enumerator tells its "its pattern" from its "its
+    instance") and `apps/flowview/examples/src/camerafootage.cpp`. **A question for the repo owner** once those two
+    convert: `create(const Pattern&, const Instance&)` then has no production caller outside `specification.cpp`,
+    only `test_boardpattern.cpp` and `specOf` in `plugins/camera/opencv/test/test_charuco.cpp`. Does it stay public,
+    or go with the last conversion?
+
+    Items 20 and 21 are one change. **Targetless calibration's second adjustment leaves out an observation the
+    first one's result cannot reach whatever the loss scale**, as `explainedUnder`'s comment says: under an infinite
+    scale it was kept, with a NaN ray where its pixel had none. No earlier case that sets an infinite scale changed
+    its report. *(Found by reading
+    and left: `analyse` in the same file counts an observation the final result cannot project as explained, with a
+    residual of zero, under an infinite scale.)*
+    Four cases added, and a section or a check in three more, each new check seen to fail with what it covers taken
+    out: the status ignored or a component wrong in either overload, the pattern's or the instance's problems left
+    unreported, the node's message, and the observation kept. **Verified** on the Mac, Release, with video, OpenCV
+    and Ceres on: no compiler warning in lain's code, `ctest` **1767/1767** (+4), fourteen of them skipped, no golden
+    text moved, and `format-check` clean. **Not run:** either app's window, MSVC, GCC, a Debug build, the benches, CI.
 22. **The feature steps as a second tier**, by folder or by header comment: reachable, since plugin tests and
     benches call them, and not what a caller of the library is shown first.
 
@@ -23463,9 +23491,9 @@ and the same section says how the work is cut into lanes (*› Decided 2026-12-2
 `lain::camera`, reviewed, under the heading each row names.)*
 
 - **`lain::camera`, fewer types around its verbs**: twenty-two changes, from one checked result and one rig camera
-  to the two reports stating each fact once. About 48 of 197 public types go. Item 2, `data::StrictRead`, is built
-  (2026-12-24). *(› Owed: `lain::camera`, fewer types
-  around its verbs.)*
+  to the two reports stating each fact once. About 48 of 197 public types go. Items 2, 20 and 21 are built
+  (2026-12-24); the last two leave call sites to convert in `libs/render`, `libs/rigplan` and the apps. *(› Owed:
+  `lain::camera`, fewer types around its verbs.)*
 - **`lain::camera`'s plain cleanups**: wrong and overgrown comments, bodies written twice, five functions too long
   to read, a test's copy of production. *(› Owed: `lain::camera`, plain cleanups.)*
 - **`libs/rigplan`**: one posed camera and one map of poses, the document's mirror structs, paths by one protocol,

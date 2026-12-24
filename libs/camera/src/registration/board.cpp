@@ -519,11 +519,11 @@ namespace lain::camera::registration::board
 						 for (const cb::FeatureObservation& f : view.features)
 						 {
 							 const std::optional<math::Vec3d> corner = board.cornerPosition(f.id);
-							 const Unprojection<double> ray = unproject(model, f.pixel.x, f.pixel.y);
-							 if (!corner || !ray.ok())
+							 const std::optional<math::Vec3d> ray = unproject(model, f.pixel);
+							 if (!corner || !ray)
 								 continue;
 							 p.points.push_back(*corner);
-							 p.rays.push_back(math::normalize(math::Vec3d{ray.x, ray.y, ray.z}));
+							 p.rays.push_back(math::normalize(*ray));
 						 }
 						 posedSlots[i] = std::move(p);
 					 });
@@ -704,13 +704,13 @@ namespace lain::camera::registration::board
 					if (!corner)
 						continue;
 					const math::Vec3d point = cameraFromBoard.apply(*corner);
-					const Projection<double> predicted = project(model, point.x, point.y, point.z);
-					if (!predicted.ok())
+					const std::optional<math::Vec2d> predicted = project(model, point);
+					if (!predicted)
 					{
 						unprojectable = true;
 						continue;
 					}
-					const math::Vec2d r = math::Vec2d{predicted.u, predicted.v} - f.pixel;
+					const math::Vec2d r = *predicted - f.pixel;
 					whitened += detail::whitenedSquared(r, f.covariance, request.noise);
 					sumPixels[p.camera] += math::dot(r, r);
 					++corners;

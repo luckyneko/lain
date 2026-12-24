@@ -144,9 +144,9 @@ static CornerError cornerError(const image::Image& picture, const board::Specifi
 	for (const board::FeatureObservation& f : report.observation->features)
 	{
 		const math::Vec3d p = cameraFromBoard.apply(*spec.cornerPosition(f.id));
-		const Projection<double> truth = project(model, p.x, p.y, p.z);
-		REQUIRE(truth.ok());
-		const double distance = math::length(f.pixel - math::Vec2d{truth.u, truth.v});
+		const std::optional<math::Vec2d> truth = project(model, p);
+		REQUIRE(truth.has_value());
+		const double distance = math::length(f.pixel - *truth);
 		error.mean += distance;
 		error.worst = std::max(error.worst, distance);
 		++error.corners;
@@ -188,10 +188,10 @@ static std::vector<Pose> posesFor(const board::Specification& spec, const Camera
 	const double distance = f * spec.instance().squareLength.value.metres() / 62;
 	const Intrinsics& k = model.intrinsics();
 	const double w = model.image().width, h = model.image().height;
-	const Unprojection<double> out = unproject(model, k.cx + 0.5 * (w - 1 - k.cx), k.cy + 0.5 * (h - 1 - k.cy));
-	REQUIRE(out.ok());
+	const std::optional<math::Vec3d> out = unproject(model, math::Vec2d{k.cx + 0.5 * (w - 1 - k.cx), k.cy + 0.5 * (h - 1 - k.cy)});
+	REQUIRE(out.has_value());
 	return {{"ahead", boardPose(spec, {0.0, 0.0, 1.0}, distance, 0.35, -0.2)},
-			{"toward the corner", boardPose(spec, {out.x, out.y, out.z}, distance, 0.2, 0.15)}};
+			{"toward the corner", boardPose(spec, *out, distance, 0.2, 0.15)}};
 }
 
 TEST_CASE("M9's pinhole board, captured, is detected as accurately as M9 drew it", "[camera][capture][gpu]")

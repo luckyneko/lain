@@ -128,7 +128,7 @@ namespace
 
 	BoardFootage boardFootage(std::uint64_t seed)
 	{
-		BoardFootage out{camera::testing::specification(camera::testing::pattern(), 120.0), {}, synthetic::defaultScene(seed)};
+		BoardFootage out{camera::testing::specification(camera::testing::patternParameters(), 120.0), {}, synthetic::defaultScene(seed)};
 		const board::RenderResult rendered = board::render(out.spec.pattern(), board::RenderRequest{120, 30});
 		REQUIRE(rendered.rendering.has_value());
 		const double square = out.spec.instance().squareLength.value.metres();

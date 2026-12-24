@@ -45,7 +45,7 @@ namespace
 		cb::Instance instance;
 		instance.identity = "synthetic";
 		instance.squareLength.value = core::Length::from<core::Length::Millimetres>(24.0);
-		return *cb::Specification::create(*cb::Pattern::create(p).pattern, instance).specification;
+		return *cb::Specification::create(p, instance).specification;
 	}
 
 	CameraModel cameraWith(const Distortion& distortion)
@@ -81,11 +81,11 @@ namespace
 		for (std::uint32_t id = 0; id < spec.pattern().cornerCount(); ++id)
 		{
 			const math::Vec3d p = pose.apply(*spec.cornerPosition(id));
-			const Projection<double> pixel = project(model, p.x, p.y, p.z);
-			REQUIRE(pixel.ok());
+			const std::optional<math::Vec2d> pixel = project(model, p);
+			REQUIRE(pixel.has_value());
 			const double du = noise > 0 ? jitter() : 0.0;
 			const double dv = noise > 0 ? jitter() : 0.0;
-			view.features.push_back({id, {pixel.u + du, pixel.v + dv}, std::nullopt});
+			view.features.push_back({id, {pixel->x + du, pixel->y + dv}, std::nullopt});
 		}
 		return view;
 	}

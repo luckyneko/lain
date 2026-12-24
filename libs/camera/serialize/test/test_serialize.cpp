@@ -197,7 +197,7 @@ TEST_CASE("a board specification round-trips in millimetres, exactly", "[camera]
 	instance.squareLength.value = core::Length::from<core::Length::Millimetres>(23.7);
 	instance.squareLength.lowerBound = core::Length::from<core::Length::Millimetres>(23.65);
 	const board::Specification spec =
-		*board::Specification::create(*board::Pattern::create(p).pattern, instance).specification;
+		*board::Specification::create(p, instance).specification;
 
 	const Value document = board::specificationToValue(spec);
 	CHECK(document.find("instance")->find("squareLengthMm")->asDouble() == 23.7);
@@ -226,6 +226,16 @@ TEST_CASE("a board specification round-trips in millimetres, exactly", "[camera]
 			board::specificationFromValue(edited(document, {"pattern", "squaresX"}, Value(std::uint64_t{1})));
 		CHECK_FALSE(bad.value.has_value());
 		CHECK(mentions(bad.problems, "2x2"));
+	}
+	SECTION("a document wrong in both its parts says so of both")
+	{
+		const Value pattern = edited(document, {"pattern", "squaresX"}, Value(std::uint64_t{1}));
+		const data::StrictRead<board::Specification> bad =
+			board::specificationFromValue(edited(pattern, {"instance", "identity"}, Value("")));
+		CHECK_FALSE(bad.value.has_value());
+		INFO("problems:" << joined(bad.problems));
+		CHECK(mentions(bad.problems, "2x2"));
+		CHECK(mentions(bad.problems, "needs an identity"));
 	}
 }
 

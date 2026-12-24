@@ -133,9 +133,9 @@ namespace lain::camera::testing
 			for (std::uint32_t id = 0; id < spec.pattern().cornerCount(); ++id)
 			{
 				const math::Vec3d p = pose.apply(*spec.cornerPosition(id));
-				const Projection<double> pixel = project(camera, p.x, p.y, p.z);
-				if (pixel.ok() && contains(camera, pixel.u, pixel.v))
-					observation.features.push_back({id, {pixel.u, pixel.v}, std::nullopt});
+				const std::optional<math::Vec2d> pixel = project(camera, p);
+				if (pixel && contains(camera, pixel->x, pixel->y))
+					observation.features.push_back({id, *pixel, std::nullopt});
 			}
 			report.observation = observation;
 			report.status = board::DetectionStatus::Detected;

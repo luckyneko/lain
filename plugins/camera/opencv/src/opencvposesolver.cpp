@@ -39,11 +39,11 @@ namespace lain::camera::opencv
 		for (const board::FeatureObservation& f : view.features)
 		{
 			const std::optional<math::Vec3d> p = board.cornerPosition(f.id);
-			const Unprojection<double> ray = unproject(model, f.pixel.x, f.pixel.y);
-			if (!p || !ray.ok())
+			const std::optional<math::Vec3d> ray = unproject(model, f.pixel);
+			if (!p || !ray)
 				continue;
 			objects.emplace_back(p->x, p->y, p->z);
-			normalised.emplace_back(ray.x / ray.z, ray.y / ray.z);
+			normalised.emplace_back(ray->x / ray->z, ray->y / ray->z);
 		}
 		if (objects.size() < 4)
 			return {};

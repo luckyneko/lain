@@ -355,7 +355,7 @@ namespace lain::camera::reconstruction
 			for (std::size_t m = 0; m < members.size(); ++m)
 			{
 				const math::Vec3d q = out.viewFromReference[members[m].view].apply(point);
-				if (project(evidence.models[members[m].view], q.x, q.y, q.z).ok())
+				if (project(evidence.models[members[m].view], q))
 				{
 					out.kept[e][m] = true;
 					++kept;

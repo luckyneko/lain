@@ -153,9 +153,8 @@ static Capture captureOf(acm::Device& device, const fs::path& dir)
 		CHECK(math::rotationBetween(c.poses[i].planFromCamera.rotation(), built.planFromCamera.rotation()) < 1e-12);
 	}
 
-	const camera::board::PatternResult pattern = camera::board::Pattern::create(plan.boards.front().pattern);
-	REQUIRE(pattern.pattern.has_value());
-	const camera::board::SpecificationResult spec = camera::board::Specification::create(*pattern.pattern, plan.boards.front().instance);
+	const camera::board::SpecificationResult spec =
+		camera::board::Specification::create(plan.boards.front().pattern, plan.boards.front().instance);
 	REQUIRE(spec.specification.has_value());
 	c.spec = *spec.specification;
 	return c;
@@ -184,10 +183,7 @@ static const rigplan::RealisedCamera& realised(const Capture& c, const capture::
 static std::optional<math::Vec2d> projectInto(const rigplan::RealisedCamera& camera, const math::Vec3d& point)
 {
 	const math::Vec3d inCamera = camera.planFromCamera.inverse().apply(point);
-	const Projection<double> p = project(camera.model, inCamera.x, inCamera.y, inCamera.z);
-	if (!p.ok())
-		return std::nullopt;
-	return math::Vec2d{p.u, p.v};
+	return project(camera.model, inCamera);
 }
 
 // One camera's corners in view at one frame, from truth/board.json.

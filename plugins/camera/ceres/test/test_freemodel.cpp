@@ -68,11 +68,11 @@ namespace
 		std::uint64_t m_draw = 0;
 	};
 
-	// Whether a pixel is inside `model`'s image, 5 px clear of every edge.
-	bool inside(const CameraModel& model, const Projection<double>& p)
+	// Whether there is a pixel, and it is inside `model`'s image, 5 px clear of every edge.
+	bool inside(const CameraModel& model, const std::optional<math::Vec2d>& p)
 	{
 		const ImageGeometry& image = model.image();
-		return p.ok() && p.u >= 5 && p.v >= 5 && p.u <= double(image.width) - 6 && p.v <= double(image.height) - 6;
+		return p && p->x >= 5 && p->y >= 5 && p->x <= double(image.width) - 6 && p->y <= double(image.height) - 6;
 	}
 
 	// A moving camera seen through `truth`: `frames` frames along an arc 1.2 m wide that dips and
@@ -108,10 +108,10 @@ namespace
 			for (std::size_t k = 0; k < views; ++k)
 			{
 				const math::Vec3d q = scene.cameraFromReference[first + k].apply(p);
-				const Projection<double> pixel = project(truth, q.x, q.y, q.z);
+				const std::optional<math::Vec2d> pixel = project(truth, q);
 				if (!inside(truth, pixel))
 					break;
-				seen.push_back({std::uint32_t(first + k), std::uint32_t(scene.points.size()), {pixel.u + noise * random.gaussian(), pixel.v + noise * random.gaussian()}, std::nullopt});
+				seen.push_back({std::uint32_t(first + k), std::uint32_t(scene.points.size()), {pixel->x + noise * random.gaussian(), pixel->y + noise * random.gaussian()}, std::nullopt});
 			}
 			if (seen.size() < views)
 				continue;
@@ -368,9 +368,9 @@ TEST_CASE("a free model refines through a board's corners", "[camera][ceres][fre
 		for (const math::Vec3d& corner : corners)
 		{
 			const math::Vec3d q = referenceFromBoard.apply(corner);
-			const Projection<double> pixel = project(truth, q.x, q.y, q.z);
+			const std::optional<math::Vec2d> pixel = project(truth, q);
 			REQUIRE(inside(truth, pixel));
-			problem.observations.push_back({0, pose, corner, {pixel.u, pixel.v}, std::nullopt});
+			problem.observations.push_back({0, pose, corner, *pixel, std::nullopt});
 		}
 		problem.referenceFromBody.push_back(
 			math::RigidTransformd{math::angleAxis(0.01, random.direction()), 0.005 * random.direction()} * referenceFromBoard);

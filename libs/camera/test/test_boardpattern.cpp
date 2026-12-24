@@ -8,6 +8,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
 #include <limits>
 #include <string>
 
@@ -134,6 +135,35 @@ TEST_CASE("a specification places each corner in the board frame, in metres", "[
 	CHECK(s.cornerPosition(6)->y == Catch::Approx(0.048));
 	CHECK(s.cornerPosition(23)->y == Catch::Approx(0.096));
 	CHECK_FALSE(s.cornerPosition(24).has_value());
+}
+
+TEST_CASE("a specification is created from a pattern's parameters in one step", "[camera][board]")
+{
+	Instance instance;
+	instance.identity = "A3-001";
+	instance.squareLength.value = core::Length::from<core::Length::Millimetres>(24.0);
+	const SpecificationResult result = Specification::create(patternParameters(), instance);
+	REQUIRE(result.specification.has_value());
+	CHECK(result.diagnostics.empty());
+	CHECK(result.specification->pattern().fingerprint() == pattern().fingerprint());
+	CHECK(result.specification->instance().identity == "A3-001");
+
+	// Everything wrong with both, the pattern's in Pattern::create's own words.
+	PatternParameters worst = patternParameters();
+	worst.squaresX = 1;
+	worst.markerToSquare = 2.0;
+	instance.identity = "";
+	const SpecificationResult refused = Specification::create(worst, instance);
+	CHECK_FALSE(refused.specification.has_value());
+	const PatternResult reasons = Pattern::create(worst);
+	REQUIRE(reasons.diagnostics.size() == 2);
+	REQUIRE(refused.diagnostics.size() == 3);
+	for (std::size_t i = 0; i < 2; ++i)
+	{
+		CHECK(refused.diagnostics[i].problem == SpecificationProblem::InvalidPattern);
+		CHECK(refused.diagnostics[i].detail == reasons.diagnostics[i].detail);
+	}
+	CHECK(refused.diagnostics[2].problem == SpecificationProblem::NoIdentity);
 }
 
 TEST_CASE("create refuses a board instance it cannot measure by", "[camera][board]")

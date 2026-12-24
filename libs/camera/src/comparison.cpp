@@ -51,12 +51,10 @@ namespace lain::camera
 			for (const double u : columns)
 			{
 				double distance = std::numeric_limits<double>::infinity();
-				const Unprojection<double> ray = unproject(expected, u, v);
-				if (ray.ok())
+				if (const std::optional<math::Vec3d> ray = unproject(expected, math::Vec2d{u, v}))
 				{
-					const Projection<double> p = project(found, ray.x, ray.y, ray.z);
-					if (p.ok())
-						distance = std::hypot(p.u - u, p.v - v);
+					if (const std::optional<math::Vec2d> p = project(found, *ray))
+						distance = std::hypot(p->x - u, p->y - v);
 				}
 				if (!std::isfinite(distance))
 					++out.unreached;

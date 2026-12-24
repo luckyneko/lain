@@ -167,10 +167,10 @@ namespace lain::camera::testing::scene
 		if (p.z <= 0)
 			return std::nullopt;
 		const CameraModel m = model();
-		const Projection<double> pixel = project(m, p.x, p.y, p.z);
-		if (!pixel.ok() || !contains(m, pixel.u, pixel.v))
+		const std::optional<math::Vec2d> pixel = project(m, p);
+		if (!pixel || !contains(m, pixel->x, pixel->y))
 			return std::nullopt;
-		return math::Vec2d{pixel.u, pixel.v};
+		return pixel;
 	}
 
 	// `cameras` on an arc 3 m from the origin, spanning 0.9 rad, and `landmarks` static points in a box

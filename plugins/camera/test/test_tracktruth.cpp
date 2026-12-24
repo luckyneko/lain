@@ -71,7 +71,7 @@ struct Footage
 static Footage footage()
 {
 	fixture::ensureRegistered();
-	const board::Specification spec = camera::testing::specification(camera::testing::pattern(), 80.0);
+	const board::Specification spec = camera::testing::specification(camera::testing::patternParameters(), 80.0);
 	const board::RenderResult rendered = board::render(spec.pattern(), board::RenderRequest{120, 30});
 	REQUIRE(rendered.rendering.has_value());
 

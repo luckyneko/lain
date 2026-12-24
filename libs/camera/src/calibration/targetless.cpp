@@ -302,9 +302,9 @@ namespace lain::camera::calibration::targetless
 			{
 				if (heldOut[o.frame])
 					continue;
-				const Unprojection<double> ray = unproject(model, o.pixel.x, o.pixel.y);
-				if (ray.ok())
-					usable.seen.push_back({o.frame, o.pixel, o.covariance, math::normalize(math::Vec3d{ray.x, ray.y, ray.z})});
+				const std::optional<math::Vec3d> ray = unproject(model, o.pixel);
+				if (ray)
+					usable.seen.push_back({o.frame, o.pixel, o.covariance, math::normalize(*ray)});
 			}
 			if (usable.seen.size() >= 2)
 			{
@@ -497,10 +497,10 @@ namespace lain::camera::calibration::targetless
 				if (!start.kept[e][m])
 					continue;
 				Seen s = track.seen[m];
-				const Unprojection<double> ray = unproject(model, s.pixel.x, s.pixel.y);
-				if (!ray.ok())
+				const std::optional<math::Vec3d> ray = unproject(model, s.pixel);
+				if (!ray)
 					continue;
-				s.ray = math::normalize(math::Vec3d{ray.x, ray.y, ray.z});
+				s.ray = math::normalize(*ray);
 				fitted.seen.push_back(s);
 			}
 			out.tracks.push_back(std::move(fitted));
@@ -519,7 +519,7 @@ namespace lain::camera::calibration::targetless
 	// The adjustment's evidence under its result, as fittedUnder, without what the result does not
 	// explain: each observation whose whitened residual exceeds `scale` is left out and named into
 	// `pruned` with it, as is one the result cannot project or whose pixel the refined model cannot
-	// unproject, named with an infinite residual. An observation the adjustment's start left out is
+	// unproject, named with an infinite residual whatever the scale. An observation the adjustment's start left out is
 	// named into `leftOut`, with an infinite residual. Every landmark's track is listed, as fittedUnder
 	// lists them, however few observations it keeps; narrowing leaves out one with fewer than two.
 	static Evidence explainedUnder(const CameraModel& model, const Narrowed& narrowed, const Start& start,
@@ -545,18 +545,17 @@ namespace lain::camera::calibration::targetless
 					continue;
 				}
 				const math::Vec3d q = result.cameraFromReference[s.view].apply(result.landmarks[l]);
-				const Projection<double> predicted = project(model, q.x, q.y, q.z);
-				const Unprojection<double> ray = unproject(model, s.pixel.x, s.pixel.y);
-				const double rmsWhitened =
-					predicted.ok() && ray.ok()
-						? std::sqrt(detail::whitenedSquared(math::Vec2d{predicted.u, predicted.v} - s.pixel, s.covariance, noise))
-						: std::numeric_limits<double>::infinity();
-				if (rmsWhitened > scale)
+				const std::optional<math::Vec2d> predicted = project(model, q);
+				const std::optional<math::Vec3d> ray = unproject(model, s.pixel);
+				const bool reached = predicted && ray;
+				const double rmsWhitened = reached ? std::sqrt(detail::whitenedSquared(*predicted - s.pixel, s.covariance, noise))
+												   : std::numeric_limits<double>::infinity();
+				if (!reached || rmsWhitened > scale)
 				{
 					pruned.push_back({narrowed.fromEntry[e], {track.track->identity, narrowed.frameOf[s.view], rmsWhitened}});
 					continue;
 				}
-				s.ray = math::normalize(math::Vec3d{ray.x, ray.y, ray.z});
+				s.ray = math::normalize(*ray);
 				explained.seen.push_back(s);
 			}
 			out.tracks.push_back(std::move(explained));
@@ -648,10 +647,10 @@ namespace lain::camera::calibration::targetless
 		std::vector<std::optional<std::array<double, 3>>> covariances;
 		for (std::size_t i = 0; i < frame.points.size(); ++i)
 		{
-			const Unprojection<double> ray = unproject(model, frame.pixels[i].x, frame.pixels[i].y);
-			if (!ray.ok())
+			const std::optional<math::Vec3d> ray = unproject(model, frame.pixels[i]);
+			if (!ray)
 				continue;
-			pointRays.push_back({frame.points[i], {ray.x, ray.y, ray.z}});
+			pointRays.push_back({frame.points[i], *ray});
 			pixels.push_back(frame.pixels[i]);
 			covariances.push_back(frame.covariances[i]);
 		}
@@ -671,10 +670,10 @@ namespace lain::camera::calibration::targetless
 			++out.residuals;
 			out.sumAngles += a * a;
 			out.measured.push_back(pixels[i]);
-			const Projection<double> predicted = project(model, q.x, q.y, q.z);
-			if (predicted.ok())
+			const std::optional<math::Vec2d> predicted = project(model, q);
+			if (predicted)
 			{
-				const math::Vec2d r = math::Vec2d{predicted.u, predicted.v} - pixels[i];
+				const math::Vec2d r = *predicted - pixels[i];
 				const double d = math::length(r);
 				out.sumPixels += d * d;
 				out.worstPixels = std::max(out.worstPixels, d);
@@ -1192,10 +1191,10 @@ namespace lain::camera::calibration::targetless
 				}
 				detail::cover(fittedCells, s.pixel, frames.image);
 				const math::Vec3d q = solution.cameraFromReference[s.view].apply(solution.landmarks[l]);
-				const Projection<double> predicted = project(model, q.x, q.y, q.z);
-				const math::Vec2d r = predicted.ok() ? math::Vec2d{predicted.u, predicted.v} - s.pixel : math::Vec2d{0.0};
-				const double rmsWhitened = predicted.ok() ? std::sqrt(detail::whitenedSquared(r, s.covariance, problem.noise))
-														  : std::numeric_limits<double>::infinity();
+				const std::optional<math::Vec2d> predicted = project(model, q);
+				const math::Vec2d r = predicted ? *predicted - s.pixel : math::Vec2d{0.0};
+				const double rmsWhitened = predicted ? std::sqrt(detail::whitenedSquared(r, s.covariance, problem.noise))
+													 : std::numeric_limits<double>::infinity();
 				if (rmsWhitened > settings.loss.scale)
 				{
 					named.push_back({narrowed.fromEntry[e], {track.track->identity, frame, rmsWhitened}});

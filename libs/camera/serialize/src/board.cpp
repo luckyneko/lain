@@ -46,12 +46,7 @@ namespace lain::camera::board
 	data::StrictRead<Specification> specificationFrom(const SpecificationParameters& parameters)
 	{
 		data::StrictRead<Specification> result;
-		const PatternResult pattern = Pattern::create(parameters.pattern);
-		for (const PatternDiagnostic& diagnostic : pattern.diagnostics)
-			result.problems.push_back(diagnostic.detail);
-		if (!pattern.pattern)
-			return result;
-		SpecificationResult specification = Specification::create(*pattern.pattern, parameters.instance);
+		SpecificationResult specification = Specification::create(parameters.pattern, parameters.instance);
 		for (const SpecificationDiagnostic& diagnostic : specification.diagnostics)
 			result.problems.push_back(diagnostic.detail);
 		result.value = std::move(specification.specification);
