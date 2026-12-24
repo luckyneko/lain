@@ -24,7 +24,7 @@ namespace rigplan
 										  plan.lights.size(), plan.timeline.frames);
 		if (plan.timeline.rate.specified())
 			text += string::format(" at {}", plan.timeline.rate.toString());
-		const std::size_t problems = rp::check(plan).size();
+		const std::size_t problems = ctx.document.problems().size();
 		if (problems > 0)
 			text += string::format(" · {} problem{}", problems, problems == 1 ? "" : "s");
 		const std::size_t pending = ctx.assets.pending();

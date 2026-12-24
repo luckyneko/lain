@@ -52,7 +52,7 @@ namespace rigplan
 				row(ctx, index, problem, kWarning, Selection::nothing());
 				any = true;
 			}
-			for (const rp::PlanDiagnostic& d : rp::check(ctx.document.plan))
+			for (const rp::PlanDiagnostic& d : ctx.document.problems())
 			{
 				const Selection target = d.owner ? selectionOf(ctx.document.plan, *d.owner) : Selection::nothing();
 				row(ctx, index, d.detail, kWarning, target);

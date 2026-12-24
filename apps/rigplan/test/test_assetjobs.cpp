@@ -1,9 +1,10 @@
 // The plan's asset jobs (assetjobs.h): what a gesture holds back, and what it owes once it ends. And the
-// one set of assets every pane reads (planassets.h, M15 slice 9c): each job reaches the pool once however
-// many panes read what it makes, and the plan's revision follows its snapshot. With no pool started a job
-// runs as it is posted, so its outcome is there at the next collect.
+// one set of assets every pane reads (planassets.h): each job reaches the pool once however many panes
+// read what it makes. With no pool started a job runs as it is posted, so its outcome is there at the
+// next collect.
 
 #include "assetjobs.h"
+#include "document.h"
 #include "editorplan.h"
 #include "planassets.h"
 
@@ -124,103 +125,76 @@ struct Reader
 
 TEST_CASE("two panes read one set of assets, and each job reaches the pool once", "[rigplan][assets]")
 {
-	const rp::RigPlan plan = bakingPlan();
+	rigplan::Document document(bakingPlan());
 	rigplan::PlanAssets shared;
+	CHECK(shared.planRevision() == 0);
 	Reader viewport;
 	Reader camera;
 	// A frame as the window runs it: what the jobs made kept, the plan's assets brought up to date, and
 	// then every reader.
-	const auto frame = [&](const rp::RigPlan& p)
+	const auto frame = [&]
 	{
 		shared.poll();
-		shared.update(p, false);
+		document.settle(false);
+		shared.update(document, false);
 		viewport.follow(shared);
 		camera.follow(shared);
 	};
 
-	frame(plan); // the plan first seen: its three jobs posted, and each reader builds without them
+	frame(); // the plan first seen: its three jobs posted, and each reader builds without them
 	CHECK(shared.posted() == 3);
 	CHECK(shared.pending() == 3);
 	CHECK(viewport.builds == 1);
 	CHECK(camera.builds == 1);
-	frame(plan); // the jobs' outcomes kept: each reader builds again, and nothing is asked for twice
+	frame(); // the jobs' outcomes kept: each reader builds again, and nothing is asked for twice
 	CHECK(shared.posted() == 3);
 	CHECK(shared.pending() == 0);
 	CHECK(viewport.builds == 2);
 	CHECK(camera.builds == 2);
 	CHECK(viewport.read == &shared.assets());
 	CHECK(camera.read == viewport.read);
-	CHECK(floorBake(shared.assets(), plan));
+	CHECK(floorBake(shared.assets(), document.plan));
 	CHECK(shared.problems().size() >= 2); // the prop's file, and the board with no renderer
-	frame(plan);						  // nothing new
+	frame();							  // nothing new
 	CHECK(viewport.builds == 2);
 	CHECK(camera.builds == 2);
 
 	// Edited while a job runs (it has not been kept yet), the plan asks for that asset again: it is not
 	// posted again.
-	rp::RigPlan edited = plan;
-	edited.room->floor.material.surface = lain::image::ProceduralTexture{4, 1.0}; // a bake of its own
-	shared.update(edited, false);
+	document.plan.room->floor.material.surface = lain::image::ProceduralTexture{4, 1.0}; // a bake of its own
+	document.settle(false);
+	shared.update(document, false);
 	CHECK(shared.posted() == 4);
-	edited.boxes.front().centre.x += 0.5;
-	shared.update(edited, false);
+	document.plan.boxes.front().centre.x += 0.5;
+	document.settle(false);
+	shared.update(document, false);
 	CHECK(shared.posted() == 4);
 	shared.poll();
 	CHECK(shared.pending() == 0);
-}
-
-TEST_CASE("the plan's revision changes exactly when its snapshot does", "[rigplan][assets]")
-{
-	rp::RigPlan plan = editorplan::plan(lain::core::Uri{"/missing/chair.obj"});
-	rigplan::PlanAssets shared;
-	CHECK(shared.planRevision() == 0);
-	shared.update(plan, false);
-	CHECK(shared.planRevision() == 1);
-	for (int i = 0; i < 5; ++i)
-		shared.update(plan, false);
-	CHECK(shared.planRevision() == 1);
-	// Another plan of the same value is the same plan: the snapshot is compared, not the object.
-	const rp::RigPlan copy = plan;
-	shared.update(copy, false);
-	CHECK(shared.planRevision() == 1);
-
-	// During a gesture the revision moves on with every change: only the jobs wait for the gesture.
-	plan.boxes.front().centre.x += 1e-9;
-	shared.update(plan, true);
-	CHECK(shared.planRevision() == 2);
-	shared.update(plan, true);
-	CHECK(shared.planRevision() == 2);
-	// Back again is a change from the last one seen, though an earlier one was the same.
-	plan.boxes.front().centre.x -= 1e-9;
-	shared.update(plan, false);
-	CHECK(shared.planRevision() == 3);
-	plan.timeline.frames += 1;
-	shared.update(plan, false);
-	CHECK(shared.planRevision() == 4);
 }
 
 TEST_CASE("the surfaces' meshes are made again only when the plan changes", "[rigplan][assets]")
 {
 	// A frame or an asset landing changes no surface, and a mesh is shared with the device by pointer, so a
 	// mesh made again would be uploaded again: on every frame of playback, before these were shared.
-	const rp::RigPlan plan = bakingPlan();
+	rigplan::Document document(bakingPlan());
 	rigplan::PlanAssets shared;
-	shared.update(plan, false);
+	shared.update(document, false);
 	// Held, so an address freed and handed out again cannot pass for the mesh kept.
-	const auto surface = floorMesh(shared.assets(), plan);
-	const auto pole = poleMesh(shared.assets(), plan);
+	const auto surface = floorMesh(shared.assets(), document.plan);
+	const auto pole = poleMesh(shared.assets(), document.plan);
 	for (int i = 0; i < 3; ++i)
 	{
 		shared.poll(); // the jobs' outcomes, kept on the first
-		shared.update(plan, false);
+		shared.update(document, false);
 	}
 	CHECK(shared.assetsRevision() == 1);
-	CHECK(floorMesh(shared.assets(), plan) == surface);
-	CHECK(poleMesh(shared.assets(), plan) == pole);
+	CHECK(floorMesh(shared.assets(), document.plan) == surface);
+	CHECK(poleMesh(shared.assets(), document.plan) == pole);
 
-	rp::RigPlan resized = plan;
-	resized.room->size.x += 1.0;
-	shared.update(resized, false);
-	CHECK(floorMesh(shared.assets(), resized) != surface);
-	CHECK(poleMesh(shared.assets(), resized) == pole); // which the edit did not touch
+	document.plan.room->size.x += 1.0;
+	document.settle(false);
+	shared.update(document, false);
+	CHECK(floorMesh(shared.assets(), document.plan) != surface);
+	CHECK(poleMesh(shared.assets(), document.plan) == pole); // which the edit did not touch
 }

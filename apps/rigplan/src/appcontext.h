@@ -100,7 +100,7 @@ namespace rigplan
 
 		ViewOptions view;
 		// The plan's assets, one set every pane that draws the plan reads (planassets.h), and the jobs still
-		// making them. The window polls and updates it once a frame.
+		// making them. The window polls them as a frame starts, and settle() brings them up to date as it ends.
 		PlanAssets assets;
 		// Why the Viewport could not bring the plan to the device, for the Issues pane.
 		std::vector<std::string> viewportProblems;
@@ -129,18 +129,11 @@ namespace rigplan
 		// and saved, so they are written then, and a crash loses none of them.
 		void rememberSession() const { saveSession(sessionFile, session); }
 
-		// Raised by a pane that changed the plan, or by the outcome of an edit: the document has unsaved
-		// work, and a snapshot is recorded once the gesture ends.
-		void changed() { document.markChanged(); }
-
-		// An edit's outcome: what it selected and that the plan changed, or what it had to say.
+		// An edit's outcome: what it selected, or what it had to say.
 		void apply(const EditResult& result)
 		{
 			if (result.changed())
-			{
 				selection = *result.selection;
-				changed();
-			}
 			else if (!result.refusal.empty())
 				note(result.refusal, true);
 		}
@@ -153,9 +146,23 @@ namespace rigplan
 			frame = currentFrame(document.plan, selection, to);
 		}
 
-		// Brings the frame shown up to date, once every pane has had its say: onto the selected key's
-		// frame, which a drag of its Frame cell moves, and back within a timeline an edit or an undo
-		// shortened.
+		// Brings the frame shown up to date (settle): onto the selected key's frame, which a drag of its
+		// Frame cell moves, and back within a timeline an edit or an undo shortened.
 		void followFrame() { frame = currentFrame(document.plan, selection, frame); }
+
+		// The end of a frame, once every pane has had its say and before anything is drawn from the plan:
+		//   * a selection whose object an edit or an undo removed is let go of, and the frame shown follows
+		//     what is left;
+		//   * the document takes in what changed, one step of history a `gesture` (Document::settle);
+		//   * the plan's assets follow the revision the document is now at. They come after it, or they would
+		//     be the assets of the plan as it was a frame ago.
+		void settle(bool gesture)
+		{
+			if (!exists(document.plan, selection))
+				selection = Selection::nothing();
+			followFrame();
+			document.settle(gesture);
+			assets.update(document, gesture);
+		}
 	};
 } // namespace rigplan

@@ -114,7 +114,7 @@ namespace rigplan
 		{
 			const rp::RigPlan& plan = ctx.document.plan;
 			OutlinerTree tree{ctx, {}};
-			for (const rp::PlanDiagnostic& d : rp::check(plan))
+			for (const rp::PlanDiagnostic& d : ctx.document.problems())
 			{
 				if (d.owner)
 					tree.problems[*d.owner].push_back(d.detail);

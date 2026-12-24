@@ -22,7 +22,7 @@ namespace rigplan
 
 	bool MenuBarPane::request(AppContext& ctx, app::Application& app, DocumentRequest request)
 	{
-		std::optional<DocumentRequest> now = ctx.guard.request(std::move(request), ctx.document.dirty);
+		std::optional<DocumentRequest> now = ctx.guard.request(std::move(request), ctx.document.dirty());
 		if (!now)
 			return false;
 		perform(ctx, app, *now);
@@ -83,22 +83,22 @@ namespace rigplan
 		ctx.frame = 0;
 		ctx.playback.pause();
 		ctx.openProblems.clear();
-		editor::noteDocument(ctx.session.plans, ctx.document.path);
+		editor::noteDocument(ctx.session.plans, ctx.document.path());
 		ctx.rememberSession();
 		return true;
 	}
 
 	bool MenuBarPane::save(AppContext& ctx)
 	{
-		if (ctx.document.path.empty())
+		if (ctx.document.path().empty())
 			return saveAs(ctx);
-		const std::vector<std::string> problems = saveDocument(ctx.document, ctx.document.path);
+		const std::vector<std::string> problems = ctx.document.save(ctx.document.path());
 		if (!problems.empty())
 		{
 			gui::message("Save failed", problems.front(), true);
 			return false;
 		}
-		editor::noteDocument(ctx.session.plans, ctx.document.path);
+		editor::noteDocument(ctx.session.plans, ctx.document.path());
 		ctx.rememberSession();
 		return true;
 	}
@@ -110,13 +110,13 @@ namespace rigplan
 			return false; // cancelled: not saved, so a request waiting on it is cancelled too
 		fs::path file = *picked;
 		file.replace_extension("json"); // the codec is chosen by the extension
-		const std::vector<std::string> problems = saveDocument(ctx.document, file);
+		const std::vector<std::string> problems = ctx.document.save(file);
 		if (!problems.empty())
 		{
 			gui::message("Save failed", problems.front(), true);
 			return false;
 		}
-		editor::noteDocument(ctx.session.plans, ctx.document.path);
+		editor::noteDocument(ctx.session.plans, ctx.document.path());
 		ctx.rememberSession();
 		return true;
 	}
@@ -161,14 +161,7 @@ namespace rigplan
 	static void pickProp(AppContext& ctx)
 	{
 		if (const auto picked = gui::openFile("Choose a prop's mesh", gui::lastDirectory(), fields::meshFilters()))
-		{
-			const EditResult result = addProp(ctx.document.plan, core::Uri::fromPath(*picked));
-			if (result.changed())
-			{
-				ctx.selection = *result.selection;
-				ctx.changed();
-			}
-		}
+			ctx.apply(addProp(ctx.document.plan, core::Uri::fromPath(*picked)));
 	}
 
 	void MenuBarPane::draw(AppContext& ctx, app::Application& app, bool& resetLayout)
@@ -197,10 +190,10 @@ namespace rigplan
 			}
 			if (gui::BeginMenu("Edit"))
 			{
-				if (gui::MenuItem("Undo", (m + "Z").c_str(), false, ctx.document.history.canUndo() || ctx.document.pendingSnapshot))
-					undo(ctx.document);
-				if (gui::MenuItem("Redo", (m + "Shift+Z").c_str(), false, ctx.document.history.canRedo()))
-					redo(ctx.document);
+				if (gui::MenuItem("Undo", (m + "Z").c_str(), false, ctx.document.canUndo()))
+					ctx.document.undo();
+				if (gui::MenuItem("Redo", (m + "Shift+Z").c_str(), false, ctx.document.canRedo()))
+					ctx.document.redo();
 				gui::Separator();
 				// Greyed out where it would key nothing; K says why instead (a static prop, say). Its id is fixed,
 				// since its label follows the frame, which playback moves under a click.
@@ -282,9 +275,9 @@ namespace rigplan
 		if (gui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Q, ImGuiInputFlags_RouteGlobal))
 			request(ctx, app, {DocumentRequest::Kind::Quit, {}});
 		if (gui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal))
-			undo(ctx.document);
+			ctx.document.undo();
 		if (gui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal))
-			redo(ctx.document);
+			ctx.document.redo();
 		if (gui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal) && ctx.selection.kind != Selected::Plan)
 			ctx.apply(duplicate(plan, ctx.selection));
 		// K keys the selected mover at the frame shown, as the Edit menu does, and says why when it cannot.

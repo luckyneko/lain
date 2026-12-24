@@ -7,6 +7,7 @@
 #include <lain/editor/undo.h>
 #include <lain/rigplan/rigplan.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -16,26 +17,76 @@ namespace rigplan
 {
 	// The rig plan open in the editor, where it lives, whether it has unsaved changes, and its history.
 	//
+	// `plan` is edited in place, by anyone, and nobody says that they did: settle(), once a frame, compares
+	// the plan with the one it last saw. So what is told of the plan here (its revision, its problems,
+	// whether it is dirty, what can be undone) is as of the last settle, and an edit shows in it at the end
+	// of the frame it was made in. undo(), redo() and save() look at the plan as it stands first, so none
+	// of them loses an edit made since.
+	//
 	// ADR-0027 is applied where the plan meets a FILE, and nowhere else: readPlan reads a document's
-	// paths against its own folder and saveDocument writes them relative to it, while an undo snapshot is
-	// the plan as it is held, every path absolute, since an undo meets no file. So an undo needs no idea
-	// where the document lives, and moving one between folders rebases nothing in its history.
-	struct Document
+	// paths against its own folder and save writes them relative to it, while an undo snapshot is the plan
+	// as it is held, every path absolute, since an undo meets no file. So an undo needs no idea where the
+	// document lives, and moving one between folders rebases nothing in its history.
+	class Document
 	{
-		lain::rigplan::RigPlan plan;
-		std::filesystem::path path; // absolute; empty for a plan never saved
-		bool dirty = false;			// changed since it was opened, made or saved: what the unsaved-changes guard asks
-		// Asked for by markChanged and recorded by commit, so an edit made over many frames (a drag) is one
-		// step of history.
-		bool pendingSnapshot = false;
-		lain::editor::UndoStack history;
+	public:
+		// `plan` as it was read from `path`, or never saved with none: nothing unsaved, and a history started
+		// at it.
+		explicit Document(lain::rigplan::RigPlan plan, std::filesystem::path path = {});
 
-		// The plan changed: it has unsaved work now, and wants a snapshot once the gesture ends.
-		void markChanged()
-		{
-			dirty = true;
-			pendingSnapshot = true;
-		}
+		// Moved and never copied: two documents at one revision could each be edited into another plan.
+		Document(Document&&) = default;
+		Document& operator=(Document&&) = default;
+
+		lain::rigplan::RigPlan plan;
+
+		// Where the document lives: absolute, and empty for a plan never saved.
+		const std::filesystem::path& path() const { return m_path; }
+
+		// Once a frame, when everyone who edits the plan has had their say. A plan that changed is dirty and
+		// has a new revision; the change becomes a step of history once no `gesture` is under way (a drag, or
+		// typing into a field), so a gesture is one step however many frames it changed the plan for, and none
+		// when it came back to where it started.
+		void settle(bool gesture);
+
+		// Another number exactly when the plan is another: never 0, and never one another Document has had, so
+		// whoever built from a revision is up to date while it stands, a New or an Open included.
+		std::uint64_t revision() const { return m_revision; }
+
+		// What rigplan::check says of the plan.
+		const std::vector<lain::rigplan::PlanDiagnostic>& problems() const { return m_problems; }
+
+		// Changed since it was opened, made or saved: what the unsaved-changes guard asks.
+		bool dirty() const { return m_dirty; }
+
+		// Steps the plan back or forward through its history, leaving it with unsaved changes. The selection
+		// is the caller's, by identity, so it survives a step; one whose object the step removed no longer
+		// exists() in the plan. False, changing nothing, when there is no step to take. An edit not yet a step
+		// becomes one first, so an undo takes back that edit, and after it there is nothing to redo.
+		bool canUndo() const { return m_unrecorded || m_history.canUndo(); }
+		bool canRedo() const { return !m_unrecorded && m_history.canRedo(); }
+		bool undo();
+		bool redo();
+
+		// Writes the plan to `path` as a rig plan document, its paths relative to the folder `path` is in where
+		// they are inside it (ADR-0027), so a plan written where it was read writes the same bytes. On success
+		// the document lives at `path` and has nothing unsaved. Returns why it could not be written, or empty;
+		// after a failed write it lives where it did, with its changes still unsaved.
+		std::vector<std::string> save(const std::filesystem::path& path);
+
+	private:
+		// Compares the plan with the one last seen, and when it is another takes it in: a new revision, its
+		// problems, unsaved work, and a step of history to record. A plan equals itself whatever it holds.
+		void look();
+		bool restore(const lain::data::Value& state);
+
+		std::filesystem::path m_path;
+		lain::data::Value m_seen; // the plan as last looked at (rigPlanToValue)
+		std::uint64_t m_revision = 0;
+		std::vector<lain::rigplan::PlanDiagnostic> m_problems;
+		bool m_dirty = false;
+		bool m_unrecorded = false; // m_seen is still to become a step of history
+		lain::editor::UndoStack m_history;
 	};
 
 	// What a New plan starts as: the default Room (8 x 6 x 3 m, a flat grey) and one specification of
@@ -43,7 +94,7 @@ namespace rigplan
 	// camera they make, and a spot light. No mounts.
 	lain::rigplan::RigPlan newPlan();
 
-	// A new, untitled document holding newPlan(), its history started at it.
+	// A new, untitled document holding newPlan().
 	Document newDocument();
 
 	// The rig plan document at `path`, its paths read against its own folder (ADR-0027): the ONE way a
@@ -51,15 +102,8 @@ namespace rigplan
 	// Needs the data codecs registered.
 	lain::data::StrictRead<lain::rigplan::RigPlan> readPlan(const std::filesystem::path& path);
 
-	// The document at `path`, opened: its plan, its absolute path, nothing unsaved, and a history started
-	// at it. None, with every reason, when it does not read.
+	// The document at `path`, opened. None, with every reason, when it does not read.
 	lain::data::StrictRead<Document> openDocument(const std::filesystem::path& path);
-
-	// Writes `document`'s plan to `path` as a rig plan document, its paths relative to the folder `path`
-	// is in where they are inside it (ADR-0027), so a plan written where it was read writes the same
-	// bytes. On success the document lives at `path` and has nothing unsaved. Returns why it could not be
-	// written, or empty; a failed write changes nothing about the document.
-	std::vector<std::string> saveDocument(Document& document, const std::filesystem::path& path);
 
 	// The specification catalogue document (CONTEXT.md, "Specification catalogue") at `path`: its
 	// specifications, or every reason there are none, each naming the file, one of which is that no file is
@@ -74,18 +118,4 @@ namespace rigplan
 	// plan, so it is no step of its history.
 	SaveOutResult saveCatalogue(const std::filesystem::path& path, const lain::rigplan::Specifications& specifications, SpecificationKind kind,
 								const std::string& name, std::optional<ClashAnswer> answer);
-
-	// The plan as an undo snapshot: rigPlanToValue, its paths as held. Never rebased against a folder.
-	lain::data::Value snapshot(const lain::rigplan::RigPlan& plan);
-
-	// Records the document's snapshot as a step of history when one was asked for (markChanged): the
-	// caller's call to make once a gesture has ended. A change that came back to where it started records
-	// no step (UndoStack::push).
-	void commit(Document& document);
-
-	// Steps the plan back or forward through its history, leaving it with unsaved changes. The selection
-	// is the caller's, by identity, so it survives a step; one whose object the step removed no longer
-	// exists() in the plan. Returns false, changing nothing, when there is no step to take.
-	bool undo(Document& document);
-	bool redo(Document& document);
 } // namespace rigplan

@@ -90,29 +90,20 @@ namespace rigplan
 		m_statusBar.draw(m_ctx);
 		m_menuBar.drawModals(m_ctx, window.app());
 
-		// A selection whose object an edit or an undo removed is let go of, rather than left naming nothing,
-		// and the frame shown follows what is left: a selected key's, within the timeline otherwise.
-		if (!exists(m_ctx.document.plan, m_ctx.selection))
-			m_ctx.selection = Selection::nothing();
-		m_ctx.followFrame();
-
-		// One step of history per gesture: a drag in the Inspector, or of the gizmo, is recorded once it
-		// ends, however many frames it changed the plan for. The same boundary holds back the plan's asset
-		// jobs, so a drag bakes only where it ends.
+		// Every pane has had its say. A drag in the Inspector, or of the gizmo, is one gesture: one step of
+		// history, recorded where it ends, and the plan's asset jobs held back until then, so a drag bakes
+		// only there.
 		const bool gesture = gui::IsAnyItemActive() || gui::gizmo::IsUsing();
-		if (m_ctx.document.pendingSnapshot && !gesture)
-			commit(m_ctx.document);
+		m_ctx.settle(gesture);
 
-		// The plan's assets, now every pane has had its say: the plan's snapshot taken and compared once for
-		// every reader, and what it lacks posted. Then the Viewport's scene and overlays for this frame, built
-		// again when the plan, its assets or the frame shown changed, and recorded in the pre-pass below.
-		m_ctx.assets.update(m_ctx.document.plan, gesture);
+		// The Viewport's scene and overlays for this frame, built again when the plan, its assets or the frame
+		// shown changed, and recorded in the pre-pass below.
 		m_viewport->update(m_ctx);
 		m_cameraView->update(m_ctx, gesture);
 		m_visibility->update(m_ctx, gesture);
 
-		const std::string name = m_ctx.document.path.empty() ? std::string("Untitled") : m_ctx.document.path.filename().string();
-		const std::string title = string::format("{}{} - rigplan", name, m_ctx.document.dirty ? " *" : "");
+		const std::string name = m_ctx.document.path().empty() ? std::string("Untitled") : m_ctx.document.path().filename().string();
+		const std::string title = string::format("{}{} - rigplan", name, m_ctx.document.dirty() ? " *" : "");
 		if (title != m_title)
 		{
 			window.setTitle(title);

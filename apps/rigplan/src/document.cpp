@@ -8,6 +8,9 @@
 #include <lain/rigplan/serialize/rigplan.h>
 #include <lain/string/format.h>
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <system_error>
 #include <utility>
 
@@ -16,6 +19,104 @@ namespace rigplan
 	using lain::core::Length;
 	namespace fs = std::filesystem;
 	namespace rp = lain::rigplan;
+
+	// One count for every document, so that no two plans share a revision (Document::revision).
+	static std::uint64_t nextRevision()
+	{
+		static std::atomic<std::uint64_t> last{0};
+		return ++last;
+	}
+
+	// Whether two plans, as values, are one: Value's ==, but that a NaN is the NaN it is. Under == a plan
+	// holding one would be another plan every time it was looked at.
+	static bool same(const lain::data::Value& a, const lain::data::Value& b)
+	{
+		using Value = lain::data::Value;
+		if (a.type() != b.type())
+			return false;
+		switch (a.type())
+		{
+			case Value::Type::Double:
+				return a == b || (std::isnan(*a.asDouble()) && std::isnan(*b.asDouble()));
+			case Value::Type::Array:
+				return std::equal(a.asArray()->begin(), a.asArray()->end(), b.asArray()->begin(), b.asArray()->end(), same);
+			case Value::Type::Object:
+				return std::equal(a.asObject()->begin(), a.asObject()->end(), b.asObject()->begin(), b.asObject()->end(),
+								  [](const auto& x, const auto& y)
+								  { return x.first == y.first && same(x.second, y.second); });
+			default:
+				return a == b;
+		}
+	}
+
+	Document::Document(rp::RigPlan plan, fs::path path)
+		: plan(std::move(plan))
+		, m_path(std::move(path))
+		, m_seen(rp::rigPlanToValue(this->plan))
+		, m_revision(nextRevision())
+		, m_problems(rp::check(this->plan))
+	{
+		m_history.reset(m_seen);
+	}
+
+	void Document::look()
+	{
+		lain::data::Value now = rp::rigPlanToValue(plan);
+		if (same(now, m_seen))
+			return;
+		m_seen = std::move(now);
+		m_revision = nextRevision();
+		m_problems = rp::check(plan);
+		m_dirty = true;
+		m_unrecorded = true;
+	}
+
+	void Document::settle(bool gesture)
+	{
+		look();
+		if (gesture || !m_unrecorded)
+			return;
+		m_history.push(m_seen);
+		m_unrecorded = false;
+	}
+
+	// The plan a snapshot holds. A snapshot is this build's own rigPlanToValue, so it always reads back;
+	// one that did not would be a bug in the document's reader or writer, and the plan is left as it was.
+	bool Document::restore(const lain::data::Value& state)
+	{
+		lain::data::StrictRead<rp::RigPlan> read = rp::rigPlanFromValue(state);
+		if (!read.value)
+			return false;
+		plan = std::move(*read.value);
+		look();
+		m_unrecorded = false; // the step itself is history already
+		return true;
+	}
+
+	bool Document::undo()
+	{
+		settle(false);
+		return m_history.canUndo() && restore(m_history.undo());
+	}
+
+	bool Document::redo()
+	{
+		settle(false);
+		return m_history.canRedo() && restore(m_history.redo());
+	}
+
+	std::vector<std::string> Document::save(const fs::path& path)
+	{
+		look(); // what is written is what was seen, so the next settle finds nothing unsaved
+		const fs::path absolute = fs::absolute(path);
+		lain::data::Value value = m_seen;
+		rp::relativizePaths(value, absolute.parent_path());
+		if (!lain::io::data::save(lain::core::Uri::fromPath(absolute), value))
+			return {lain::string::format("{}: could not be written", absolute.string())};
+		m_path = absolute;
+		m_dirty = false;
+		return {};
+	}
 
 	rp::RigPlan newPlan()
 	{
@@ -50,10 +151,7 @@ namespace rigplan
 
 	Document newDocument()
 	{
-		Document document;
-		document.plan = newPlan();
-		document.history.reset(snapshot(document.plan));
-		return document;
+		return Document(newPlan());
 	}
 
 	lain::data::StrictRead<rp::RigPlan> readPlan(const fs::path& path)
@@ -74,23 +172,7 @@ namespace rigplan
 		lain::data::StrictRead<rp::RigPlan> read = readPlan(path);
 		if (!read.value)
 			return {std::nullopt, std::move(read.problems)};
-		Document document;
-		document.plan = std::move(*read.value);
-		document.path = fs::absolute(path);
-		document.history.reset(snapshot(document.plan));
-		return {std::move(document), {}};
-	}
-
-	std::vector<std::string> saveDocument(Document& document, const fs::path& path)
-	{
-		const fs::path absolute = fs::absolute(path);
-		lain::data::Value value = rp::rigPlanToValue(document.plan);
-		rp::relativizePaths(value, absolute.parent_path());
-		if (!lain::io::data::save(lain::core::Uri::fromPath(absolute), value))
-			return {lain::string::format("{}: could not be written", absolute.string())};
-		document.path = absolute;
-		document.dirty = false;
-		return {};
+		return {Document(std::move(*read.value), fs::absolute(path)), {}};
 	}
 
 	lain::data::StrictRead<rp::Specifications> readCatalogue(const fs::path& path)
@@ -131,46 +213,5 @@ namespace rigplan
 			return failed;
 		}
 		return result;
-	}
-
-	lain::data::Value snapshot(const rp::RigPlan& plan)
-	{
-		return rp::rigPlanToValue(plan);
-	}
-
-	void commit(Document& document)
-	{
-		if (!document.pendingSnapshot)
-			return;
-		document.history.push(snapshot(document.plan));
-		document.pendingSnapshot = false;
-	}
-
-	// The plan a snapshot holds. A snapshot is this build's own rigPlanToValue, so it always reads back;
-	// one that did not would be a bug in the document's reader or writer, and the plan is left as it was.
-	static bool restore(Document& document, const lain::data::Value& state)
-	{
-		lain::data::StrictRead<rp::RigPlan> read = rp::rigPlanFromValue(state);
-		if (!read.value)
-			return false;
-		document.plan = std::move(*read.value);
-		document.dirty = true;
-		document.pendingSnapshot = false; // the step itself is history already
-		return true;
-	}
-
-	bool undo(Document& document)
-	{
-		commit(document); // an edit not yet recorded is a step to come back to
-		if (!document.history.canUndo())
-			return false;
-		return restore(document, document.history.undo());
-	}
-
-	bool redo(Document& document)
-	{
-		if (!document.history.canRedo())
-			return false;
-		return restore(document, document.history.redo());
 	}
 } // namespace rigplan

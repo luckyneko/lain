@@ -19,7 +19,8 @@ and overrides it where they differ.
   run on 2026-11-19, 1720/1720. After the render redesign and its cleanup, 2026-12-22: **1748/1748**
   macOS Release; after the rigplan library's review, the same day, **1755/1755**; after the five fixes
   of the M15 review, 2026-12-24, **1758/1758**; after the first three lanes of its owed work were
-  merged, the same day, **1763/1763**. None of these has been run by CI. CI was last green on all
+  merged, the same day, **1763/1763**; after the next three's first items, the same day, **1780/1780**.
+  None of these has been run by CI. CI was last green on all
   eight jobs at `3a2ca1a`
   ([run 50987148954](https://github.com/luckyneko/lain/actions/runs/50987148954)), the redesign and its
   cleanup; GCC is built only there. gui-mode is verified by the repo owner's eyeball on a Metal machine,
