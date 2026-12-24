@@ -12,6 +12,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -104,6 +105,28 @@ TEST_CASE("Frame All holds everything, and Frame Selected the selection", "[rigp
 	CHECK(inside(*camera, d.layout.cameras[0].planFromCamera->translation()));
 	CHECK(camera->upper.x - camera->lower.x >= 0.5 - 1e-12);
 	CHECK(camera->upper.x - camera->lower.x < 1.0);
+
+	// Found in the layout by its identity, whatever order the layout lists the cameras in.
+	rp::NominalLayout reversed = d.layout;
+	std::reverse(reversed.cameras.begin(), reversed.cameras.end());
+	const std::optional<rigplan::Bounds> same =
+		rigplan::boundsOfSelection(d.plan, reversed, d.scene, Selection::object(Selected::Camera, editorplan::cam1Id));
+	REQUIRE(same);
+	CHECK(same->lower == camera->lower);
+	CHECK(same->upper == camera->upper);
+
+	// Nothing to frame of what the layout has no pose for; everything else is framed still.
+	rp::NominalLayout lacking = d.layout;
+	lacking.cameras.erase(lacking.cameras.begin());
+	lacking.lights.clear();
+	lacking.mounts.erase(editorplan::bracketId);
+	for (const Selection& s : {Selection::object(Selected::Camera, editorplan::cam1Id), Selection::object(Selected::Light, editorplan::lightId),
+							   Selection::object(Selected::Mount, editorplan::bracketId)})
+	{
+		CHECK(rigplan::boundsOfSelection(d.plan, d.layout, d.scene, s));
+		CHECK_FALSE(rigplan::boundsOfSelection(d.plan, lacking, d.scene, s));
+	}
+	CHECK(rigplan::boundsOfSelection(d.plan, lacking, d.scene, Selection::object(Selected::Camera, editorplan::cam2Id)));
 
 	// A mount: its pole, and the cameras on it.
 	const std::optional<rigplan::Bounds> pole = rigplan::boundsOfSelection(d.plan, d.layout, d.scene, Selection::object(Selected::Mount, editorplan::poleId));

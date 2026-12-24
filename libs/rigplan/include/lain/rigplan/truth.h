@@ -64,7 +64,7 @@ namespace lain::rigplan
 
 	// The camera the truth's rig is relative to: the rig plan's reference, or its first camera when it
 	// names none. Null when there is no camera.
-	const RealisedCamera* referenceCamera(const Realisation& realisation);
+	const PosedCamera* referenceCamera(const Realisation& realisation);
 
 	// `poses` as a registered rig (CONTEXT.md, "Registered rig") relative to the camera named
 	// `reference`: every camera's transform from that one's, metric, each named by its name, which is

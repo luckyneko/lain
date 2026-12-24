@@ -89,9 +89,9 @@ namespace lain::rigplan
 		return grid;
 	}
 
-	std::vector<VisibilityCamera> visibilityCameras(const NominalLayout& layout)
+	std::vector<PosedCamera> visibilityCameras(const NominalLayout& layout)
 	{
-		std::vector<VisibilityCamera> cameras;
+		std::vector<PosedCamera> cameras;
 		for (const NominalLayout::Camera& camera : layout.cameras)
 		{
 			if (camera.planFromCamera && camera.model)

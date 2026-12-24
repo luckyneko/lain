@@ -94,7 +94,7 @@ TEST_CASE("a rig plan reads back as it was written, and writes back the same", "
 		REQUIRE(x.planFromCamera.rotation() == y.planFromCamera.rotation());
 		REQUIRE(x.planFromCamera.translation() == y.planFromCamera.translation());
 	}
-	REQUIRE(a.realisation->lights[0].planFromLight.translation() == b.realisation->lights[0].planFromLight.translation());
+	REQUIRE(a.realisation->lights.at(testplan::lightId).translation() == b.realisation->lights.at(testplan::lightId).translation());
 	// A build holds the plan it is of, whole: a RigPlan has no comparison of its own, so by its document.
 	REQUIRE(lain::rigplan::rigPlanToValue(a.realisation->plan) == document);
 

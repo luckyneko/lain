@@ -169,11 +169,8 @@ namespace rigplan
 	}
 
 	static void light(std::vector<OverlayLine>& out, const rp::RigPlan& plan, const rp::PlacedLight& placed,
-					  const rp::NominalLayout::Light& laid, const OverlayOptions& options)
+					  const math::RigidTransformd& pose, const OverlayOptions& options)
 	{
-		if (!laid.planFromLight)
-			return;
-		const math::RigidTransformd& pose = *laid.planFromLight;
 		const lain::image::ColorRGBf colour = selected(placed, options.selection) ? kSelectedColour : kLightColour;
 		marker(out, pose.translation(), colour);
 
@@ -234,18 +231,24 @@ namespace rigplan
 									  const OverlayOptions& options)
 	{
 		std::vector<OverlayLine> out;
-		// The layout lists each in the plan's own order, one for one.
-		for (std::size_t i = 0; i < plan.cameras.size() && i < layout.cameras.size(); ++i)
-			camera(out, plan, plan.cameras[i], layout.cameras[i], options);
-		for (std::size_t i = 0; i < plan.lights.size() && i < layout.lights.size(); ++i)
-			light(out, plan, plan.lights[i], layout.lights[i], options);
-		// A fixed point has no geometry of its own, so a cross marks it.
-		for (std::size_t i = 0; i < plan.mounts.size() && i < layout.mounts.size(); ++i)
+		for (const rp::PlacedCamera& placed : plan.cameras)
 		{
-			if (!std::holds_alternative<rp::FixedPoint>(plan.mounts[i].kind) || !layout.mounts[i].planFromMount)
+			if (const rp::NominalLayout::Camera* laid = rp::findCamera(layout, placed.id))
+				camera(out, plan, placed, *laid, options);
+		}
+		for (const rp::PlacedLight& placed : plan.lights)
+		{
+			if (const math::RigidTransformd* pose = rp::findPose(layout.lights, placed.id))
+				light(out, plan, placed, *pose, options);
+		}
+		// A fixed point has no geometry of its own, so a cross marks it.
+		for (const rp::Mount& mount : plan.mounts)
+		{
+			const math::RigidTransformd* pose = rp::findPose(layout.mounts, mount.id);
+			if (!pose || !std::holds_alternative<rp::FixedPoint>(mount.kind))
 				continue;
-			const math::Vec3d at = layout.mounts[i].planFromMount->translation();
-			const bool chosen = options.selection.kind == Selected::Mount && options.selection.id == plan.mounts[i].id;
+			const math::Vec3d at = pose->translation();
+			const bool chosen = options.selection.kind == Selected::Mount && options.selection.id == mount.id;
 			for (const math::Vec3d axis : {math::Vec3d{1.0, 0.0, 0.0}, math::Vec3d{0.0, 1.0, 0.0}, math::Vec3d{0.0, 0.0, 1.0}})
 				line(out, at - axis * kMarkerRadius, at + axis * kMarkerRadius, chosen ? kSelectedColour : kMountColour);
 		}

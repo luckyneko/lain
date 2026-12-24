@@ -182,7 +182,7 @@ TEST_CASE("a ray through the board meets it at its frame, and the wall behind it
 	REQUIRE(assets.problems().empty());
 
 	// The pixel where cam0 sees the centre of the board's squares at frame 0, 0.875 m in front of it.
-	const RealisedCamera& cam0 = realised.realisation->cameras[0];
+	const PosedCamera& cam0 = realised.realisation->cameras[0];
 	const math::Vec3d centre = plan.boards[0].path.keys[0].position;
 	const math::Vec3d inCamera = cam0.planFromCamera.inverse().apply(centre);
 	const camera::Projection<double> seen = camera::project(cam0.model, inCamera.x, inCamera.y, inCamera.z);

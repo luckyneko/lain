@@ -29,9 +29,9 @@ namespace rigplan
 												 : none;
 	}
 
-	const std::vector<rp::VisibilityCamera>& VisibilitySchedule::cameras() const
+	const std::vector<rp::PosedCamera>& VisibilitySchedule::cameras() const
 	{
-		static const std::vector<rp::VisibilityCamera> none;
+		static const std::vector<rp::PosedCamera> none;
 		return m_shown ? m_shown->request.cameras : m_making ? m_making->request.cameras
 															 : none;
 	}
@@ -118,7 +118,7 @@ namespace rigplan
 	{
 		Camera& camera = made.cameras[c];
 		camera.stage = Stage::Drawing;
-		const rp::VisibilityCamera& counted = made.request.cameras[c];
+		const rp::PosedCamera& counted = made.request.cameras[c];
 		camera.cube.emplace(counted.model, counted.planFromCamera, m_faceSize);
 		camera.delivered.assign(camera.cube->faces(), false);
 	}

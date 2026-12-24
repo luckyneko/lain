@@ -83,6 +83,46 @@ TEST_CASE("a camera's frustum is drawn from its optical centre to where its mode
 	}
 }
 
+TEST_CASE("each camera's overlay stands where the layout has that camera, in whatever order it lists them", "[rigplan][overlays]")
+{
+	const rp::RigPlan plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
+	rp::NominalLayout layout = rp::nominalLayout(plan);
+	rigplan::OverlayOptions options;
+	options.selection = Selection::object(Selected::Camera, editorplan::cam1Id);
+	const std::vector<rigplan::OverlayLine> lines = rigplan::overlays(plan, layout, rp::SceneResult{}, options);
+	std::reverse(layout.cameras.begin(), layout.cameras.end());
+	const std::vector<rigplan::OverlayLine> reversed = rigplan::overlays(plan, layout, rp::SceneResult{}, options);
+	CHECK(std::equal(lines.begin(), lines.end(), reversed.begin(), reversed.end(), [](const rigplan::OverlayLine& a, const rigplan::OverlayLine& b)
+					 { return a.from == b.from && a.to == b.to && a.colour == b.colour; }));
+}
+
+TEST_CASE("what the layout has no pose for has no overlay, and the rest keep theirs", "[rigplan][overlays]")
+{
+	const rp::RigPlan plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});
+	const rp::NominalLayout layout = rp::nominalLayout(plan);
+	const auto count = [&](const rp::NominalLayout& drawn, const lain::image::ColorRGBf& colour)
+	{
+		const std::vector<rigplan::OverlayLine> lines = rigplan::overlays(plan, drawn, rp::SceneResult{}, {});
+		return std::count_if(lines.begin(), lines.end(), [&](const rigplan::OverlayLine& s)
+							 { return s.colour == colour; });
+	};
+	const auto cameras = count(layout, rigplan::kCameraColour);
+	const auto paths = count(layout, rigplan::kPathColour);
+	REQUIRE(cameras > 0);
+	REQUIRE(paths > 0);
+	REQUIRE(count(layout, rigplan::kLightColour) > 0);
+	REQUIRE(count(layout, rigplan::kMountColour) == 3); // the bracket's cross
+
+	rp::NominalLayout lacking = layout;
+	lacking.cameras.erase(lacking.cameras.begin());
+	lacking.lights.clear();
+	lacking.mounts.erase(editorplan::bracketId);
+	CHECK(count(lacking, rigplan::kCameraColour) == cameras / 2); // cam2, through the same lens
+	CHECK(count(lacking, rigplan::kLightColour) == 0);
+	CHECK(count(lacking, rigplan::kMountColour) == 0);
+	CHECK(count(lacking, rigplan::kPathColour) == paths);
+}
+
 TEST_CASE("what is selected is drawn in the highlight colour, and nothing else is", "[rigplan][overlays]")
 {
 	const rp::RigPlan plan = editorplan::plan(lain::core::Uri{"/assets/chair.obj"});

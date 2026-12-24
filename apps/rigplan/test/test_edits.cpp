@@ -111,9 +111,9 @@ TEST_CASE("a duplicate is a new unit: a new identity, a new name, its own draws"
 	INFO(firstProblem(p));
 	const rp::RealisationResult realised = rp::realise(p);
 	REQUIRE(realised.realisation.has_value());
-	const rp::RealisedCamera* drawnOriginal = nullptr;
-	const rp::RealisedCamera* drawnCopy = nullptr;
-	for (const rp::RealisedCamera& c : realised.realisation->cameras)
+	const rp::PosedCamera* drawnOriginal = nullptr;
+	const rp::PosedCamera* drawnCopy = nullptr;
+	for (const rp::PosedCamera& c : realised.realisation->cameras)
 	{
 		if (c.id == original->id)
 			drawnOriginal = &c;

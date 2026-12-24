@@ -194,7 +194,7 @@ namespace lain::rigplan
 		// Every camera drawn through once here, seeing nothing, to be sure it can be: a refusal found an
 		// hour into a capture is a capture lost. A renderer holds one ray table at a time (it is large, a
 		// direction per pixel corner), so each is built again when its camera's frames are drawn.
-		for (const RealisedCamera& realised : realisation.cameras)
+		for (const PosedCamera& realised : realisation.cameras)
 		{
 			const render::Result tried = renderer.render(light, render::Scene{}, render::Camera{realised.model, realised.planFromCamera});
 			if (!tried.drawn())
@@ -254,7 +254,7 @@ namespace lain::rigplan
 		for (std::size_t c = 0; c < cameras.size() && problems.empty() && !writeFailed; ++c)
 		{
 			const detail::OutputCamera& camera = cameras[c];
-			const RealisedCamera& realised = realisation.cameras[c];
+			const PosedCamera& realised = realisation.cameras[c];
 			const render::Camera through{realised.model, realised.planFromCamera};
 			const string::Pattern pattern(framePattern(plan.timeline.frames, camera.formatKey));
 			const fs::path folder = out / "rig" / realised.name;

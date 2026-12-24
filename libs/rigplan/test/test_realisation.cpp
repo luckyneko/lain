@@ -13,8 +13,8 @@
 #include <vector>
 
 using lain::math::Vec3d;
+using lain::rigplan::PosedCamera;
 using lain::rigplan::RealisationResult;
-using lain::rigplan::RealisedCamera;
 using lain::rigplan::RigPlan;
 
 static lain::rigplan::Realisation realised(const RigPlan& plan)
@@ -28,9 +28,9 @@ static lain::rigplan::Realisation realised(const RigPlan& plan)
 
 // The name by value: a string literal bound to a const std::string& is a temporary, and GCC 13's
 // -Wdangling-reference then calls the returned reference dangling, though it points into `r`.
-static const RealisedCamera& cameraNamed(const lain::rigplan::Realisation& r, std::string_view name)
+static const PosedCamera& cameraNamed(const lain::rigplan::Realisation& r, std::string_view name)
 {
-	const auto it = std::find_if(r.cameras.begin(), r.cameras.end(), [&](const RealisedCamera& c)
+	const auto it = std::find_if(r.cameras.begin(), r.cameras.end(), [&](const PosedCamera& c)
 								 { return c.name == name; });
 	REQUIRE(it != r.cameras.end());
 	return *it;
@@ -48,7 +48,7 @@ static std::vector<double> distortionOf(const lain::camera::CameraModel& model)
 }
 
 // The same unit, to the last bit: model and pose.
-static void requireIdentical(const RealisedCamera& a, const RealisedCamera& b)
+static void requireIdentical(const PosedCamera& a, const PosedCamera& b)
 {
 	const lain::camera::Intrinsics& ia = a.model.intrinsics();
 	const lain::camera::Intrinsics& ib = b.model.intrinsics();
@@ -120,7 +120,7 @@ TEST_CASE("a hand-placed camera is where it was put", "[rigplan][realisation]")
 	p.specifications.sensors[0].body.opticalCentre = {0.0, 0.0, 0.05};
 	p.cameras[0].aim = {0.0, -10.0, 0.0};
 	const lain::rigplan::Realisation r = realised(p); // held: cameraNamed returns a reference into it
-	const RealisedCamera& cam0 = cameraNamed(r, "cam0");
+	const PosedCamera& cam0 = cameraNamed(r, "cam0");
 
 	const double c = std::cos(lain::math::radians(10.0)), s = std::sin(lain::math::radians(10.0));
 	const Vec3d forward{-c, 0.0, -s};
@@ -136,7 +136,7 @@ TEST_CASE("at scales of 0 a realisation is the nominal rig plan exactly", "[rigp
 
 	// Every model is the nominal model, to the last bit.
 	const auto nominal = lain::rigplan::nominalModel(p.specifications.sensors[0], p.specifications.lenses[0]);
-	for (const RealisedCamera& camera : zero.cameras)
+	for (const PosedCamera& camera : zero.cameras)
 	{
 		REQUIRE(camera.model.intrinsics().fx == nominal.model->intrinsics().fx);
 		REQUIRE(camera.model.intrinsics().cx == nominal.model->intrinsics().cx);
@@ -215,11 +215,11 @@ TEST_CASE("sweeping a scale degrades the same build steadily", "[rigplan][realis
 	// first order: the second-order part is a yaw of about 0.02 rad times an offset of about 5 mm.
 	RigPlan p = testplan::plan();
 	p.scales = {};
-	const RealisedCamera nominal = cameraNamed(realised(p), "cam1");
+	const PosedCamera nominal = cameraNamed(realised(p), "cam1");
 	p.scales.intrinsic = 1.0;
-	const RealisedCamera full = cameraNamed(realised(p), "cam1");
+	const PosedCamera full = cameraNamed(realised(p), "cam1");
 	p.scales.intrinsic = 0.5;
-	const RealisedCamera half = cameraNamed(realised(p), "cam1");
+	const PosedCamera half = cameraNamed(realised(p), "cam1");
 
 	const double fullShift = full.model.intrinsics().fx - nominal.model.intrinsics().fx;
 	const double halfShift = half.model.intrinsics().fx - nominal.model.intrinsics().fx;
@@ -238,18 +238,18 @@ TEST_CASE("at full scale every parameter stays within its tolerance", "[rigplan]
 	const lain::rigplan::Realisation r = realised(p);
 	const auto nominal = lain::rigplan::nominalModel(p.specifications.sensors[0], p.specifications.lenses[0]);
 	const double fx = nominal.model->intrinsics().fx, cx = nominal.model->intrinsics().cx;
-	for (const RealisedCamera& camera : r.cameras)
+	for (const PosedCamera& camera : r.cameras)
 	{
 		REQUIRE(std::abs(camera.model.intrinsics().fx / fx - 1.0) <= 0.01);
 		REQUIRE(camera.model.intrinsics().fx == camera.model.intrinsics().fy); // one focal length moves both
 		REQUIRE(std::abs(camera.model.intrinsics().cx - cx) <= 10.0);		   // 20 um over 2 um pixels
 	}
 	// A pole moves across the floor, never into it.
-	const Vec3d pole = r.mounts[0].planFromMount.translation();
+	const Vec3d pole = r.mounts.at(testplan::poleId).translation();
 	REQUIRE(std::abs(pole.x - 2.0) <= 0.010);
 	REQUIRE(std::abs(pole.y - 3.0) <= 0.010);
 	REQUIRE(pole.z == 0.0);
-	const Vec3d wall = r.mounts[1].planFromMount.translation();
+	const Vec3d wall = r.mounts.at(testplan::wallId).translation();
 	REQUIRE(wall.z != 2.8); // a fixed point's height varies
 	REQUIRE(std::abs(wall.z - 2.8) <= 0.010);
 }
@@ -288,8 +288,8 @@ TEST_CASE("a light shines from where its mount and placement put it", "[rigplan]
 	// The east wall's bracket at (6, 3, 2.8), turned 90 so its +Y is the plan's -X, the spot tilted
 	// 45 degrees down.
 	const double h = std::sqrt(0.5);
-	REQUIRE(near(r.lights[0].planFromLight.translation(), {6.0, 3.0, 2.8}));
-	REQUIRE(near(r.lights[0].planFromLight.rotate({0.0, 0.0, 1.0}), {-h, 0.0, -h}));
+	REQUIRE(near(r.lights.at(testplan::lightId).translation(), {6.0, 3.0, 2.8}));
+	REQUIRE(near(r.lights.at(testplan::lightId).rotate({0.0, 0.0, 1.0}), {-h, 0.0, -h}));
 }
 
 TEST_CASE("a rig plan with a problem is not realised", "[rigplan][realisation]")

@@ -74,7 +74,7 @@ TEST_CASE("Realised is the camera realise() builds, or its refusal; Nominal work
 	REQUIRE(rp::check(p).empty());
 	const rp::RealisationResult drawn = rp::realise(p);
 	REQUIRE(drawn.realisation);
-	const rp::RealisedCamera& truth = drawn.realisation->cameras.front();
+	const rp::PosedCamera& truth = drawn.realisation->cameras.front();
 	REQUIRE(truth.id == editorplan::cam1Id);
 
 	const rigplan::LookThrough realised = rigplan::lookThrough(p, editorplan::cam1Id, LookModel::Realised);
@@ -147,11 +147,7 @@ TEST_CASE("the scene looked through as Realised is the build's, its pole where t
 		if (owner.object != rp::SceneObject::Pole)
 			continue;
 		++poles;
-		for (const rp::RealisedMount& mount : drawn.realisation->mounts)
-		{
-			if (mount.id == owner.id)
-				CHECK(built.instances[i].instance.worldFromMesh == mount.planFromMount.matrix());
-		}
+		CHECK(built.instances[i].instance.worldFromMesh == drawn.realisation->mounts.at(owner.id).matrix());
 		CHECK(built.instances[i].instance.worldFromMesh != meant.instances[i].instance.worldFromMesh);
 	}
 	CHECK(poles > 0);

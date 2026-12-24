@@ -44,7 +44,7 @@ TEST_CASE("a camera's ray meets the wall it looks at, at the pixel's own point",
 
 	// Corners and centre of the image: the lens bends each ray, so each is held to its own pixel through
 	// the realised model rather than to a pinhole's.
-	const RealisedCamera& cam0 = realised.realisation->cameras[0];
+	const PosedCamera& cam0 = realised.realisation->cameras[0];
 	for (const math::Vec2d& pixel : {math::Vec2d{0.0, 0.0}, math::Vec2d{1279.0, 0.0}, math::Vec2d{0.0, 719.0}, math::Vec2d{1279.0, 719.0},
 									 math::Vec2d{639.5, 359.5}, math::Vec2d{200.0, 600.0}})
 	{
@@ -74,7 +74,7 @@ TEST_CASE("a pole stands in the still scene where its mount was realised, and hi
 
 	// Its draw moved it: aimed along that move, a pole left where it was meant would be met that much
 	// nearer or further.
-	const math::Vec2d axis{realised.realisation->mounts[0].planFromMount.translation()};
+	const math::Vec2d axis{realised.realisation->mounts.at(testplan::poleId).translation()};
 	const math::Vec2d moved = axis - math::Vec2d{2.0, 3.0};
 	REQUIRE(math::length(moved) > 2e-3);
 	const math::Vec2d away = moved / math::length(moved);

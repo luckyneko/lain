@@ -50,7 +50,7 @@ namespace rigplan
 		struct Request
 		{
 			lain::rigplan::VisibilityGrid grid;
-			std::vector<lain::rigplan::VisibilityCamera> cameras;
+			std::vector<lain::rigplan::PosedCamera> cameras;
 		};
 
 		struct Progress
@@ -87,7 +87,7 @@ namespace rigplan
 
 		// The map shown, the cameras it counted, and a version that changes whenever it does.
 		const lain::rigplan::VisibilityMap& map() const;
-		const std::vector<lain::rigplan::VisibilityCamera>& cameras() const;
+		const std::vector<lain::rigplan::PosedCamera>& cameras() const;
 		std::uint64_t shownVersion() const { return m_shownVersion; }
 
 		// The revision of the map under way, or of the one shown when none is; 0 before any.

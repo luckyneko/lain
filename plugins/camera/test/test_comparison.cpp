@@ -110,7 +110,7 @@ static Capture captureOf(acm::Device& device, const fs::path& dir)
 	Capture c;
 	c.scene = rigplan::testing::captureScene(plan, options);
 	std::vector<media::FrameSequence> sequences;
-	for (const rigplan::RealisedCamera& camera : c.scene.realisation.cameras)
+	for (const rigplan::PosedCamera& camera : c.scene.realisation.cameras)
 	{
 		std::optional<media::FrameSequence> footage = io::sequence::open(core::Uri::fromPath(capture / "rig" / camera.name));
 		INFO(camera.name);
@@ -146,7 +146,7 @@ static Capture captureOf(acm::Device& device, const fs::path& dir)
 	REQUIRE(c.poses.size() == c.scene.realisation.cameras.size());
 	for (std::size_t i = 0; i < c.poses.size(); ++i)
 	{
-		const rigplan::RealisedCamera& built = c.scene.realisation.cameras[i];
+		const rigplan::PosedCamera& built = c.scene.realisation.cameras[i];
 		CHECK(c.identities[i].value == built.name);
 		CHECK(c.poses[i].name == built.name);
 		CHECK(math::length(c.poses[i].planFromCamera.translation() - built.planFromCamera.translation()) < 1e-12);
@@ -169,9 +169,9 @@ static std::vector<registration::RigCamera> camerasOf(const Capture& c)
 }
 
 // The camera of the build a capture's camera was rendered as.
-static const rigplan::RealisedCamera& realised(const Capture& c, const capture::CameraIdentity& camera)
+static const rigplan::PosedCamera& realised(const Capture& c, const capture::CameraIdentity& camera)
 {
-	for (const rigplan::RealisedCamera& r : c.scene.realisation.cameras)
+	for (const rigplan::PosedCamera& r : c.scene.realisation.cameras)
 	{
 		if (r.name == camera.value)
 			return r;
@@ -180,7 +180,7 @@ static const rigplan::RealisedCamera& realised(const Capture& c, const capture::
 }
 
 // Where a realised camera sees a plan-frame point, or nothing.
-static std::optional<math::Vec2d> projectInto(const rigplan::RealisedCamera& camera, const math::Vec3d& point)
+static std::optional<math::Vec2d> projectInto(const rigplan::PosedCamera& camera, const math::Vec3d& point)
 {
 	const math::Vec3d inCamera = camera.planFromCamera.inverse().apply(point);
 	return project(camera.model, inCamera);
@@ -349,7 +349,7 @@ TEST_CASE("one rig registered with a board and without one agrees with itself an
 	double hidden = 0;
 	for (std::size_t v = 0; v < tracks.views.size(); ++v)
 	{
-		const rigplan::RealisedCamera& camera = realised(c, tracks.views[v].camera);
+		const rigplan::PosedCamera& camera = realised(c, tracks.views[v].camera);
 		std::size_t points = 0, covered = 0;
 		for (int y = 8; y < 720; y += 16)
 		{

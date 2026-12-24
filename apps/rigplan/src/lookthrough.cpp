@@ -52,18 +52,14 @@ namespace rigplan
 		if (model == LookModel::Nominal)
 		{
 			const rp::NominalLayout layout = rp::nominalLayout(plan);
-			for (const rp::NominalLayout::Camera& c : layout.cameras)
-			{
-				if (c.id != camera)
-					continue;
-				if (c.planFromCamera)
-					look.planFromCamera = *c.planFromCamera;
-				else
-					look.problems.push_back(format("camera '{}' has no pose as planned: see Issues", look.name));
-				look.model = c.model;
-				if (!c.model)
-					look.problems.push_back(format("camera '{}' has no nominal model: see Issues", look.name));
-			}
+			const rp::NominalLayout::Camera& laid = *rp::findCamera(layout, camera); // a layout has every camera of its plan
+			if (laid.planFromCamera)
+				look.planFromCamera = *laid.planFromCamera;
+			else
+				look.problems.push_back(format("camera '{}' has no pose as planned: see Issues", look.name));
+			look.model = laid.model;
+			if (!laid.model)
+				look.problems.push_back(format("camera '{}' has no nominal model: see Issues", look.name));
 			return look;
 		}
 
@@ -76,7 +72,7 @@ namespace rigplan
 				look.problems.push_back(diagnostic.detail);
 			return look;
 		}
-		for (const rp::RealisedCamera& c : drawn.realisation->cameras)
+		for (const rp::PosedCamera& c : drawn.realisation->cameras)
 		{
 			if (c.id != camera)
 				continue;

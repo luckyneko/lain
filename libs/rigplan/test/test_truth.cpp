@@ -63,7 +63,7 @@ TEST_CASE("a board's corners in view are where the realised model projects them"
 	REQUIRE(cam0.name == "cam0");
 	REQUIRE(cam0.inView.size() == corners);
 
-	const lain::rigplan::RealisedCamera& camera = realisation.cameras[0];
+	const lain::rigplan::PosedCamera& camera = realisation.cameras[0];
 	const RigidTransformd cameraFromBoard = camera.planFromCamera.inverse() * truth[0].planFromBoard;
 	const auto nominal = lain::rigplan::nominalModel(plan.specifications.sensors[0], plan.specifications.lenses[0]);
 	REQUIRE(nominal.model.has_value());
@@ -126,7 +126,7 @@ TEST_CASE("the truth's rig is relative to the reference camera, metric, named by
 	const RigidTransformd reference = *rig.referenceFromCamera({"cam0"});
 	REQUIRE(reference.rotation() == lain::math::Quatd{1.0, 0.0, 0.0, 0.0});
 	REQUIRE(reference.translation() == Vec3d{0.0});
-	for (const lain::rigplan::RealisedCamera& camera : realisation.cameras)
+	for (const lain::rigplan::PosedCamera& camera : realisation.cameras)
 	{
 		const RigidTransformd expected = realisation.cameras[0].planFromCamera.inverse() * camera.planFromCamera;
 		const RigidTransformd got = *rig.referenceFromCamera({camera.name});

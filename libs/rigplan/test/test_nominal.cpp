@@ -26,6 +26,20 @@ static void requireSame(const lain::math::RigidTransformd& a, const lain::math::
 	CHECK(a.rotation() == b.rotation());
 }
 
+// Two maps of `count` poses that hold the same objects at the same poses.
+static void requireSame(const lain::rigplan::Poses& a, const lain::rigplan::Poses& b, std::size_t count)
+{
+	REQUIRE(a.size() == count);
+	REQUIRE(b.size() == count);
+	for (const auto& [id, pose] : a)
+	{
+		INFO(id.toString());
+		const lain::math::RigidTransformd* other = lain::rigplan::findPose(b, id);
+		REQUIRE(other);
+		requireSame(pose, *other);
+	}
+}
+
 static std::vector<double> coefficientsOf(const lain::camera::CameraModel& model)
 {
 	return std::visit([](const auto& d)
@@ -68,14 +82,7 @@ TEST_CASE("a plan's nominal layout is where realise puts everything at scales of
 		REQUIRE(result.realisation.has_value());
 		const lain::rigplan::Realisation& realisation = *result.realisation;
 
-		REQUIRE(layout.mounts.size() == realisation.mounts.size());
-		for (std::size_t i = 0; i < layout.mounts.size(); ++i)
-		{
-			INFO("mount " << i);
-			CHECK(layout.mounts[i].id == realisation.mounts[i].id);
-			REQUIRE(layout.mounts[i].planFromMount.has_value());
-			requireSame(*layout.mounts[i].planFromMount, realisation.mounts[i].planFromMount);
-		}
+		requireSame(layout.mounts, realisation.mounts, plan.mounts.size());
 		REQUIRE(layout.cameras.size() == realisation.cameras.size());
 		for (std::size_t i = 0; i < layout.cameras.size(); ++i)
 		{
@@ -92,12 +99,7 @@ TEST_CASE("a plan's nominal layout is where realise puts everything at scales of
 			CHECK(nominal.cy == realised.cy);
 			CHECK(coefficientsOf(*layout.cameras[i].model) == coefficientsOf(realisation.cameras[i].model));
 		}
-		REQUIRE(layout.lights.size() == realisation.lights.size());
-		for (std::size_t i = 0; i < layout.lights.size(); ++i)
-		{
-			REQUIRE(layout.lights[i].planFromLight.has_value());
-			requireSame(*layout.lights[i].planFromLight, realisation.lights[i].planFromLight);
-		}
+		requireSame(layout.lights, realisation.lights, plan.lights.size());
 	}
 }
 
@@ -159,7 +161,7 @@ TEST_CASE("a nominal layout draws the rest of a plan that check refuses", "[rigp
 		CHECK_FALSE(layout.cameras[1].model.has_value());
 		// Within rounding: the layout's pose takes the step to an optical centre of 0, and a rigid transform
 		// renormalises its rotation as it is made.
-		const lain::math::RigidTransformd mounting = *layout.mounts[0].planFromMount *
+		const lain::math::RigidTransformd mounting = layout.mounts.at(testplan::poleId) *
 													 lain::rigplan::mountFromPlacement(plan.cameras[1].offset, plan.cameras[1].aim);
 		CHECK(lain::math::length(layout.cameras[1].planFromCamera->translation() - mounting.translation()) < 1e-12);
 		CHECK(largestDifference(lain::math::mat3_cast(layout.cameras[1].planFromCamera->rotation()), lain::math::mat3_cast(mounting.rotation())) < 1e-12);
@@ -174,13 +176,75 @@ TEST_CASE("a nominal layout draws the rest of a plan that check refuses", "[rigp
 		CHECK(problemsAbout(plan, testplan::wallId) == std::vector<PlanProblem>{PlanProblem::InvalidMount});
 
 		const NominalLayout layout = lain::rigplan::nominalLayout(plan);
-		CHECK(layout.mounts[0].planFromMount.has_value());
-		CHECK_FALSE(layout.mounts[1].planFromMount.has_value());
+		CHECK(lain::rigplan::findPose(layout.mounts, testplan::poleId));
+		CHECK_FALSE(lain::rigplan::findPose(layout.mounts, testplan::wallId));
 		CHECK(layout.cameras[0].planFromCamera.has_value());
 		CHECK(layout.cameras[1].planFromCamera.has_value());
 		CHECK_FALSE(layout.cameras[2].planFromCamera.has_value()); // on the wall bracket
 		CHECK(layout.cameras[2].model.has_value());				   // a model is the specification's, wherever it stands
-		CHECK_FALSE(layout.lights[0].planFromLight.has_value());
+		CHECK_FALSE(lain::rigplan::findPose(layout.lights, testplan::lightId));
+	}
+}
+
+TEST_CASE("of what shares an identity, a nominal layout holds the first with a pose", "[rigplan][nominal]")
+{
+	const RigPlan sound = testplan::plan();
+	const NominalLayout expected = lain::rigplan::nominalLayout(sound);
+	const lain::core::Uuid nowhere = testplan::id("0193a6f0-0000-7000-8000-00000000dead");
+
+	SECTION("mounts")
+	{
+		RigPlan plan = sound;
+		lain::rigplan::Mount twin = plan.mounts[0];
+		std::get<lain::rigplan::Pole>(twin.kind).floor = {-1.0, -1.0};
+		plan.mounts.push_back(twin); // after the pole, elsewhere
+		requireSame(lain::rigplan::nominalLayout(plan).mounts, expected.mounts, 2);
+
+		std::get<lain::rigplan::Pole>(twin.kind).floor.x = std::numeric_limits<double>::quiet_NaN();
+		plan.mounts.back() = plan.mounts.front();
+		plan.mounts.front() = twin; // before it, nowhere
+		requireSame(lain::rigplan::nominalLayout(plan).mounts, expected.mounts, 2);
+	}
+	SECTION("cameras")
+	{
+		RigPlan plan = sound;
+		lain::rigplan::PlacedCamera twin = plan.cameras[0];
+		twin.offset.z = 0.5;
+		plan.cameras.push_back(twin); // after cam0, elsewhere
+		const NominalLayout after = lain::rigplan::nominalLayout(plan);
+		REQUIRE(after.cameras.size() == 3);
+		requireSame(*after.cameras[0].planFromCamera, *expected.cameras[0].planFromCamera);
+
+		twin.name = "twin";
+		twin.mount = nowhere;
+		plan.cameras.back() = plan.cameras.front();
+		plan.cameras.front() = twin; // before it, nowhere
+		const NominalLayout before = lain::rigplan::nominalLayout(plan);
+		REQUIRE(before.cameras.size() == 3);
+		const NominalLayout::Camera* held = lain::rigplan::findCamera(before, testplan::cam0Id);
+		REQUIRE(held);
+		CHECK(held->name == "cam0");
+		REQUIRE(held->planFromCamera.has_value());
+		requireSame(*held->planFromCamera, *expected.cameras[0].planFromCamera);
+
+		plan.cameras.back().mount = nowhere; // neither has a pose: still held, without one
+		const NominalLayout neither = lain::rigplan::nominalLayout(plan);
+		REQUIRE(neither.cameras.size() == 3);
+		CHECK(neither.cameras[0].name == "twin");
+		CHECK_FALSE(neither.cameras[0].planFromCamera.has_value());
+	}
+	SECTION("lights")
+	{
+		RigPlan plan = sound;
+		lain::rigplan::PlacedLight twin = plan.lights[0];
+		twin.offset.z = 0.5;
+		plan.lights.push_back(twin); // after the flood, elsewhere
+		requireSame(lain::rigplan::nominalLayout(plan).lights, expected.lights, 1);
+
+		twin.mount = nowhere;
+		plan.lights.back() = plan.lights.front();
+		plan.lights.front() = twin; // before it, nowhere
+		requireSame(lain::rigplan::nominalLayout(plan).lights, expected.lights, 1);
 	}
 }
 

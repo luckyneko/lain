@@ -41,7 +41,7 @@ namespace lain::rigplan::testing
 	// The ray `seen` looks along at `pixel` ((0, 0) the centre of the top-left pixel), from its optical
 	// centre, through its own model: the ray a capture rendered that pixel's centre with (ADR-0028). None
 	// where the model has no ray.
-	inline std::optional<math::Ray3d> rayThrough(const RealisedCamera& seen, const math::Vec2d& pixel)
+	inline std::optional<math::Ray3d> rayThrough(const PosedCamera& seen, const math::Vec2d& pixel)
 	{
 		const camera::Unprojection<double> ray = camera::unproject(seen.model, pixel.x, pixel.y);
 		if (!ray.ok())
@@ -51,7 +51,7 @@ namespace lain::rigplan::testing
 	}
 
 	// What `seen` saw of `scene` at `pixel`, or none.
-	inline std::optional<SceneHit> cast(const SceneResult& scene, const RealisedCamera& seen, const math::Vec2d& pixel)
+	inline std::optional<SceneHit> cast(const SceneResult& scene, const PosedCamera& seen, const math::Vec2d& pixel)
 	{
 		const std::optional<math::Ray3d> ray = rayThrough(seen, pixel);
 		return ray ? cast(scene, *ray) : std::nullopt;
