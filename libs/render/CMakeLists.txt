@@ -38,7 +38,7 @@ acm_embed_shaders(render NAMESPACE lain::render SHADERS
 	shaders/remap.comp
 	shaders/resolve.vert
 	shaders/resolve.frag
-	INCLUDES shaders/frame.glsl shaders/encode.glsl shaders/object.glsl shaders/mark.glsl shaders/hidden.glsl shaders/resolve.glsl
+	INCLUDES shaders/frame.glsl shaders/encode.glsl shaders/object.glsl shaders/mark.glsl shaders/hidden.glsl shaders/resolve.glsl shaders/shared.glsl
 )
 
 target_compile_features(render PUBLIC cxx_std_17)

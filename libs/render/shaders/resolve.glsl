@@ -1,5 +1,5 @@
-// The resolve of a picture drawn through a ray table (ADR-0028): one band of the camera's rows, pushed, which resolve.vert covers and
-// resolve.frag fills from the band's sums. Must match blocks.h's ResolvePush.
+// The resolve of a picture drawn through a ray table (ADR-0028): one band of the camera's rows, pushed,
+// which resolve.vert covers and resolve.frag fills from the band's sums. Must match blocks.h's ResolvePush.
 
 layout(push_constant) uniform Push
 {

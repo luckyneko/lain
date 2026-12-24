@@ -10,11 +10,9 @@
 
 namespace lain::render::detail
 {
-	static constexpr std::uint32_t kGroupSide = 8; // remap.comp's local size
-
 	static std::uint32_t groupsOver(int pixels)
 	{
-		return (std::uint32_t(pixels) + kGroupSide - 1) / kGroupSide;
+		return std::uint32_t((pixels + kGroupSide - 1) / kGroupSide);
 	}
 
 	acm::Error RemapScratch::fit(acm::Device& device, const DeviceRayTable& table)
@@ -45,10 +43,16 @@ namespace lain::render::detail
 		return {};
 	}
 
-	RemapDrawing::RemapDrawing(acm::Device& device, const RemapProgram& program, const RemapScratch& scratch, std::shared_ptr<const DeviceRayTable> table)
-		: m_table(std::move(table))
-		, m_intermediate(scratch.intermediate())
+	RemapDrawing::RemapDrawing(acm::Device& device, const RemapProgram& program, RemapScratch& scratch, std::shared_ptr<const DeviceRayTable> table,
+							   std::uint32_t samples)
+		: m_program(&program)
+		, m_table(std::move(table))
+		, m_samples(samples)
+		, m_error(scratch.fit(device, *m_table))
 	{
+		if (m_error)
+			return;
+		m_intermediate = scratch.intermediate();
 		for (std::size_t b = 0; b < m_table->bands.size(); ++b)
 		{
 			Band band{scratch.sums(b), device.createDescriptorSet(program.sumsLayout()), device.createDescriptorSet(program.remapLayout())};
@@ -59,28 +63,27 @@ namespace lain::render::detail
 		}
 	}
 
-	void RemapDrawing::addTile(acm::CommandBuffer& cmd, const RemapProgram& program, std::size_t t, std::uint32_t samples) const
+	void RemapDrawing::addTile(acm::CommandBuffer& cmd, std::size_t t) const
 	{
 		// What the tile before wrote, made visible to this one's additions.
 		for (const Band& band : m_bands)
 			cmd.bufferBarrier(band.sums, acm::ShaderStage::Compute, acm::ShaderStage::Compute);
 		const RayTable::Tile& tile = m_table->tiles[t];
-		cmd.bindComputePipeline(program.remap());
+		cmd.bindComputePipeline(m_program->remap());
 		for (std::size_t b = 0; b < m_bands.size(); ++b)
 		{
-			const RemapPush push{std::uint32_t(t), samples, std::int32_t(m_table->bands[b].first), std::int32_t(m_table->bands[b].end), std::int32_t(m_table->image.width)};
+			const RemapPush push{std::uint32_t(t), m_samples, std::int32_t(m_table->bands[b].first), std::int32_t(m_table->bands[b].end), std::int32_t(m_table->image.width)};
 			const int first = std::max(tile.pixelFirst.y, push.first);
 			const int end = std::min(tile.pixelEnd.y, push.end);
 			if (first >= end)
 				continue;
-			cmd.bindComputeDescriptorSet(program.remap(), m_bands[b].remapSet);
-			cmd.pushConstants(program.remap(), &push, sizeof(push));
+			cmd.bindComputeDescriptorSet(m_program->remap(), m_bands[b].remapSet);
+			cmd.pushConstants(m_program->remap(), &push, sizeof(push));
 			cmd.dispatch(groupsOver(tile.pixelEnd.x - tile.pixelFirst.x), groupsOver(end - first));
 		}
 	}
 
-	void RemapDrawing::record(acm::CommandBuffer& cmd, const RemapProgram& program, const SceneDrawing& scene,
-							  const acm::Pipeline& surfaces, const image::ColorRGBf& background, std::uint32_t samples) const
+	void RemapDrawing::record(acm::CommandBuffer& cmd, const SceneDrawing& scene, const image::ColorRGBf& background) const
 	{
 		// The render before may still be adding to the sums or resolving them: a fill waits for both.
 		for (const Band& band : m_bands)
@@ -93,22 +96,22 @@ namespace lain::render::detail
 			// Alpha 0 where nothing is drawn, so coverage is summed.
 			cmd.beginRendering(m_intermediate, background.r, background.g, background.b, 0.0f);
 			cmd.setViewportAndScissor(acm::Extent2D{std::uint32_t(tile.last.x - tile.first.x + 1), std::uint32_t(tile.last.y - tile.first.y + 1)});
-			scene.record(cmd, surfaces, std::uint32_t(t));
+			scene.record(cmd, Target::Kind::Light, std::uint32_t(t)); // which the intermediate image is stored as
 			cmd.endRendering();
-			addTile(cmd, program, t, samples);
+			addTile(cmd, t);
 		}
 		// Every tile's additions, made visible to the resolve.
 		for (const Band& band : m_bands)
 			cmd.bufferBarrier(band.sums, acm::ShaderStage::Compute, acm::ShaderStage::Fragment);
 	}
 
-	void RemapDrawing::resolve(acm::CommandBuffer& cmd, const RemapProgram& program, Target::Kind kind, std::uint32_t samples) const
+	void RemapDrawing::resolve(acm::CommandBuffer& cmd, Target::Kind kind) const
 	{
-		const acm::Pipeline& pipeline = program.resolve(kind);
+		const acm::Pipeline& pipeline = m_program->resolve(kind);
 		cmd.bindPipeline(pipeline);
 		for (std::size_t b = 0; b < m_bands.size(); ++b)
 		{
-			const ResolvePush push{m_table->bands[b].first, m_table->bands[b].end, m_table->image.width, m_table->image.height, samples, kind == Target::Kind::Display ? 1u : 0u};
+			const ResolvePush push{m_table->bands[b].first, m_table->bands[b].end, m_table->image.width, m_table->image.height, m_samples, kind == Target::Kind::Display ? 1u : 0u};
 			cmd.bindDescriptorSet(pipeline, m_bands[b].sumsSet);
 			cmd.pushConstants(pipeline, &push, sizeof(push));
 			cmd.draw(6);

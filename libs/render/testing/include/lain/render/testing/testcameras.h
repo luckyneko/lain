@@ -1,11 +1,12 @@
 #pragma once
 
-// Strongly distorted cameras, one per distortion model, for the capture pass's tests: the ray table's
-// and the device pass's in libs/render/test, and the board claim's in plugins/camera/test.
+// Strongly distorted cameras, one per distortion model, for tests of what a camera model's ray table
+// draws: the table's own and its pictures' in libs/render/test, and the board claim's in
+// plugins/camera/test.
 //
 // At scale 1 each is 640x480 with every intrinsic distinct (fx != fy, the principal point off the
 // centre), so a transposed parameter moves the answer. The coefficients are strong where
-// testcamera.h's are mild, since the capture pass has to bend straight lines visibly:
+// testcamera.h's are mild, since a picture through one has to bend straight lines visibly:
 // Brown-Conrady's corner sits at a distorted radius of 1 with a k2 that keeps it from folding, and
 // the fisheye sees about 168 degrees across its diagonal. A scale keeps the field of view and changes
 // the resolution, through camera::scaled, as looking through a camera at a reduced resolution does.

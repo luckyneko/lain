@@ -13,6 +13,7 @@
 #include <archimedes/acmSampler.h>
 
 #include <array>
+#include <cstddef>
 
 namespace lain::render::detail
 {

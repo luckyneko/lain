@@ -60,7 +60,7 @@ namespace lain::render::detail
 		if (problem.empty())
 			problem = table->checkInterpolation(settings.tolerance);
 		if (problem.empty())
-			problem = table->chooseFaces(settings.oversampling);
+			problem = table->chooseFaces();
 		if (!problem.empty())
 			return {nullptr, std::move(problem)};
 		table->cutTiles(settings.maxTileSide);
@@ -144,7 +144,7 @@ namespace lain::render::detail
 		const int j = std::clamp(int(std::floor(b)), 0, h - 1);
 		const double t = a - i;
 		const double s = b - j;
-		const std::size_t row = std::size_t(w) + 1;
+		const std::size_t row = cornerRow();
 		const math::Vec3d c00{m_corners[std::size_t(j) * row + std::size_t(i)]};
 		const math::Vec3d c10{m_corners[std::size_t(j) * row + std::size_t(i) + 1]};
 		const math::Vec3d c01{m_corners[std::size_t(j + 1) * row + std::size_t(i)]};
@@ -339,9 +339,9 @@ namespace lain::render::detail
 	static constexpr std::size_t kFrontOnly = camera::kCubeFaces.size();
 	using CandidateStats = std::array<FaceStats, camera::kCubeFaces.size() + 1>;
 
-	static CandidateStats candidateStats(const std::vector<math::Vec3f>& corners, const camera::ImageGeometry& image)
+	static CandidateStats candidateStats(const RayTable& table)
 	{
-		const std::size_t row = std::size_t(image.width) + 1;
+		const camera::ImageGeometry image = table.model().image();
 		std::vector<CandidateStats> rowStats(image.height);
 		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(image.height),
 					[&](std::ptrdiff_t y)
@@ -349,7 +349,7 @@ namespace lain::render::detail
 						CandidateStats& stats = rowStats[std::size_t(y)];
 						for (std::size_t x = 0; x < image.width; ++x)
 						{
-							const Cell cell = cellAt(corners, row, x, std::size_t(y));
+							const Cell cell = cellAt(table.corners(), table.cornerRow(), x, std::size_t(y));
 							for (std::size_t a = 0; a < camera::kCubeFaces.size(); ++a)
 							{
 								if (member(camera::kCubeFaces[a], cell))
@@ -367,9 +367,9 @@ namespace lain::render::detail
 		return stats;
 	}
 
-	std::string RayTable::chooseFaces(double oversampling)
+	std::string RayTable::chooseFaces()
 	{
-		const CandidateStats stats = candidateStats(m_corners, m_model.image());
+		const CandidateStats stats = candidateStats(*this);
 		double cubeStretch = std::numeric_limits<double>::infinity();
 		for (std::size_t a = 0; a < camera::kCubeFaces.size(); ++a)
 		{
@@ -389,13 +389,13 @@ namespace lain::render::detail
 		{
 			if (!stats[a].any)
 				continue;
-			cubeFaces.push_back(faceOver(camera::kCubeFaces[a], stats[a], oversampling / cubeStretch));
+			cubeFaces.push_back(faceOver(camera::kCubeFaces[a], stats[a], kOversampling / cubeStretch));
 			cubeTexels += texelCount(cubeFaces.back());
 		}
 		// The front face alone, when it can serve every ray in fewer texels.
 		const FaceStats& front = stats[kFrontOnly];
 		const bool frontUsable = front.any && !front.tooWide && front.stretch > 0 && std::isfinite(front.stretch);
-		const Face frontFace = frontUsable ? faceOver(camera::CubeFace::Front, front, oversampling / front.stretch) : Face{};
+		const Face frontFace = frontUsable ? faceOver(camera::CubeFace::Front, front, kOversampling / front.stretch) : Face{};
 		m_cube = !(frontUsable && texelCount(frontFace) <= cubeTexels);
 		m_faces = m_cube ? std::move(cubeFaces) : std::vector<Face>{frontFace};
 

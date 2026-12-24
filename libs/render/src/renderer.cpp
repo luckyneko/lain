@@ -140,9 +140,7 @@ namespace lain::render
 				const detail::View view = table->faces[tile.face].view(camera.worldFromCamera, camera.nearPlane, camera.farPlane, tile.first, tile.last);
 				views.push_back(detail::frameConstants(view, scene.ambient, scene.lights.size(), false));
 			}
-			if (const acm::Error refusal = tiles.fit(*device, *table))
-				return deviceRefused("the drawing", refusal);
-			remapped.emplace(*device, remap, tiles, table);
+			remapped.emplace(*device, remap, tiles, table, target.samples());
 			if (remapped->error())
 				return deviceRefused("the drawing", remapped->error());
 		}
@@ -170,18 +168,18 @@ namespace lain::render
 		if (marksDrawn)
 		{
 			beginDrawing(cmd, distances, scene.background);
-			surfacesDrawn.record(cmd, surfaces.pipeline(Target::Kind::Distance), ownView);
+			surfacesDrawn.record(cmd, Target::Kind::Distance, ownView);
 			cmd.endRendering();
 		}
 		if (remapped)
-			remapped->record(cmd, remap, surfacesDrawn, surfaces.pipeline(Target::Kind::Light), scene.background, target.samples());
+			remapped->record(cmd, surfacesDrawn, scene.background);
 		beginDrawing(cmd, target, scene.background);
 		if (remapped)
-			remapped->resolve(cmd, remap, kind, target.samples());
+			remapped->resolve(cmd, kind);
 		else
-			surfacesDrawn.record(cmd, surfaces.pipeline(kind), ownView);
+			surfacesDrawn.record(cmd, kind, ownView);
 		if (marksDrawn)
-			marksDrawn->record(cmd, marks, kind);
+			marksDrawn->record(cmd, kind);
 		cmd.endRendering();
 		if (const acm::Error failed = cmd.error())
 			return deviceRefused("the drawing", failed);

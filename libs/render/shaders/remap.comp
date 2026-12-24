@@ -1,15 +1,18 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_samplerless_texture_functions : require
 
-// The remap of a picture drawn through a ray table (ADR-0028): each camera pixel adds the bilinear blend, from one tile of the
-// intermediate image, of every one of its s x s rays that the tile takes. One dispatch per tile and
-// band, both pushed; resolve.frag divides by s * s once every tile has added its share. A ray is its
-// pixel's four corner rays blended (RayTable::direction); its face is its major axis, ties to the earlier
-// face (camera::cubeFaceOf); a tile takes it when the floor of where it lands lies in the tile's interior.
-// raytable.cpp cuts the faces and tiles so that whatever these choose is drawn, float arithmetic
-// included, and test_raytable.cpp checks that it did. The blocks must match blocks.h's.
+// The remap of a picture drawn through a ray table (ADR-0028): each camera pixel adds the bilinear blend,
+// from one tile of the intermediate image, of every one of its s x s rays that the tile takes. One
+// dispatch per tile and band, both pushed; resolve.frag divides by s * s once every tile has added its
+// share. A ray is its pixel's four corner rays blended (RayTable::direction); its face is its major axis,
+// ties to the earlier face (camera::cubeFaceOf); a tile takes it when the floor of where it lands lies in
+// the tile's interior. raytable.cpp cuts the faces and tiles so that whatever these choose is drawn, float
+// arithmetic included, and test_raytable.cpp checks that it did. The blocks must match blocks.h's.
 
-layout(local_size_x = 8, local_size_y = 8) in;
+#include "shared.glsl"
+
+layout(local_size_x = kGroupSide, local_size_y = kGroupSide) in;
 
 struct Tile
 {
@@ -17,7 +20,7 @@ struct Tile
 	ivec4 texels; // the tile's first texel column and row, then its last, of the face
 	ivec4 open;	  // whether its left, top, right and bottom edges are open
 	ivec4 pixels; // the camera pixels it serves: first column and row, then end
-	ivec4 rule;	  // x: its face's axis (camera::CubeFace), y: 1 when faces are chosen by major axis
+	ivec4 rule;	  // x: its face's axis (kFront to kUp), y: 1 when faces are chosen by major axis
 };
 
 layout(std430, set = 0, binding = 0) readonly buffer Tiles
@@ -35,7 +38,8 @@ layout(push_constant) uniform Push
 }
 push;
 
-layout(set = 0, binding = 1) uniform texture2D intermediate; // the tile, as drawn: its render target, finished for compute
+// The tile, as drawn: its render target, finished for compute.
+layout(set = 0, binding = 1) uniform texture2D intermediate;
 
 layout(std430, set = 0, binding = 2) readonly buffer Corners
 {
@@ -46,12 +50,6 @@ layout(std430, set = 0, binding = 3) buffer Sums
 {
 	vec4 sums[]; // the band's pixels, each the sum so far of its rays' blends
 };
-
-const int kFront = 0;
-const int kRight = 1;
-const int kLeft = 2;
-const int kDown = 3;
-const int kUp = 4;
 
 int majorAxis(vec3 d)
 {

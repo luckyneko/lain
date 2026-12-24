@@ -11,6 +11,11 @@
 
 namespace lain::render::detail
 {
+	// A tile names its face by camera::CubeFace's value, and remap.comp reads it as one of these.
+	static_assert(int(camera::CubeFace::Front) == kFront && int(camera::CubeFace::Right) == kRight && int(camera::CubeFace::Left) == kLeft &&
+					  int(camera::CubeFace::Down) == kDown && int(camera::CubeFace::Up) == kUp,
+				  "remap.comp's faces are camera::CubeFace's");
+
 	static TileConstants constantsOf(const RayTable& table, const RayTable::Tile& tile)
 	{
 		const RayTable::Face& face = table.faces()[tile.face];
@@ -27,7 +32,7 @@ namespace lain::render::detail
 	// them. Returns the device's refusal, or nothing.
 	static acm::Error copyCorners(acm::Device& device, const RayTable& table, DeviceRayTable::Band& band)
 	{
-		const std::size_t row = std::size_t(table.model().image().width) + 1;
+		const std::size_t row = table.cornerRow();
 		std::vector<math::Vec4f> corners;
 		corners.reserve((std::size_t(band.end - band.first) + 1) * row);
 		for (std::size_t c = band.first * row; c < (std::size_t(band.end) + 1) * row; ++c)

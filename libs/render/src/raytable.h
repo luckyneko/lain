@@ -21,12 +21,9 @@ namespace lain::render::detail
 {
 	struct RayTableResult;
 
-	// How finely a table is built. A renderer uses these; the tests build others.
+	// What a table is held to. A renderer uses these; the tests build others.
 	struct RayTableSettings
 	{
-		// How much finer the intermediate image is than the camera at the pixel where it is coarsest: 2 is
-		// two texels a pixel there, so its bilinear blend blurs by no more than half a pixel's width.
-		double oversampling = 2;
 		// How far, in pixels, an interpolated ray may land from where the model puts it before the table is
 		// refused, for an image 640 pixels wide or more. A narrower image is allowed more, in proportion: that
 		// is how the error grows as a picture is made smaller, so a camera looked through at an eighth of its
@@ -37,10 +34,14 @@ namespace lain::render::detail
 
 	// One camera model made ready to be drawn through (ADR-0028; CONTEXT.md, "Ray table"): lain's own
 	// unprojection at every pixel corner, and the intermediate image a picture is remapped from, its
-	// faces cut into tiles, fine enough for the settings. Immutable once built.
+	// faces cut into tiles. Immutable once built.
 	class RayTable
 	{
 	public:
+		// How much finer the intermediate image is than the camera at the pixel where it is coarsest: two
+		// texels a pixel there, so its bilinear blend blurs by no more than half a pixel's width.
+		static constexpr double kOversampling = 2;
+
 		// A pinhole face at a camera's optical centre, turned to look along an axis of its frame
 		// (camera::CubeFace), whose texels hold what the camera's rays see. A picture draws its table's
 		// faces, tile by tile, and remaps them.
@@ -124,6 +125,7 @@ namespace lain::render::detail
 		// The unit ray through every pixel corner, (width + 1) x (height + 1) of them row by row: corner
 		// (i, j) is at pixel coordinate (i - 0.5, j - 0.5). As floats, since that is what a remap reads.
 		const std::vector<math::Vec3f>& corners() const { return m_corners; }
+		std::size_t cornerRow() const { return std::size_t(m_model.image().width) + 1; } // how many a row holds
 
 		// How far, in pixels, the worst pixel centre's interpolated ray projects from that centre.
 		double interpolationError() const { return m_interpolationError; }
@@ -151,11 +153,9 @@ namespace lain::render::detail
 		// there is no table, or empty.
 		std::string castCorners();
 		std::string checkInterpolation(double tolerance);
-		std::string chooseFaces(double oversampling);
+		std::string chooseFaces();
 		void cutTiles(std::uint32_t maxSide);
 		void findServedPixels();
-
-		std::size_t cornerRow() const { return std::size_t(m_model.image().width) + 1; }
 
 		camera::CameraModel m_model;
 		std::vector<math::Vec3f> m_corners;
