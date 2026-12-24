@@ -9,6 +9,7 @@
 #include <lain/io/mesh/codecs.h>
 #include <lain/io/mesh/load.h>
 #include <lain/rigplan/scene/sceneassets.h>
+#include <lain/rigplan/scene/visibility.h>
 #include <lain/rigplan/testing/testplan.h>
 #include <lain/testing/scratch.h>
 
@@ -377,7 +378,7 @@ TEST_CASE("a pole is drawn from the floor to its top where its mount is realised
 	const render::Scene scene = result.scene();
 	REQUIRE(scene.instances.size() == 1);
 
-	const math::Vec3d axis = realised.realisation->mounts[0].planFromMount.translation();
+	const math::Vec3d axis = realised.realisation->mounts.at(testplan::poleId).translation();
 	CHECK(math::distance(math::Vec2d{axis}, math::Vec2d{2.0, 3.0}) > 0); // moved by its draw
 	double lowest = 1e9, highest = -1e9, widest = 0;
 	for (const math::Vec3f& p : meshOf(scene, 0).positions)
@@ -405,7 +406,7 @@ TEST_CASE("a light is its specification at its realised pose", "[rigplan][scene]
 	REQUIRE(result.lights.size() == 1);
 
 	const render::Light& light = result.lights[0];
-	const math::RigidTransformd& pose = realised.realisation->lights[0].planFromLight;
+	const math::RigidTransformd& pose = realised.realisation->lights.at(testplan::lightId);
 	CHECK(light.position == pose.translation());
 	CHECK(light.direction == pose.rotate({0.0, 0.0, 1.0}));
 	CHECK(light.direction.z < 0); // the flood is tilted down 45 degrees
@@ -431,9 +432,9 @@ TEST_CASE("a mount or light a realisation holds no pose for is named, and not dr
 
 	// Made by hand, short of the first pole and of the one light: the pole after them keeps its own pose.
 	Realisation build = *realised.realisation;
-	build.mounts.erase(build.mounts.begin());
+	build.mounts.erase(testplan::poleId);
 	build.lights.clear();
-	const math::Mat4d planFromSouth = realised.realisation->mounts[2].planFromMount.matrix();
+	const math::Mat4d planFromSouth = realised.realisation->mounts.at(south.id).matrix();
 	for (const SceneResult& result : {assets.renderScene(build, 0), assets.staticScene(build)})
 	{
 		REQUIRE(result.problems.size() == 2);
@@ -450,6 +451,60 @@ TEST_CASE("a mount or light a realisation holds no pose for is named, and not dr
 	const SceneResult none = assets.renderScene(build, 0);
 	CHECK(none.problems.size() == 4);
 	CHECK(none.instances.empty());
+}
+
+TEST_CASE("two mounts of one identity are drawn at the first's pose", "[rigplan][scene]")
+{
+	// check() refuses the plan, and an editor draws it all the same.
+	RigPlan plan = testplan::plan();
+	Mount twin = plan.mounts[0];
+	std::get<Pole>(twin.kind).floor = {2.0, -3.0};
+	plan.mounts.push_back(twin);
+	REQUIRE_FALSE(check(plan).empty());
+	SceneAssets assets;
+	assets.update(plan);
+	const SceneResult result = assets.renderScene(plan, 0);
+	REQUIRE(result.instances.size() == 2);
+	CHECK(math::Vec3d{result.instances[0].instance.worldFromMesh[3]} == math::Vec3d{2.0, 3.0, 0.0});
+	CHECK(result.instances[1].instance.worldFromMesh == result.instances[0].instance.worldFromMesh);
+}
+
+TEST_CASE("what a plan lists is listed in its order, not its identities'", "[rigplan][scene]")
+{
+	// Its cameras, its two poles and its two lights each listed against the order their identities sort in.
+	RigPlan plan = testplan::plan();
+	std::reverse(plan.cameras.begin(), plan.cameras.end());
+	Mount south = plan.mounts[0];
+	south.id = testplan::id("0193a6f0-0000-7000-8000-00000000a000");
+	std::get<Pole>(south.kind).floor = {2.0, -3.0};
+	plan.mounts.push_back(south);
+	PlacedLight second = plan.lights[0];
+	second.id = testplan::id("0193a6f0-0000-7000-8000-00000000e000");
+	second.name = "second";
+	second.offset = {0.0, 0.0, -0.5};
+	plan.lights.push_back(second);
+	const RealisationResult realised = realise(plan);
+	REQUIRE(realised.realisation);
+	const NominalLayout layout = nominalLayout(plan);
+	const std::vector<PosedCamera> counted = visibilityCameras(layout);
+
+	REQUIRE(realised.realisation->cameras.size() == 3);
+	REQUIRE(layout.cameras.size() == 3);
+	REQUIRE(counted.size() == 3);
+	for (std::size_t c = 0; c < 3; ++c)
+	{
+		CHECK(realised.realisation->cameras[c].id == plan.cameras[c].id);
+		CHECK(layout.cameras[c].id == plan.cameras[c].id);
+		CHECK(counted[c].id == plan.cameras[c].id);
+	}
+
+	const SceneResult scene = sceneOf(plan);
+	REQUIRE(scene.instances.size() == 2);
+	CHECK(scene.instances[0].owner.id == testplan::poleId);
+	CHECK(scene.instances[1].owner.id == south.id);
+	REQUIRE(scene.lights.size() == 2);
+	CHECK(scene.lights[0].position == realised.realisation->lights.at(testplan::lightId).translation());
+	CHECK(scene.lights[1].position == realised.realisation->lights.at(second.id).translation());
 }
 
 TEST_CASE("what will not load is a problem naming its owner and its file", "[rigplan][scene]")

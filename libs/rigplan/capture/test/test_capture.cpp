@@ -215,7 +215,7 @@ TEST_CASE("a capture writes its frames, its truth and its manifest in the layout
 	REQUIRE(poses.value->size() == 3);
 	for (std::size_t c = 0; c < 3; ++c)
 	{
-		const RealisedCamera& camera = realisation.cameras[c];
+		const PosedCamera& camera = realisation.cameras[c];
 		const CameraPose& pose = (*poses.value)[c];
 		CHECK(pose.id == camera.id);
 		CHECK(pose.name == camera.name);
@@ -304,6 +304,19 @@ TEST_CASE("a camera's frames do not depend on its place in the rig plan", "[rigp
 	options.out = testing::scratchPath("reversed");
 	REQUIRE(writeCapture(plan, device, options).problems.empty());
 	CHECK(frameDigests(options.out) == forward);
+
+	// What it lists, it lists in the plan's order, which here is not the identities'.
+	const data::StrictRead<std::vector<CameraPose>> poses = posesFromValue(document(options.out / "truth" / "poses.json"));
+	const data::StrictRead<CaptureManifest> manifest = captureManifestFromValue(document(options.out / "capture.json"), options.out);
+	REQUIRE(poses.value.has_value());
+	REQUIRE(manifest.value.has_value());
+	REQUIRE(poses.value->size() == 3);
+	REQUIRE(manifest.value->cameras.size() == 3);
+	for (std::size_t c = 0; c < 3; ++c)
+	{
+		CHECK((*poses.value)[c].id == plan.cameras[c].id);
+		CHECK(manifest.value->cameras[c].id == plan.cameras[c].id);
+	}
 }
 
 // A hundred cameras on one bracket, 16 x 12 each, recorded by a sensor whose writes are slowed down so

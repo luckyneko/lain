@@ -6,9 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <string>
-#include <unordered_map>
+#include <utility>
 #include <variant>
 
 namespace lain::rigplan
@@ -27,6 +26,12 @@ namespace lain::rigplan
 		text += '\n';
 		// 53 bits make every double in [0, 1) on a 2^-53 grid exactly, the same on every platform.
 		return double(core::seedOf(text) >> 11) * 0x1.0p-52 - 1.0;
+	}
+
+	const math::RigidTransformd* findPose(const Poses& poses, const core::Uuid& id)
+	{
+		const auto found = poses.find(id);
+		return found != poses.end() ? &found->second : nullptr;
 	}
 
 	math::RigidTransformd mountFromPlacement(const math::Vec3d& offset, const Aim& aim)
@@ -117,12 +122,8 @@ namespace lain::rigplan
 
 		Realisation realisation;
 		realisation.plan = plan;
-		std::unordered_map<core::Uuid, std::size_t> mountIndex;
 		for (const Mount& mount : plan.mounts)
-		{
-			mountIndex.emplace(mount.id, realisation.mounts.size());
-			realisation.mounts.push_back({mount.id, realisedMount(mount, Draws{plan.seed, mount.id, installation})});
-		}
+			realisation.mounts.emplace(mount.id, realisedMount(mount, Draws{plan.seed, mount.id, installation}));
 
 		for (const PlacedCamera& placed : plan.cameras)
 		{
@@ -162,18 +163,14 @@ namespace lain::rigplan
 			const Aim aim{placed.aim.panDegrees + placement.deviation("pan", placed.tolerance.panDegrees),
 						  placed.aim.tiltDegrees + placement.deviation("tilt", placed.tolerance.tiltDegrees),
 						  placed.aim.rollDegrees + placement.deviation("roll", placed.tolerance.rollDegrees)};
-			const math::RigidTransformd& planFromMount = realisation.mounts[mountIndex.at(placed.mount)].planFromMount;
-			const math::RigidTransformd planFromCamera = cameraPose(planFromMount, offset, aim, sensor.body.opticalCentre);
+			const math::RigidTransformd planFromCamera = cameraPose(realisation.mounts.at(placed.mount), offset, aim, sensor.body.opticalCentre);
 			realisation.cameras.push_back({placed.id, placed.name, std::move(*model.model), planFromCamera});
 		}
 		if (!result.diagnostics.empty())
 			return result;
 
 		for (const PlacedLight& placed : plan.lights)
-		{
-			const math::RigidTransformd& planFromMount = realisation.mounts[mountIndex.at(placed.mount)].planFromMount;
-			realisation.lights.push_back({placed.id, planFromMount * mountFromPlacement(placed.offset, placed.aim)});
-		}
+			realisation.lights.emplace(placed.id, realisation.mounts.at(placed.mount) * mountFromPlacement(placed.offset, placed.aim));
 
 		result.realisation = std::move(realisation);
 		return result;
@@ -209,23 +206,14 @@ namespace lain::rigplan
 	NominalLayout nominalLayout(const RigPlan& plan)
 	{
 		NominalLayout layout;
-		std::unordered_map<core::Uuid, std::optional<math::RigidTransformd>> mounts;
 		for (const Mount& mount : plan.mounts)
 		{
 			const bool pole = std::holds_alternative<Pole>(mount.kind);
 			const bool placed = pole ? math::isFinite(std::get<Pole>(mount.kind).floor)
 									 : math::isFinite(std::get<FixedPoint>(mount.kind).position);
-			std::optional<math::RigidTransformd> pose;
 			if (placed && std::isfinite(mount.yawDegrees))
-				pose = mountPose(mount, math::Vec3d{0.0}, 0.0);
-			mounts.emplace(mount.id, pose); // the first of two sharing an identity, as check() reports
-			layout.mounts.push_back({mount.id, pose});
+				layout.mounts.emplace(mount.id, mountPose(mount, math::Vec3d{0.0}, 0.0));
 		}
-		const auto mountOf = [&](const core::Uuid& id) -> std::optional<math::RigidTransformd>
-		{
-			const auto found = mounts.find(id);
-			return found != mounts.end() ? found->second : std::nullopt;
-		};
 
 		for (const PlacedCamera& placed : plan.cameras)
 		{
@@ -233,7 +221,7 @@ namespace lain::rigplan
 			const CameraSpecification* specification = findCamera(plan.specifications, placed.camera);
 			const SensorSpecification* sensor = specification ? findSensor(plan.specifications, specification->sensor) : nullptr;
 			const LensSpecification* lens = specification ? findLens(plan.specifications, specification->lens) : nullptr;
-			const std::optional<math::RigidTransformd> planFromMount = mountOf(placed.mount);
+			const math::RigidTransformd* planFromMount = findPose(layout.mounts, placed.mount);
 			if (planFromMount && math::isFinite(placed.offset) && placed.aim.isFinite())
 			{
 				const math::Vec3d opticalCentre = sensor ? sensor->body.opticalCentre : math::Vec3d{0.0};
@@ -241,17 +229,28 @@ namespace lain::rigplan
 			}
 			if (sensor && lens)
 				camera.model = nominalModel(*sensor, *lens).model;
-			layout.cameras.push_back(std::move(camera));
+
+			const auto held = std::find_if(layout.cameras.begin(), layout.cameras.end(), [&](const NominalLayout::Camera& other)
+										   { return other.id == camera.id; });
+			if (held == layout.cameras.end())
+				layout.cameras.push_back(std::move(camera));
+			else if (!held->planFromCamera && camera.planFromCamera)
+				*held = std::move(camera);
 		}
 
 		for (const PlacedLight& placed : plan.lights)
 		{
-			std::optional<math::RigidTransformd> pose;
-			const std::optional<math::RigidTransformd> planFromMount = mountOf(placed.mount);
+			const math::RigidTransformd* planFromMount = findPose(layout.mounts, placed.mount);
 			if (planFromMount && math::isFinite(placed.offset) && placed.aim.isFinite())
-				pose = *planFromMount * mountFromPlacement(placed.offset, placed.aim);
-			layout.lights.push_back({placed.id, pose});
+				layout.lights.emplace(placed.id, *planFromMount * mountFromPlacement(placed.offset, placed.aim));
 		}
 		return layout;
+	}
+
+	const NominalLayout::Camera* findCamera(const NominalLayout& layout, const core::Uuid& id)
+	{
+		const auto found = std::find_if(layout.cameras.begin(), layout.cameras.end(), [&](const NominalLayout::Camera& camera)
+										{ return camera.id == id; });
+		return found != layout.cameras.end() ? &*found : nullptr;
 	}
 } // namespace lain::rigplan

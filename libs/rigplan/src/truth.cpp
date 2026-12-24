@@ -12,7 +12,7 @@ namespace lain::rigplan
 	std::vector<CameraPose> cameraPoses(const Realisation& realisation)
 	{
 		std::vector<CameraPose> poses;
-		for (const RealisedCamera& camera : realisation.cameras)
+		for (const PosedCamera& camera : realisation.cameras)
 			poses.push_back({camera.id, camera.name, camera.planFromCamera});
 		return poses;
 	}
@@ -37,7 +37,7 @@ namespace lain::rigplan
 			truth.name = board.name;
 			truth.frame = frame;
 			truth.planFromBoard = planFromBoard(board, frame);
-			for (const RealisedCamera& camera : realisation.cameras)
+			for (const PosedCamera& camera : realisation.cameras)
 			{
 				CameraCorners corners;
 				corners.camera = camera.id;
@@ -64,14 +64,14 @@ namespace lain::rigplan
 		return out;
 	}
 
-	const RealisedCamera* referenceCamera(const Realisation& realisation)
+	const PosedCamera* referenceCamera(const Realisation& realisation)
 	{
 		if (realisation.cameras.empty())
 			return nullptr;
 		if (realisation.plan.reference)
 		{
 			const auto found = std::find_if(realisation.cameras.begin(), realisation.cameras.end(),
-											[&](const RealisedCamera& c)
+											[&](const PosedCamera& c)
 											{ return c.id == *realisation.plan.reference; });
 			if (found != realisation.cameras.end())
 				return &*found;

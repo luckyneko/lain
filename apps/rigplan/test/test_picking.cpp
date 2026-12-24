@@ -17,6 +17,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 
@@ -84,8 +85,8 @@ TEST_CASE("a click on each object's projected centre picks it", "[rigplan][picki
 		{"the pole", {-2.0, 0.0, 1.0}, Selection::object(Selected::Mount, editorplan::poleId)},
 		{"cam1", cameraCentre(0), Selection::object(Selected::Camera, editorplan::cam1Id)},
 		{"cam2", cameraCentre(1), Selection::object(Selected::Camera, editorplan::cam2Id)},
-		{"the fixed point", d.layout.mounts[1].planFromMount->translation(), Selection::object(Selected::Mount, editorplan::bracketId)},
-		{"the spot", d.layout.lights[0].planFromLight->translation(), Selection::object(Selected::Light, editorplan::lightId)},
+		{"the fixed point", d.layout.mounts.at(editorplan::bracketId).translation(), Selection::object(Selected::Mount, editorplan::bracketId)},
+		{"the spot", d.layout.lights.at(editorplan::lightId).translation(), Selection::object(Selected::Light, editorplan::lightId)},
 		{"the plane", d.plan.planes[0].centre, Selection::object(Selected::Plane, editorplan::planeId)},
 		{"the box", d.plan.boxes[0].centre, Selection::object(Selected::Box, editorplan::boxId)},
 		{"the prop", d.plan.props[0].position + math::Vec3d{0.0, 0.0, 0.2}, Selection::object(Selected::Prop, editorplan::propId)},
@@ -99,6 +100,36 @@ TEST_CASE("a click on each object's projected centre picks it", "[rigplan][picki
 		INFO(c.what << ": picked kind " << int(picked.kind) << " " << picked.id.toString());
 		CHECK(picked == c.expected);
 	}
+
+	// Each is found in the layout by its identity: in another order, and short of the pole, whose cameras
+	// keep their own poses, the same clicks pick the same.
+	rp::NominalLayout shuffled = d.layout;
+	std::reverse(shuffled.cameras.begin(), shuffled.cameras.end());
+	shuffled.mounts.erase(editorplan::poleId);
+	for (const Case& c : cases)
+	{
+		INFO(c.what);
+		CHECK(rigplan::pick(d.plan, shuffled, d.scene, view.ray(project(view, c.centre))) == c.expected);
+	}
+
+	// What the layout has no pose for is not there to click, and the rest is.
+	rp::NominalLayout lacking = d.layout;
+	lacking.cameras.erase(lacking.cameras.begin());
+	lacking.lights.clear();
+	lacking.mounts.erase(editorplan::bracketId);
+	for (const Case& c : cases)
+	{
+		const bool gone = c.what == "cam1" || c.what == "the spot" || c.what == "the fixed point";
+		INFO(c.what);
+		CHECK((rigplan::pick(d.plan, lacking, d.scene, view.ray(project(view, c.centre))) == c.expected) == !gone);
+	}
+
+	// A camera that shares its identity with one listed first, on no mount, is still there to click.
+	rp::RigPlan shared = d.plan;
+	shared.cameras.insert(shared.cameras.begin(), shared.cameras.front());
+	shared.cameras.front().mount = editorplan::id("dead");
+	CHECK(rigplan::pick(shared, rp::nominalLayout(shared), d.scene, view.ray(project(view, cameraCentre(0)))) ==
+		  Selection::object(Selected::Camera, editorplan::cam1Id));
 
 	// Looking away from the room, there is nothing to pick.
 	CHECK(rigplan::pick(d.plan, d.layout, d.scene, lain::math::Ray3d{view.worldFromCamera.translation(), {0.0, -1.0, 0.0}}) == Selection::nothing());

@@ -544,7 +544,7 @@ TEST_CASE("a rig plan's board, captured through its realised cameras, is detecte
 			// The capture as the rig records it: through the realised model at the realised pose (a
 			// capture's world is the plan frame, and planFromCamera is lain's camera frame already), then
 			// the camera's own sensor, without noise.
-			const rigplan::RealisedCamera& camera = realisation.cameras[c];
+			const rigplan::PosedCamera& camera = realisation.cameras[c];
 			const image::Image light = render::testing::rendered(device, renderer, scene.scene(), render::Camera{camera.model, camera.planFromCamera},
 																 render::Target::Kind::Light, 4);
 			const rigplan::SensorSpecification& sensor = plan.specifications.sensors[0];

@@ -7,6 +7,7 @@
 #include <lain/math/rigidtransform.h>
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -22,15 +23,16 @@ namespace lain::rigplan
 	// its category's scale and the tolerance.
 	double unitDeviation(std::uint64_t seed, const core::Uuid& owner, std::string_view key);
 
-	// A mount where this build has it.
-	struct RealisedMount
-	{
-		core::Uuid id;
-		math::RigidTransformd planFromMount; // the mount's frame (plan-frame axes, turned by its yaw)
-	};
+	// Where a plan's mounts, or its lights, stand: each one's pose into the plan frame, held and looked up
+	// by its identity. One with no pose is not in it.
+	using Poses = std::map<core::Uuid, math::RigidTransformd>;
 
-	// A camera as this build has it: what its capture renders use and its ground truth records.
-	struct RealisedCamera
+	// `id`'s pose in `poses`, or null.
+	const math::RigidTransformd* findPose(const Poses& poses, const core::Uuid& id);
+
+	// A camera of a plan where it stands, and its model: what sees a scene. A realisation's are what its
+	// capture renders use and its ground truth records; the visibility map counts a plan's nominal ones.
+	struct PosedCamera
 	{
 		core::Uuid id;
 		std::string name;
@@ -39,22 +41,14 @@ namespace lain::rigplan
 		math::RigidTransformd planFromCamera;
 	};
 
-	// A light as this build has it. Lights have no tolerances yet, so it is the plan's.
-	struct RealisedLight
-	{
-		core::Uuid id;
-		math::RigidTransformd planFromLight; // camera-frame axes: Z is the direction it shines
-	};
-
-	// One physical build of a rig plan (CONTEXT.md, "Realisation"), in the order the rig plan lists
-	// its mounts, cameras and lights. It holds that rig plan, as realise() read it, so whatever draws or
-	// measures a build reads the plan it is a build of and no other.
+	// One physical build of a rig plan (CONTEXT.md, "Realisation"). It holds that rig plan, as realise()
+	// read it, so whatever draws or measures a build reads the plan it is a build of and no other.
 	struct Realisation
 	{
 		RigPlan plan;
-		std::vector<RealisedMount> mounts;
-		std::vector<RealisedCamera> cameras;
-		std::vector<RealisedLight> lights;
+		Poses mounts;					  // each mount's frame: plan-frame axes, turned by its yaw
+		std::vector<PosedCamera> cameras; // in the rig plan's order
+		Poses lights;					  // camera-frame axes: Z is the direction it shines; the plan's, as lights have no tolerances
 	};
 
 	enum class RealisationProblem
@@ -101,19 +95,16 @@ namespace lain::rigplan
 	// both. mountFromPlacement(offset, aimOf(r)) has rotation r, within rounding.
 	Aim aimOf(const math::Quatd& rotation);
 
-	// A rig plan as it was meant, object by object (CONTEXT.md, "Viewport"): what an editor draws. In
-	// the rig plan's order, each mount's, camera's and light's planned pose, and each camera's nominal
-	// model. Each is there wherever its own data allows, exactly where realise() puts it at scales of 0,
+	// A rig plan as it was meant, object by object (CONTEXT.md, "Viewport"): what an editor draws. Each
+	// mount's, camera's and light's planned pose, and each camera's nominal model, as a Realisation holds a
+	// build's. Each is there wherever its own data allows, exactly where realise() puts it at scales of 0,
 	// and missing otherwise, for a reason check() reports: about that object, about the mount it is on,
 	// or, for a model, about its specification. So a plan with a mistake in it still draws everything
-	// else, where realise() refuses any plan check() does not accept.
+	// else, where realise() refuses any plan check() does not accept. Of two mounts, two cameras or
+	// two lights that share an identity, which check() refuses, one is held: the first with a pose, or, for
+	// cameras of which none has one, the first.
 	struct NominalLayout
 	{
-		struct Mount
-		{
-			core::Uuid id;
-			std::optional<math::RigidTransformd> planFromMount; // a position and yaw that are finite
-		};
 		struct Camera
 		{
 			core::Uuid id;
@@ -124,16 +115,14 @@ namespace lain::rigplan
 			std::optional<math::RigidTransformd> planFromCamera;
 			std::optional<camera::CameraModel> model; // its specification's nominal model, where it makes one
 		};
-		struct Light
-		{
-			core::Uuid id;
-			std::optional<math::RigidTransformd> planFromLight; // camera-frame axes: Z is the direction it shines
-		};
 
-		std::vector<Mount> mounts;
-		std::vector<Camera> cameras;
-		std::vector<Light> lights;
+		Poses mounts;				 // every mount whose position and yaw are finite
+		std::vector<Camera> cameras; // every camera, one an identity, in the rig plan's order
+		Poses lights;				 // every light whose mount has a pose and whose placement is finite
 	};
 
 	NominalLayout nominalLayout(const RigPlan& plan);
+
+	// The camera `id` names in `layout`, or null.
+	const NominalLayout::Camera* findCamera(const NominalLayout& layout, const core::Uuid& id);
 } // namespace lain::rigplan

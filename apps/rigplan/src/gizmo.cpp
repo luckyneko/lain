@@ -42,17 +42,6 @@ namespace rigplan
 		return found != items.end() ? &*found : nullptr;
 	}
 
-	// Where the mount `id` stands in `layout`, or none.
-	static std::optional<math::RigidTransformd> mountPose(const rp::NominalLayout& layout, const Uuid& id)
-	{
-		for (const rp::NominalLayout::Mount& mount : layout.mounts)
-		{
-			if (mount.id == id)
-				return mount.planFromMount;
-		}
-		return std::nullopt;
-	}
-
 	// Whether `selection` is a mover selected itself, a board or a prop mover, and not one of its keys.
 	static bool isMover(const rp::RigPlan& plan, const Selection& selection)
 	{
@@ -146,7 +135,7 @@ namespace rigplan
 					offset = light->offset;
 					aim = light->aim;
 				}
-				const std::optional<math::RigidTransformd> planFromMount = mountPose(layout, mount);
+				const math::RigidTransformd* planFromMount = rp::findPose(layout.mounts, mount);
 				if (!planFromMount)
 					return std::nullopt;
 				target.planFromTarget = (*planFromMount * rp::mountFromPlacement(offset, aim)).matrix();
@@ -323,7 +312,7 @@ namespace rigplan
 					aim = &light->aim;
 					mount = light->mount;
 				}
-				const std::optional<math::RigidTransformd> planFromMount = mountPose(layout, mount);
+				const math::RigidTransformd* planFromMount = rp::findPose(layout.mounts, mount);
 				if (!planFromMount)
 					return false;
 				const math::RigidTransformd mountFromTarget = planFromMount->inverse() * pose;

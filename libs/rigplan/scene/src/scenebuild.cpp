@@ -8,9 +8,7 @@
 #include <lain/mesh/mesh.h>
 #include <lain/string/format.h>
 
-#include <algorithm>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -18,14 +16,6 @@
 
 namespace lain::rigplan::detail
 {
-	// Where each of a plan's mounts and lights stands, for one scene, one entry each in the plan's order:
-	// a realisation's, or the nominal layout's. One without a pose is not drawn.
-	struct Poses
-	{
-		std::vector<std::optional<math::RigidTransformd>> mounts;
-		std::vector<std::optional<math::RigidTransformd>> lights;
-	};
-
 	// A surface waiting on its asset: a matte mid grey, never the white a missing texture leaves.
 	static constexpr image::ColorRGBf kAwaited{0.5f, 0.5f, 0.5f};
 
@@ -35,7 +25,10 @@ namespace lain::rigplan::detail
 		return std::vector<render::Material>(mesh.materials.size(), material);
 	}
 
-	static SceneResult buildScene(const RigPlan& plan, const Poses& poses, const HeldAssets& assets, std::size_t frame, Drawn drawn)
+	// `plan`'s scene, its mounts and lights where `mounts` and `lights` have them: a realisation's, or the
+	// nominal layout's. One without a pose is not drawn.
+	static SceneResult buildScene(const RigPlan& plan, const Poses& mounts, const Poses& lights, const HeldAssets& assets, std::size_t frame,
+								  Drawn drawn)
 	{
 		SceneResult result;
 		const bool still = drawn == Drawn::Static;
@@ -143,33 +136,35 @@ namespace lain::rigplan::detail
 
 		// Each pole, floor to top at its mount (CONTEXT.md, "Mount"): real geometry, occluding what is
 		// behind it. A pole states no material yet, so it is a matte mid grey.
-		for (std::size_t i = 0; i < plan.mounts.size(); ++i)
+		for (const Mount& mount : plan.mounts)
 		{
-			const auto* pole = std::get_if<Pole>(&plan.mounts[i].kind);
+			const auto* pole = std::get_if<Pole>(&mount.kind);
 			if (!pole)
 				continue;
-			const std::optional<math::RigidTransformd>& planFromMount = poses.mounts[i];
+			const math::RigidTransformd* planFromMount = findPose(mounts, mount.id);
 			if (!planFromMount)
 				continue;
 			const std::shared_ptr<const mesh::Mesh> mesh = assets.mesh(meshKey(*pole));
 			if (!mesh)
 			{
-				result.problems.push_back(string::format("pole '{}': the assets hold no mesh for it", plan.mounts[i].name));
+				result.problems.push_back(string::format("pole '{}': the assets hold no mesh for it", mount.name));
 				continue;
 			}
 			const render::Material grey = still ? plain : render::Material{{0.5f, 0.5f, 0.5f}};
-			place(render::Instance{mesh, planFromMount->matrix(), throughout(*mesh, grey)}, {SceneObject::Pole, plan.mounts[i].id});
+			place(render::Instance{mesh, planFromMount->matrix(), throughout(*mesh, grey)}, {SceneObject::Pole, mount.id});
 		}
 
-		for (std::size_t i = 0; i < plan.lights.size() && !still; ++i)
+		for (const PlacedLight& placed : plan.lights)
 		{
-			const std::optional<math::RigidTransformd>& planFromLight = poses.lights[i];
+			if (still)
+				break; // a distance pass reads no light
+			const math::RigidTransformd* planFromLight = findPose(lights, placed.id);
 			if (!planFromLight)
 				continue;
-			const LightSpecification* specification = findLight(plan.specifications, plan.lights[i].light);
+			const LightSpecification* specification = findLight(plan.specifications, placed.light);
 			if (!specification)
 			{
-				result.problems.push_back(string::format("light '{}': no specification '{}'", plan.lights[i].name, plan.lights[i].light));
+				result.problems.push_back(string::format("light '{}': no specification '{}'", placed.name, placed.light));
 				continue;
 			}
 			render::Light light{planFromLight->translation(), specification->colour, specification->intensity};
@@ -187,45 +182,23 @@ namespace lain::rigplan::detail
 	SceneResult realisedScene(const Realisation& realisation, const HeldAssets& assets, std::size_t frame, Drawn drawn)
 	{
 		const RigPlan& plan = realisation.plan;
-		Poses poses;
-		std::vector<std::string> missing;
+		SceneResult result = buildScene(plan, realisation.mounts, realisation.lights, assets, frame, drawn);
 		for (const Mount& mount : plan.mounts)
 		{
-			const auto built = std::find_if(realisation.mounts.begin(), realisation.mounts.end(), [&](const RealisedMount& m)
-											{ return m.id == mount.id; });
-			if (built != realisation.mounts.end())
-			{
-				poses.mounts.push_back(built->planFromMount);
-				continue;
-			}
-			poses.mounts.push_back(std::nullopt);
-			missing.push_back(string::format("mount '{}': the realisation holds no pose for it", mount.name));
+			if (!findPose(realisation.mounts, mount.id))
+				result.problems.push_back(string::format("mount '{}': the realisation holds no pose for it", mount.name));
 		}
 		for (const PlacedLight& light : plan.lights)
 		{
-			const auto built = std::find_if(realisation.lights.begin(), realisation.lights.end(), [&](const RealisedLight& l)
-											{ return l.id == light.id; });
-			if (built != realisation.lights.end())
-			{
-				poses.lights.push_back(built->planFromLight);
-				continue;
-			}
-			poses.lights.push_back(std::nullopt);
-			missing.push_back(string::format("light '{}': the realisation holds no pose for it", light.name));
+			if (!findPose(realisation.lights, light.id))
+				result.problems.push_back(string::format("light '{}': the realisation holds no pose for it", light.name));
 		}
-		SceneResult result = buildScene(plan, poses, assets, frame, drawn);
-		result.problems.insert(result.problems.end(), missing.begin(), missing.end());
 		return result;
 	}
 
 	SceneResult nominalScene(const RigPlan& plan, const HeldAssets& assets, std::size_t frame, Drawn drawn)
 	{
 		const NominalLayout layout = nominalLayout(plan);
-		Poses poses;
-		for (const NominalLayout::Mount& mount : layout.mounts)
-			poses.mounts.push_back(mount.planFromMount);
-		for (const NominalLayout::Light& light : layout.lights)
-			poses.lights.push_back(light.planFromLight);
-		return buildScene(plan, poses, assets, frame, drawn);
+		return buildScene(plan, layout.mounts, layout.lights, assets, frame, drawn);
 	}
 } // namespace lain::rigplan::detail

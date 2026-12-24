@@ -22514,8 +22514,8 @@ alone. Read, not tested.
 ### Decided 2026-12-24: seven shapes the owed work waited on
 
 The repo owner asked for the open choices to be settled "before starting the sessions" that take the owed work in
-parallel. Each was put with what the code does today and a recommendation, and each answer is the owner's. None is
-built.
+parallel. Each was put with what the code does today and a recommendation, and each answer is the owner's. An
+item says so once it is built.
 
 1. **One rig camera** ("One RigCamera"; item 8 below). `RigCamera{camera, model, footage}`, its footage empty where
    observations or tracks are given. `RigFootage` and `capture::CameraFootage` go, and `groupsByPosition` takes the
@@ -22528,7 +22528,7 @@ built.
    calibration does.
 3. **The detection evidence goes until its overlay is built** ("Drop it until the overlay"; item 11).
 4. **Applicability is taken out** ("Take it out"; *Found and not fixed*, next).
-5. **Poses are maps by identity** ("Maps by identity"; *Owed: `libs/rigplan`*, its first item).
+5. **Poses are maps by identity** ("Maps by identity"; *Owed: `libs/rigplan`*, its first item). Built 2026-12-24.
 6. **One `Problem` and one `Diagnostic` in `lain::rigplan`** ("One Problem, one Diagnostic"; the same subsection).
 7. **`Document` detects that the plan changed** ("Document detects it"; *Owed: `apps/rigplan`*, its first item).
 
@@ -22737,19 +22737,51 @@ Each its own change. None changes a saved document; those that reach a report mo
 76 public types: 52 core, 11 scene, 5 capture, 8 serialize. About 34 of the core ones are the document and earn
 their places; about 14 could go, round the verbs.
 
-- **One "where it stands", spelled seven ways.** `VisibilityCamera` is `RealisedCamera` field for field.
-  `RealisedMount`, `RealisedLight`, `NominalLayout::Mount` and `NominalLayout::Light` are each an identity and a
-  pose, and `scenebuild.cpp` has a private `Poses` to translate between the two families. A `Realisation` holds its
-  plan since 2026-12-22 and a `NominalLayout` does not: `pick`, `overlays`, `gizmoTarget`, `apply` and both
-  `boundsOf...` take `(plan, layout, ...)`, and the app pairs them by index (`picking.cpp`, `viewing.cpp`,
-  `overlays.cpp`), where a mismatched pair would pick a neighbour and say nothing. Shape: `struct PosedCamera {
-  core::Uuid id; std::string name; camera::CameraModel model; math::RigidTransformd planFromCamera; };`, `using
-  Poses = std::map<core::Uuid, math::RigidTransformd>;`, `Realisation { RigPlan plan; Poses mounts;
-  std::vector<PosedCamera> cameras; Poses lights; }`, and a `NominalLayout` of the same whose cameras keep their
-  optionals. Two mounts of one identity, which `check()` refuses, would then be drawn at one pose. `CameraPose`
-  stays: `poses.json` reads back with no model. **Decided 2026-12-24:** this shape. `realise()` already keeps the
-  first of two mounts that share an identity (`realisation.cpp`), so only the editor's drawing of such a plan
-  changes.
+- **One "where it stands": built 2026-12-24**, as decided that day. It was spelled seven ways: `RealisedMount`,
+  `RealisedCamera`, `RealisedLight`, `NominalLayout::Mount`, `NominalLayout::Light`, `VisibilityCamera`, and a private
+  `Poses` in `scenebuild.cpp` between the two families.
+  - **`Poses`** is a `std::map` of `math::RigidTransformd` by `core::Uuid`, and **`PosedCamera`** an identity, a name, a
+    model and a pose. A `Realisation` is its plan, `Poses` of mounts and of lights, and `PosedCamera`s in the plan's
+    order. A `NominalLayout` is the same without the plan, its cameras keeping their optionals. `visibilityCameras`
+    answers `PosedCamera`s. All seven are gone. `NominalLayout::Camera` stays, for its optionals, and so does
+    `CameraPose`: `poses.json` reads back with no model.
+  - **Two functions were added**: `findPose(poses, id)` and `findCamera(layout, id)`, each a pointer or null, as
+    `findSensor` and its like are.
+  - **The app pairs nothing by index.** `pick`, `overlays`, `boundsOfSelection`, the gizmo and the look-through find each
+    object's pose by its identity, so a layout that is not the plan's leaves an object out and never lends it a
+    neighbour's pose. `visibilityCameras` and `boundsOfEverything` look nothing up: they walk what the layout holds.
+  - **One of what shares an identity is held**, and every view reads that one: the first with a pose. A map holds one
+    mount or light an identity by its nature. `nominalLayout` holds one camera an identity by the same rule, or the
+    first where none has a pose, so no view needs a rule of its own.
+  - **What changed for a plan `check()` refuses for a shared identity, and for no other.** The editor cannot make one; a
+    document copied by hand can hold one.
+    - Two mounts: both are drawn at the held pose, and what stands on either is placed from it. Each was drawn at its own,
+      and what stood on them at the first's, or nowhere when the first had none. The pose is the held mount's whatever
+      its kind, so a pole that shares its identity with a fixed point listed first stands at that point's height and
+      not on the floor.
+    - Two lights: both are drawn and shine from the held pose, where each had its own.
+    - Two cameras: the Viewport's overlays, a click and Frame Selected put both at the held pose. Frame All frames the
+      held one, where it framed each. The visibility map counts the held one alone, where it counted both and kept the
+      last. A nominal look-through has the held pose and model, where it had the last's; its name and its sensor are the
+      first listed's, as before.
+    - The gizmo still moves the first listed, by its own offset, on the held pose of its mount.
+  - **Tests.** Of what shares an identity, a nominal layout holds the first with a pose: mounts, cameras and lights, each
+    with its twin after it elsewhere and before it nowhere (`test_nominal.cpp`). Two mounts of one identity are drawn
+    at one pose, and a scene's poles and lights, a realisation's and a layout's cameras and the cameras a map counts are
+    in the plan's order where the identities sort otherwise (`test_scene.cpp`); so are a written capture's poses and
+    manifest (`test_capture.cpp`), which neither example plan would show, since their identities sort in plan order. In
+    the app, a layout in another order, and one that lacks a camera, a light and a fixed point, for picking, for Frame
+    Selected and for the overlays, and a click on a camera whose identity a broken one listed first shares.
+  - **Sabotages, twenty-one, all caught**, each seen to build and relink: the cameras paired by index in each of the
+    three; both cameras of an identity held, an unposed one kept, the last camera, mount or light held; a realisation's
+    cameras, a layout's, a scene's poles or its lights in identity order; and each of the nine checks for a missing
+    pose or camera in picking, Frame Selected and the overlays taken out.
+  - **Outside this lane's files**: `RealisedCamera` is renamed in `plugins/camera`'s `test_capture.cpp` and
+    `test_comparison.cpp`, which no longer compiled, and nothing else there.
+  - **Verified** on the Mac, Release, with video, OpenCV and Ceres on: every target builds with no compiler warning,
+    `ctest -j4` passes **1768/1768** (+5), 14 of them skipped, and `format-check` exits 0. `rigplan render` of
+    `three-poles.json` and `two-methods.json` writes the same bytes as before, all 236 files. **Not run:** the editor's
+    window, MSVC, GCC, Debug, CI.
 - **The rig plan document is written out about five times.** `serialize/src/rigplan.cpp` declares 27 `*Doc` mirror
   structs, then `docOf` and its reverse as long positional initialisers. A field added to `Prop` touches the struct,
   `PropDoc`, its `LAIN_SERIALIZE` list and both, and two adjacent fields of one type swapped still compile. It is
@@ -23468,9 +23500,9 @@ and the same section says how the work is cut into lanes (*› Decided 2026-12-2
   around its verbs.)*
 - **`lain::camera`'s plain cleanups**: wrong and overgrown comments, bodies written twice, five functions too long
   to read, a test's copy of production. *(› Owed: `lain::camera`, plain cleanups.)*
-- **`libs/rigplan`**: one posed camera and one map of poses, the document's mirror structs, paths by one protocol,
-  capture options that edit the plan, one diagnostic, a manifest that cannot contradict its plan. *(› Owed:
-  `libs/rigplan`.)*
+- **`libs/rigplan`**: the document's mirror structs, paths by one protocol, capture options that edit the plan, one
+  diagnostic, a manifest that cannot contradict its plan. One posed camera and one map of poses is built
+  (2026-12-24). *(› Owed: `libs/rigplan`.)*
 - **`libs/render`**: a capture's depth range stated once, and three cleanups that reach into `libs/rigplan` and
   `lain::camera`. The rest was built on 2026-12-24. *(› Owed: `libs/render`.)*
 - **`apps/rigplan`**: a `Document` that knows it changed, the catalogue out of the edits, one switch over the

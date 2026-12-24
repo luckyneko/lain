@@ -1,9 +1,7 @@
 #pragma once
 
-#include <lain/camera/cameramodel.h>
 #include <lain/core/uuid.h>
 #include <lain/image/image.h>
-#include <lain/math/rigidtransform.h>
 #include <lain/math/types.h>
 #include <lain/rigplan/realisation.h>
 #include <lain/rigplan/rigplan.h>
@@ -11,7 +9,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <vector>
 
 namespace lain::rigplan
@@ -53,18 +50,9 @@ namespace lain::rigplan
 	// cells, centred on that rectangle, at least one each way. A plan that places nothing has no cells.
 	VisibilityGrid visibilityGrid(const RigPlan& plan, double height = 0, double cell = kVisibilityCell);
 
-	// A camera the map counts: where it is meant to be, and its nominal model.
-	struct VisibilityCamera
-	{
-		core::Uuid id;
-		std::string name;
-		camera::CameraModel model;
-		math::RigidTransformd planFromCamera; // camera-frame coordinates (X right, Y down, Z forward)
-	};
-
-	// Every camera of `layout` with a pose and a model, in its order. One without either sees nothing,
-	// and check() says why.
-	std::vector<VisibilityCamera> visibilityCameras(const NominalLayout& layout);
+	// The cameras a map counts: every camera of `layout` with a pose and a model, in its order. One without
+	// either sees nothing, and check() says why.
+	std::vector<PosedCamera> visibilityCameras(const NominalLayout& layout);
 
 	// The cells of `grid` that the camera `distances` is the cube of sees, a bit a cell, row by row (a
 	// face not yet set sees nothing). The cube's world is the plan frame. A cell is seen when:

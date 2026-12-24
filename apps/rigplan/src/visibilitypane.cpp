@@ -101,7 +101,7 @@ namespace rigplan
 						const math::Vec3d centre = grid.centre(column, row);
 						const std::vector<core::Uuid> seeing = map.camerasAt(column, row);
 						std::string names;
-						for (const rp::VisibilityCamera& camera : m_schedule.cameras()) // in the plan's order
+						for (const rp::PosedCamera& camera : m_schedule.cameras()) // in the plan's order
 						{
 							if (std::find(seeing.begin(), seeing.end(), camera.id) != seeing.end())
 								names += (names.empty() ? "" : ", ") + camera.name;

@@ -52,16 +52,10 @@ namespace rigplan
 			if (camera.planFromCamera)
 				grow.add(camera.planFromCamera->translation());
 		}
-		for (const rp::NominalLayout::Light& light : layout.lights)
-		{
-			if (light.planFromLight)
-				grow.add(light.planFromLight->translation());
-		}
-		for (const rp::NominalLayout::Mount& mount : layout.mounts)
-		{
-			if (mount.planFromMount)
-				grow.add(mount.planFromMount->translation());
-		}
+		for (const auto& [id, planFromLight] : layout.lights)
+			grow.add(planFromLight.translation());
+		for (const auto& [id, planFromMount] : layout.mounts)
+			grow.add(planFromMount.translation());
 		for (const rp::BoardMover& board : plan.boards)
 			grow.addPath(board.path);
 		for (const rp::Prop& prop : plan.props)
@@ -106,26 +100,28 @@ namespace rigplan
 				grow.add(drawn.instance);
 		}
 		// What has no instance of its own: a camera, a light, a fixed point, a key, and what a mount carries.
-		for (std::size_t i = 0; i < plan.cameras.size() && i < layout.cameras.size(); ++i)
+		for (const rp::PlacedCamera& placed : plan.cameras)
 		{
-			const bool chosen = (selection.kind == Selected::Camera && selection.id == plan.cameras[i].id) ||
-								(selection.kind == Selected::Mount && selection.id == plan.cameras[i].mount);
-			if (chosen && layout.cameras[i].planFromCamera)
-				grow.add(layout.cameras[i].planFromCamera->translation());
+			const bool chosen = (selection.kind == Selected::Camera && selection.id == placed.id) ||
+								(selection.kind == Selected::Mount && selection.id == placed.mount);
+			const rp::NominalLayout::Camera* laid = chosen ? rp::findCamera(layout, placed.id) : nullptr;
+			if (laid && laid->planFromCamera)
+				grow.add(laid->planFromCamera->translation());
 		}
-		for (std::size_t i = 0; i < plan.lights.size() && i < layout.lights.size(); ++i)
+		for (const rp::PlacedLight& placed : plan.lights)
 		{
-			const bool chosen = (selection.kind == Selected::Light && selection.id == plan.lights[i].id) ||
-								(selection.kind == Selected::Mount && selection.id == plan.lights[i].mount);
-			if (chosen && layout.lights[i].planFromLight)
-				grow.add(layout.lights[i].planFromLight->translation());
+			const bool chosen = (selection.kind == Selected::Light && selection.id == placed.id) ||
+								(selection.kind == Selected::Mount && selection.id == placed.mount);
+			const math::RigidTransformd* planFromLight = chosen ? rp::findPose(layout.lights, placed.id) : nullptr;
+			if (planFromLight)
+				grow.add(planFromLight->translation());
 		}
-		for (const rp::NominalLayout::Mount& mount : layout.mounts)
+		if (selection.kind == Selected::Mount)
 		{
-			if (selection.kind == Selected::Mount && selection.id == mount.id && mount.planFromMount)
-				grow.add(mount.planFromMount->translation());
+			if (const math::RigidTransformd* planFromMount = rp::findPose(layout.mounts, selection.id))
+				grow.add(planFromMount->translation());
 		}
-		if (selection.kind == Selected::Key)
+		else if (selection.kind == Selected::Key)
 		{
 			const rp::Path* path = pathOf(plan, selection.id);
 			if (path && selection.key < path->keys.size())

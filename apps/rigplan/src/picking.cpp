@@ -112,24 +112,26 @@ namespace rigplan
 			(drawn.owner.object == rp::SceneObject::Room ? room : nearest).offer(hit, ownerSelection(drawn.owner));
 		}
 
-		for (std::size_t i = 0; i < plan.cameras.size() && i < layout.cameras.size(); ++i)
+		for (const rp::PlacedCamera& placed : plan.cameras)
 		{
-			if (!layout.cameras[i].planFromCamera)
+			const rp::NominalLayout::Camera* laid = rp::findCamera(layout, placed.id);
+			if (!laid || !laid->planFromCamera)
 				continue;
-			const rp::CameraSpecification* spec = rp::findCamera(plan.specifications, plan.cameras[i].camera);
+			const rp::CameraSpecification* spec = rp::findCamera(plan.specifications, placed.camera);
 			const rp::SensorSpecification* sensor = spec ? rp::findSensor(plan.specifications, spec->sensor) : nullptr;
 			const math::Vec3d half = (sensor ? sensor->body.size : rp::SensorBody{}.size) / 2.0;
-			nearest.offer(hitBox(ray, *layout.cameras[i].planFromCamera, half), Selection::object(Selected::Camera, plan.cameras[i].id));
+			nearest.offer(hitBox(ray, *laid->planFromCamera, half), Selection::object(Selected::Camera, placed.id));
 		}
-		for (std::size_t i = 0; i < plan.lights.size() && i < layout.lights.size(); ++i)
+		for (const rp::PlacedLight& placed : plan.lights)
 		{
-			if (layout.lights[i].planFromLight)
-				nearest.offer(hitSphere(ray, layout.lights[i].planFromLight->translation(), kMarkerRadius), Selection::object(Selected::Light, plan.lights[i].id));
+			if (const math::RigidTransformd* pose = rp::findPose(layout.lights, placed.id))
+				nearest.offer(hitSphere(ray, pose->translation(), kMarkerRadius), Selection::object(Selected::Light, placed.id));
 		}
-		for (std::size_t i = 0; i < plan.mounts.size() && i < layout.mounts.size(); ++i)
+		for (const rp::Mount& mount : plan.mounts)
 		{
-			if (std::holds_alternative<rp::FixedPoint>(plan.mounts[i].kind) && layout.mounts[i].planFromMount)
-				nearest.offer(hitSphere(ray, layout.mounts[i].planFromMount->translation(), kMarkerRadius), Selection::object(Selected::Mount, plan.mounts[i].id));
+			const math::RigidTransformd* pose = rp::findPose(layout.mounts, mount.id);
+			if (pose && std::holds_alternative<rp::FixedPoint>(mount.kind))
+				nearest.offer(hitSphere(ray, pose->translation(), kMarkerRadius), Selection::object(Selected::Mount, mount.id));
 		}
 		for (const rp::BoardMover& board : plan.boards)
 			offerPath(nearest, ray, board.id, board.path);

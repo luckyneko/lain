@@ -28,7 +28,7 @@ using ::rigplan::VisibilitySchedule;
 static constexpr std::uint32_t kFace = 16; // texels a side: enough for distances that are one value
 
 // A camera of strong camera `index` at `eye`, looking straight down.
-static rp::VisibilityCamera downward(int index, const math::Vec3d& eye, const char* name)
+static rp::PosedCamera downward(int index, const math::Vec3d& eye, const char* name)
 {
 	const math::Mat3d rotation{math::Vec3d{1.0, 0.0, 0.0}, math::Vec3d{0.0, -1.0, 0.0}, math::Vec3d{0.0, 0.0, -1.0}};
 	return {core::Uuid::generate(), name, *camera::CameraModel::create(render::testing::strongCamera(index)).model, {math::quat_cast(rotation), eye}};
@@ -53,13 +53,13 @@ static image::Image filled(float value)
 	return distances;
 }
 
-static std::function<VisibilitySchedule::Request()> requestOf(std::vector<rp::VisibilityCamera> cameras)
+static std::function<VisibilitySchedule::Request()> requestOf(std::vector<rp::PosedCamera> cameras)
 {
 	return [cameras = std::move(cameras)]
 	{ return VisibilitySchedule::Request{floorGrid(), cameras}; };
 }
 
-static std::vector<rp::VisibilityCamera> threeCameras()
+static std::vector<rp::PosedCamera> threeCameras()
 {
 	return {downward(0, {-1.0, 0.0, 2.0}, "left"), downward(5, {0.0, 0.0, 1.5}, "fisheye"), downward(1, {1.0, 0.0, 2.0}, "right")};
 }
@@ -90,14 +90,14 @@ TEST_CASE("every face a map needs is handed out once, and every camera is counte
 	SECTION("inline") {}
 	SECTION("on the process pool") { pool.emplace(3); }
 
-	const std::vector<rp::VisibilityCamera> cameras = threeCameras();
+	const std::vector<rp::PosedCamera> cameras = threeCameras();
 	VisibilitySchedule schedule(VisibilitySchedule::kHeldCameras, kFace);
 	schedule.want(1, false, true, requestOf(cameras));
 	REQUIRE(schedule.working());
 	const auto handed = drawAll(schedule, render::kNoSurface);
 
 	std::size_t faces = 0;
-	for (const rp::VisibilityCamera& camera : cameras)
+	for (const rp::PosedCamera& camera : cameras)
 		faces += rp::DistanceCube(camera.model, camera.planFromCamera, kFace).faces();
 	// A pinhole's front, the fisheye's five, and the strong barrel lens's three: its corners reach past
 	// 45 degrees, onto the side faces.
@@ -111,7 +111,7 @@ TEST_CASE("every face a map needs is handed out once, and every camera is counte
 	REQUIRE(map.cameras().size() == 3);
 	CHECK_FALSE(schedule.outOfDate());
 	rp::VisibilityMap expected(floorGrid());
-	for (const rp::VisibilityCamera& camera : cameras)
+	for (const rp::PosedCamera& camera : cameras)
 	{
 		rp::DistanceCube drawn(camera.model, camera.planFromCamera, kFace);
 		for (std::size_t f = 0; f < drawn.faces(); ++f)
@@ -138,7 +138,7 @@ TEST_CASE("a new revision starts again, and a face drawn for the map it abandone
 	const std::optional<VisibilityFaceJob> stale = schedule.next();
 	REQUIRE(stale);
 
-	const std::vector<rp::VisibilityCamera> one{downward(0, {0.0, 0.0, 2.0}, "only")};
+	const std::vector<rp::PosedCamera> one{downward(0, {0.0, 0.0, 2.0}, "only")};
 	schedule.want(2, false, true, requestOf(one));
 	REQUIRE(schedule.revision() == 2);
 	const std::optional<VisibilityFaceJob> fresh = schedule.next();
@@ -163,7 +163,7 @@ TEST_CASE("a new revision starts again, and a face drawn for the map it abandone
 
 TEST_CASE("at most so many cameras' faces are held, until their counts are collected", "[rigplan][visibility]")
 {
-	std::vector<rp::VisibilityCamera> four;
+	std::vector<rp::PosedCamera> four;
 	for (int i = 0; i < 4; ++i)
 		four.push_back(downward(0, {i - 1.5, 0.0, 2.0}, "cam"));
 	VisibilitySchedule schedule(2, kFace);

@@ -92,7 +92,7 @@ static double cast(const std::vector<Rect>& rects, const math::Vec3d& origin, co
 }
 
 // `camera`'s distance cube, each face's distances cast through each texel's centre.
-static DistanceCube castCube(const VisibilityCamera& camera, const std::vector<Rect>& rects, std::uint32_t size)
+static DistanceCube castCube(const PosedCamera& camera, const std::vector<Rect>& rects, std::uint32_t size)
 {
 	DistanceCube cube(camera.model, camera.planFromCamera, size);
 	for (std::size_t f = 0; f < cube.faces(); ++f)
@@ -114,7 +114,7 @@ static DistanceCube castCube(const VisibilityCamera& camera, const std::vector<R
 }
 
 // A camera of `parameters` at `eye` looking along `forward`, its image's right level.
-static VisibilityCamera looking(const camera::CameraModelParameters& parameters, const math::Vec3d& eye, const math::Vec3d& forward)
+static PosedCamera looking(const camera::CameraModelParameters& parameters, const math::Vec3d& eye, const math::Vec3d& forward)
 {
 	const math::Vec3d z = math::normalize(forward);
 	const math::Vec3d hint = std::abs(z.z) > 0.99 ? math::Vec3d{0.0, 1.0, 0.0} : math::Vec3d{0.0, 0.0, 1.0};
@@ -127,7 +127,7 @@ static VisibilityCamera looking(const camera::CameraModelParameters& parameters,
 // Whether the rule's first two tests let `camera` see cell `p`, ignoring occlusion: within a capture's
 // range and the grazing cutoff, and inside the image by lain's projection. Unset where a cell lies too
 // near one of those edges for float arithmetic to decide it.
-static std::optional<bool> inView(const VisibilityCamera& camera, const math::Vec3d& p)
+static std::optional<bool> inView(const PosedCamera& camera, const math::Vec3d& p)
 {
 	const math::Vec3d toCell = p - camera.planFromCamera.translation();
 	const double r = math::length(toCell);
@@ -274,7 +274,7 @@ TEST_CASE("a bare floor under one camera counts 1 exactly where project() lands 
 {
 	// A wide pinhole 1.2 m up, tilted down 20 degrees, so its image holds the horizon: the floor meets
 	// the grazing cutoff 13.7 m out, inside the image.
-	const VisibilityCamera camera = looking(render::testing::strongCamera(0), {0.0, 0.0, 1.2}, {0.0, std::cos(0.35), -std::sin(0.35)});
+	const PosedCamera camera = looking(render::testing::strongCamera(0), {0.0, 0.0, 1.2}, {0.0, std::cos(0.35), -std::sin(0.35)});
 	const VisibilityGrid g = grid({-20.0, -2.0}, 0.2, 200, 210);
 	const DistanceCube cube = castCube(camera, {floorRect()}, 512);
 	const std::vector<bool> seen = seenBy(g, cube);
@@ -306,7 +306,7 @@ TEST_CASE("a bare floor under one camera counts 1 exactly where project() lands 
 TEST_CASE("a box's shadow counts 0", "[rigplan][visibility]")
 {
 	// A camera 3 m up and 2.5 m back, looking down past a metre-high box on the floor.
-	const VisibilityCamera camera = looking(render::testing::strongCamera(0), {0.0, -2.5, 3.0}, {0.0, 2.5, -3.0});
+	const PosedCamera camera = looking(render::testing::strongCamera(0), {0.0, -2.5, 3.0}, {0.0, 2.5, -3.0});
 	const Block box{{-0.5, 0.0, 0.0}, {0.5, 1.0, 1.0}};
 	std::vector<Rect> rects = facesOf(box);
 	rects.push_back(floorRect());
@@ -339,7 +339,7 @@ TEST_CASE("a fisheye counts nothing outside its own image", "[rigplan][visibilit
 {
 	// The 168 degree fisheye 1 m up, looking straight down: its five faces see the whole floor below
 	// the horizon, its image a rectangle of it.
-	const VisibilityCamera camera = looking(render::testing::strongCamera(5), {0.0, 0.0, 1.0}, {0.0, 0.0, -1.0});
+	const PosedCamera camera = looking(render::testing::strongCamera(5), {0.0, 0.0, 1.0}, {0.0, 0.0, -1.0});
 	const VisibilityGrid g = grid({-12.0, -12.0}, 0.1, 240, 240);
 	const DistanceCube cube = castCube(camera, {floorRect()}, 256);
 	REQUIRE(cube.faces() == 5);
@@ -364,8 +364,8 @@ TEST_CASE("a fisheye counts nothing outside its own image", "[rigplan][visibilit
 
 TEST_CASE("two cameras count 2 where they overlap, and each cell names its cameras", "[rigplan][visibility]")
 {
-	const VisibilityCamera left = looking(render::testing::strongCamera(0), {-0.8, 0.0, 2.0}, {0.3, 0.0, -1.0});
-	const VisibilityCamera right = looking(render::testing::strongCamera(1), {0.8, 0.0, 2.0}, {-0.3, 0.0, -1.0});
+	const PosedCamera left = looking(render::testing::strongCamera(0), {-0.8, 0.0, 2.0}, {0.3, 0.0, -1.0});
+	const PosedCamera right = looking(render::testing::strongCamera(1), {0.8, 0.0, 2.0}, {-0.3, 0.0, -1.0});
 	const VisibilityGrid g = grid({-4.0, -3.0}, 0.1, 80, 60);
 	VisibilityMap map(g);
 	map.add(left.id, seenBy(g, castCube(left, {floorRect()}, 256)));
@@ -455,7 +455,7 @@ TEST_CASE("a rig plan's map counts what a distance render draws of its static sc
 	plan.mounts.push_back(above);
 	plan.cameras.push_back(testplan::camera(core::Uuid::generate(), "down", above.id, {0.0, 0.0, 0.0}, {0.0, -90.0, 0.0}));
 
-	const std::vector<VisibilityCamera> cameras = visibilityCameras(nominalLayout(plan));
+	const std::vector<PosedCamera> cameras = visibilityCameras(nominalLayout(plan));
 	REQUIRE(cameras.size() == 1);
 	SceneAssets assets;
 	assets.update(plan);
