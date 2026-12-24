@@ -56,37 +56,29 @@ namespace rigplan
 		return document;
 	}
 
-	PlanRead readPlan(const fs::path& path)
+	lain::data::StrictRead<rp::RigPlan> readPlan(const fs::path& path)
 	{
 		const fs::path absolute = fs::absolute(path);
-		PlanRead read;
 		std::optional<lain::data::Value> value = lain::io::data::load(lain::core::Uri::fromPath(absolute));
 		if (!value)
-		{
-			read.problems.push_back(lain::string::format("{}: could not be read as a document", absolute.string()));
-			return read;
-		}
+			return {std::nullopt, {lain::string::format("{}: could not be read as a document", absolute.string())}};
 		rp::resolvePaths(*value, absolute.parent_path());
-		rp::RigPlanRead plan = rp::rigPlanFromValue(*value);
-		for (const std::string& problem : plan.problems)
-			read.problems.push_back(lain::string::format("{}: {}", absolute.string(), problem));
-		read.plan = std::move(plan.plan);
+		lain::data::StrictRead<rp::RigPlan> read = rp::rigPlanFromValue(*value);
+		for (std::string& problem : read.problems)
+			problem = lain::string::format("{}: {}", absolute.string(), problem);
 		return read;
 	}
 
-	DocumentRead openDocument(const fs::path& path)
+	lain::data::StrictRead<Document> openDocument(const fs::path& path)
 	{
-		PlanRead read = readPlan(path);
-		DocumentRead opened;
-		opened.problems = std::move(read.problems);
-		if (!read.plan)
-			return opened;
+		lain::data::StrictRead<rp::RigPlan> read = readPlan(path);
+		if (!read.value)
+			return {std::nullopt, std::move(read.problems)};
 		Document document;
-		document.plan = std::move(*read.plan);
+		document.plan = std::move(*read.value);
 		document.path = fs::absolute(path);
 		document.history.reset(snapshot(document.plan));
-		opened.document = std::move(document);
-		return opened;
+		return {std::move(document), {}};
 	}
 
 	std::vector<std::string> saveDocument(Document& document, const fs::path& path)
@@ -101,27 +93,18 @@ namespace rigplan
 		return {};
 	}
 
-	CatalogueFileRead readCatalogue(const fs::path& path)
+	lain::data::StrictRead<rp::Specifications> readCatalogue(const fs::path& path)
 	{
 		const fs::path absolute = fs::absolute(path);
-		CatalogueFileRead read;
 		std::error_code error;
-		read.exists = fs::exists(absolute, error);
-		if (!read.exists)
-		{
-			read.problems.push_back(lain::string::format("{}: there is no catalogue there", absolute.string()));
-			return read;
-		}
+		if (!fs::exists(absolute, error))
+			return {std::nullopt, {lain::string::format("{}: there is no catalogue there", absolute.string())}};
 		std::optional<lain::data::Value> value = lain::io::data::load(lain::core::Uri::fromPath(absolute));
 		if (!value)
-		{
-			read.problems.push_back(lain::string::format("{}: could not be read as a document", absolute.string()));
-			return read;
-		}
-		rp::CatalogueRead catalogue = rp::catalogueFromValue(*value);
-		for (const std::string& problem : catalogue.problems)
-			read.problems.push_back(lain::string::format("{}: {}", absolute.string(), problem));
-		read.specifications = std::move(catalogue.specifications);
+			return {std::nullopt, {lain::string::format("{}: could not be read as a document", absolute.string())}};
+		lain::data::StrictRead<rp::Specifications> read = rp::catalogueFromValue(*value);
+		for (std::string& problem : read.problems)
+			problem = lain::string::format("{}: {}", absolute.string(), problem);
 		return read;
 	}
 
@@ -129,15 +112,16 @@ namespace rigplan
 								std::optional<ClashAnswer> answer)
 	{
 		const fs::path absolute = fs::absolute(path);
-		CatalogueFileRead read = readCatalogue(absolute);
-		if (read.exists && !read.specifications)
+		const lain::data::StrictRead<rp::Specifications> read = readCatalogue(absolute);
+		std::error_code error;
+		if (!read.value && fs::exists(absolute, error))
 		{
 			SaveOutResult refused;
 			refused.refusal = lain::string::format("{} is not a catalogue this build reads, so it is left as it is: {}", absolute.string(),
 												   read.problems.empty() ? std::string("it does not read") : read.problems.front());
 			return refused;
 		}
-		SaveOutResult result = saveOut(read.specifications.value_or(rp::Specifications{}), specifications, kind, name, answer);
+		SaveOutResult result = saveOut(read.value.value_or(rp::Specifications{}), specifications, kind, name, answer);
 		if (result.outcome != SaveOutResult::Outcome::Saved)
 			return result;
 		if (!lain::io::data::save(lain::core::Uri::fromPath(absolute), rp::catalogueToValue(result.catalogue)))
@@ -166,10 +150,10 @@ namespace rigplan
 	// one that did not would be a bug in the document's reader or writer, and the plan is left as it was.
 	static bool restore(Document& document, const lain::data::Value& state)
 	{
-		rp::RigPlanRead read = rp::rigPlanFromValue(state);
-		if (!read.plan)
+		lain::data::StrictRead<rp::RigPlan> read = rp::rigPlanFromValue(state);
+		if (!read.value)
 			return false;
-		document.plan = std::move(*read.plan);
+		document.plan = std::move(*read.value);
 		document.dirty = true;
 		document.pendingSnapshot = false; // the step itself is history already
 		return true;

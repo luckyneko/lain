@@ -71,16 +71,16 @@ TEST_CASE("the truth's poses read back as they were written", "[rigplan][seriali
 	REQUIRE(keysOf(member(first, "planFromCamera")) == std::vector<std::string>{"rotation", "translation"});
 	REQUIRE(keysOf(member(member(first, "planFromCamera"), "rotation")) == std::vector<std::string>{"w", "x", "y", "z"});
 
-	const lain::rigplan::PosesRead read = lain::rigplan::posesFromValue(document);
+	const lain::data::StrictRead<std::vector<lain::rigplan::CameraPose>> read = lain::rigplan::posesFromValue(document);
 	for (const std::string& p : read.problems)
 		UNSCOPED_INFO(p);
-	REQUIRE(read.poses.has_value());
-	REQUIRE(read.poses->size() == poses.size());
+	REQUIRE(read.value.has_value());
+	REQUIRE(read.value->size() == poses.size());
 	for (std::size_t i = 0; i < poses.size(); ++i)
 	{
-		REQUIRE((*read.poses)[i].id == poses[i].id);
-		REQUIRE((*read.poses)[i].name == poses[i].name);
-		requireNear((*read.poses)[i].planFromCamera, poses[i].planFromCamera);
+		REQUIRE((*read.value)[i].id == poses[i].id);
+		REQUIRE((*read.value)[i].name == poses[i].name);
+		requireNear((*read.value)[i].planFromCamera, poses[i].planFromCamera);
 	}
 }
 
@@ -103,12 +103,12 @@ TEST_CASE("the truth's board corners read back as they were written", "[rigplan]
 	REQUIRE(keysOf(cam0) == std::vector<std::string>{"id", "name", "inView"});
 	REQUIRE(keysOf(element(member(cam0, "inView"), 0)) == std::vector<std::string>{"corner", "u", "v"});
 
-	const lain::rigplan::BoardTruthRead read = lain::rigplan::boardTruthFromValue(document);
+	const lain::data::StrictRead<std::vector<lain::rigplan::BoardTruth>> read = lain::rigplan::boardTruthFromValue(document);
 	for (const std::string& p : read.problems)
 		UNSCOPED_INFO(p);
-	REQUIRE(read.truth.has_value());
-	REQUIRE(read.truth->size() == 2);
-	const lain::rigplan::BoardTruth& back = (*read.truth)[0];
+	REQUIRE(read.value.has_value());
+	REQUIRE(read.value->size() == 2);
+	const lain::rigplan::BoardTruth& back = (*read.value)[0];
 	const lain::rigplan::BoardTruth& original = truth[1]; // frame 0
 	REQUIRE(back.frame == 0);
 	REQUIRE(back.board == original.board);
@@ -125,7 +125,7 @@ TEST_CASE("the truth's board corners read back as they were written", "[rigplan]
 			REQUIRE(back.cameras[c].inView[k].pixel == original.cameras[c].inView[k].pixel);
 		}
 	}
-	REQUIRE((*read.truth)[1].frame == 12);
+	REQUIRE((*read.value)[1].frame == 12);
 }
 
 TEST_CASE("a truth document refuses what a hand edit got wrong", "[rigplan][serialize][truth]")
@@ -144,26 +144,26 @@ TEST_CASE("a truth document refuses what a hand edit got wrong", "[rigplan][seri
 	Value document = written;
 	member(element(member(document, "cameras"), 1), "id") = Value(std::string("cam1"));
 	auto read = lain::rigplan::posesFromValue(document);
-	REQUIRE_FALSE(read.poses.has_value());
+	REQUIRE_FALSE(read.value.has_value());
 	REQUIRE(mentions(read.problems, "cameras[1].id"));
 
 	document = written;
 	member(member(member(element(member(document, "cameras"), 0), "planFromCamera"), "rotation"), "w") = Value(2.0);
 	read = lain::rigplan::posesFromValue(document);
-	REQUIRE_FALSE(read.poses.has_value());
+	REQUIRE_FALSE(read.value.has_value());
 	REQUIRE(mentions(read.problems, "not a unit quaternion"));
 
 	document = written;
 	auto& entries = *element(member(document, "cameras"), 0).asObject();
 	entries[1].first = "nmae";
 	read = lain::rigplan::posesFromValue(document);
-	REQUIRE_FALSE(read.poses.has_value());
+	REQUIRE_FALSE(read.value.has_value());
 	REQUIRE(mentions(read.problems, "nmae"));
 
 	document = written;
 	member(document, "version") = Value(std::uint64_t{2});
-	REQUIRE_FALSE(lain::rigplan::posesFromValue(document).poses.has_value());
-	REQUIRE_FALSE(lain::rigplan::boardTruthFromValue(Value(std::string("not a document"))).truth.has_value());
+	REQUIRE_FALSE(lain::rigplan::posesFromValue(document).value.has_value());
+	REQUIRE_FALSE(lain::rigplan::boardTruthFromValue(Value(std::string("not a document"))).value.has_value());
 }
 
 TEST_CASE("a rig plan's reference camera reads back, and is absent when it names none", "[rigplan][serialize][truth]")
@@ -174,9 +174,9 @@ TEST_CASE("a rig plan's reference camera reads back, and is absent when it names
 	Value document = lain::rigplan::rigPlanToValue(plan);
 	REQUIRE(member(document, "reference") == Value(testplan::cam2Id.toString()));
 	const auto read = lain::rigplan::rigPlanFromValue(document);
-	REQUIRE(read.plan.has_value());
-	REQUIRE(read.plan->reference == testplan::cam2Id);
+	REQUIRE(read.value.has_value());
+	REQUIRE(read.value->reference == testplan::cam2Id);
 
 	member(document, "reference") = Value(std::string("cam2"));
-	REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).plan.has_value());
+	REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).value.has_value());
 }

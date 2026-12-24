@@ -82,7 +82,7 @@ static std::string readText(const fs::path& file)
 // A rig document, read by the reader `--rig` binds one with.
 static std::optional<camera::registration::RegisteredRig> readRig(const fs::path& file)
 {
-	const flowview::FileResult<camera::registration::RegisteredRig> read =
+	const data::StrictRead<camera::registration::RegisteredRig> read =
 		flowview::loadRegisteredRig(core::Uri::fromPath(file));
 	INFO("problems: " << read.problems.size() << (read.problems.empty() ? "" : ", the first " + read.problems.front()));
 	CHECK(read.problems.empty());

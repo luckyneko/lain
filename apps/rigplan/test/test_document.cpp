@@ -34,10 +34,10 @@ TEST_CASE("a plan opened and saved unchanged is the bytes it was read from", "[r
 	// So the editor's Save writes what the example builder writes: the one reader, the one writer and
 	// ADR-0027 applied the same way at both ends.
 	lain::io::data::registerDataCodecs();
-	rigplan::DocumentRead opened = rigplan::openDocument(kExamples / "three-poles.json");
+	lain::data::StrictRead<rigplan::Document> opened = rigplan::openDocument(kExamples / "three-poles.json");
 	INFO((opened.problems.empty() ? std::string() : opened.problems.front()));
-	REQUIRE(opened.document.has_value());
-	rigplan::Document& document = *opened.document;
+	REQUIRE(opened.value.has_value());
+	rigplan::Document& document = *opened.value;
 	CHECK_FALSE(document.dirty);
 	CHECK(document.path == fs::absolute(kExamples / "three-poles.json"));
 
@@ -54,8 +54,8 @@ TEST_CASE("a plan that will not read says why, naming the file", "[rigplan][docu
 {
 	lain::io::data::registerDataCodecs();
 	const fs::path missing = lain::testing::scratchDir() / "no-such-plan.json";
-	const rigplan::DocumentRead opened = rigplan::openDocument(missing);
-	CHECK_FALSE(opened.document.has_value());
+	const lain::data::StrictRead<rigplan::Document> opened = rigplan::openDocument(missing);
+	CHECK_FALSE(opened.value.has_value());
 	REQUIRE(opened.problems.size() == 1);
 	CHECK(opened.problems.front().find(fs::absolute(missing).string()) != std::string::npos);
 }

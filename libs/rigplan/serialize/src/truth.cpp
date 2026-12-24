@@ -1,9 +1,6 @@
 #include "lain/rigplan/serialize/truth.h"
 
-#include "strict.h"
-
 #include <lain/data/data.h>
-#include <lain/data/strict.h>
 #include <lain/data/versioned.h>
 #include <lain/string/format.h>
 
@@ -135,23 +132,23 @@ namespace lain::rigplan
 		return data::versionedDocument(kPosesDocumentVersion, data::toValue(doc));
 	}
 
-	PosesRead posesFromValue(const data::Value& document)
+	data::StrictRead<std::vector<CameraPose>> posesFromValue(const data::Value& document)
 	{
-		PosesRead result;
-		const std::optional<PosesDoc> parts = detail::readStrictly<PosesDoc>(document, "poses", kPosesDocumentVersion, result.problems);
-		if (!parts)
-			return result;
+		data::StrictRead<PosesDoc> parts = data::readStrictly<PosesDoc>(document, "poses", kPosesDocumentVersion);
+		if (!parts.value)
+			return {std::nullopt, std::move(parts.problems)};
+		data::StrictRead<std::vector<CameraPose>> result;
 		Reading read;
 		std::vector<CameraPose> poses;
-		for (std::size_t i = 0; i < parts->cameras.size(); ++i)
+		for (std::size_t i = 0; i < parts.value->cameras.size(); ++i)
 		{
-			const PoseDoc& pose = parts->cameras[i];
+			const PoseDoc& pose = parts.value->cameras[i];
 			const std::string at = string::format("cameras[{}]", i);
 			poses.push_back({read.identity(pose.id, at + ".id"), pose.name, read.transform(pose.planFromCamera, at + ".planFromCamera")});
 		}
 		result.problems = std::move(read.problems);
 		if (result.problems.empty())
-			result.poses = std::move(poses);
+			result.value = std::move(poses);
 		return result;
 	}
 
@@ -178,18 +175,17 @@ namespace lain::rigplan
 		return data::versionedDocument(kBoardTruthDocumentVersion, data::toValue(doc));
 	}
 
-	BoardTruthRead boardTruthFromValue(const data::Value& document)
+	data::StrictRead<std::vector<BoardTruth>> boardTruthFromValue(const data::Value& document)
 	{
-		BoardTruthRead result;
-		const std::optional<BoardTruthDoc> parts =
-			detail::readStrictly<BoardTruthDoc>(document, "board truth", kBoardTruthDocumentVersion, result.problems);
-		if (!parts)
-			return result;
+		data::StrictRead<BoardTruthDoc> parts = data::readStrictly<BoardTruthDoc>(document, "board truth", kBoardTruthDocumentVersion);
+		if (!parts.value)
+			return {std::nullopt, std::move(parts.problems)};
+		data::StrictRead<std::vector<BoardTruth>> result;
 		Reading read;
 		std::vector<BoardTruth> truth;
-		for (std::size_t f = 0; f < parts->frames.size(); ++f)
+		for (std::size_t f = 0; f < parts.value->frames.size(); ++f)
 		{
-			const FrameDoc& frame = parts->frames[f];
+			const FrameDoc& frame = parts.value->frames[f];
 			for (std::size_t b = 0; b < frame.boards.size(); ++b)
 			{
 				const BoardAtFrameDoc& board = frame.boards[b];
@@ -214,7 +210,7 @@ namespace lain::rigplan
 		}
 		result.problems = std::move(read.problems);
 		if (result.problems.empty())
-			result.truth = std::move(truth);
+			result.value = std::move(truth);
 		return result;
 	}
 } // namespace lain::rigplan

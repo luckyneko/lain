@@ -35,21 +35,17 @@ namespace lain::camera::board
 		return data::toValue(SpecificationParameters{specification.pattern().parameters(), specification.instance()});
 	}
 
-	SpecificationRead specificationFromValue(const data::Value& document)
+	data::StrictRead<Specification> specificationFromValue(const data::Value& document)
 	{
 		data::StrictRead<SpecificationParameters> strict = data::fromValueStrict<SpecificationParameters>(document);
 		if (!strict.value)
-		{
-			SpecificationRead result;
-			result.problems = std::move(strict.problems);
-			return result;
-		}
+			return {std::nullopt, std::move(strict.problems)};
 		return specificationFrom(*strict.value);
 	}
 
-	SpecificationRead specificationFrom(const SpecificationParameters& parameters)
+	data::StrictRead<Specification> specificationFrom(const SpecificationParameters& parameters)
 	{
-		SpecificationRead result;
+		data::StrictRead<Specification> result;
 		const PatternResult pattern = Pattern::create(parameters.pattern);
 		for (const PatternDiagnostic& diagnostic : pattern.diagnostics)
 			result.problems.push_back(diagnostic.detail);
@@ -58,7 +54,7 @@ namespace lain::camera::board
 		SpecificationResult specification = Specification::create(*pattern.pattern, parameters.instance);
 		for (const SpecificationDiagnostic& diagnostic : specification.diagnostics)
 			result.problems.push_back(diagnostic.detail);
-		result.specification = std::move(specification.specification);
+		result.value = std::move(specification.specification);
 		return result;
 	}
 } // namespace lain::camera::board

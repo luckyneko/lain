@@ -163,7 +163,7 @@ TEST_CASE("a camera model saved is the model loaded, and the one the cli binds",
 	const fs::path file = dir / "model.json";
 	REQUIRE(flowview::saveCameraModel(core::Uri::fromPath(file), model));
 
-	const flowview::FileResult<camera::CameraModel> loaded = flowview::loadCameraModel(core::Uri::fromPath(file));
+	const data::StrictRead<camera::CameraModel> loaded = flowview::loadCameraModel(core::Uri::fromPath(file));
 	REQUIRE(loaded.value.has_value());
 	CHECK(loaded.problems.empty());
 	CHECK(camera::cameraModelToValue(*loaded.value) == camera::cameraModelToValue(model));
@@ -174,7 +174,7 @@ TEST_CASE("a camera model saved is the model loaded, and the one the cli binds",
 
 	const fs::path typo = dir / "typo.json";
 	writeMisspelled(file, typo);
-	const flowview::FileResult<camera::CameraModel> refused = flowview::loadCameraModel(core::Uri::fromPath(typo));
+	const data::StrictRead<camera::CameraModel> refused = flowview::loadCameraModel(core::Uri::fromPath(typo));
 	CHECK_FALSE(refused.value.has_value());
 	CHECK(named(refused.problems, {typo.string(), "kk2"}));
 	CHECK_FALSE(builtIn().bind(typeid(camera::CameraModel), typo.string()).has_value());
@@ -194,7 +194,7 @@ TEST_CASE("a rig's models load by name, skipping hidden entries and other files"
 	writeText(dir / ".cam9.json", "not a document");
 	writeText(dir / "notes.txt", "the rig, as captured");
 
-	const flowview::FileResult<std::vector<camera::CameraModel>> loaded = flowview::loadRigModels(dir);
+	const data::StrictRead<std::vector<camera::CameraModel>> loaded = flowview::loadRigModels(dir);
 	INFO(loaded.problems.size() << " problems");
 	REQUIRE(loaded.value.has_value());
 	CHECK(loaded.problems.empty());
@@ -220,7 +220,7 @@ TEST_CASE("a rig's models are refused when any one is, with every bad one named"
 	REQUIRE(flowview::saveCameraModel(core::Uri::fromPath(dir / "cam2.json"), pinhole(520.0)));
 	writeText(dir / "cam3.json", "{");
 
-	const flowview::FileResult<std::vector<camera::CameraModel>> loaded = flowview::loadRigModels(dir);
+	const data::StrictRead<std::vector<camera::CameraModel>> loaded = flowview::loadRigModels(dir);
 	CHECK_FALSE(loaded.value.has_value());
 	CHECK(named(loaded.problems, {(dir / "cam1.json").string(), "kk2"}));
 	CHECK(named(loaded.problems, {(dir / "cam3.json").string()}));
@@ -242,14 +242,14 @@ TEST_CASE("a rig folder with no cameras in it says why", "[flowview][camerafiles
 	fs::create_directories(notes);
 	writeText(notes / "readme.txt", "models go here");
 	writeText(notes / ".DS_Store", "");
-	const flowview::FileResult<std::vector<camera::CameraModel>> models = flowview::loadRigModels(notes);
+	const data::StrictRead<std::vector<camera::CameraModel>> models = flowview::loadRigModels(notes);
 	CHECK_FALSE(models.value.has_value());
 	CHECK(models.problems == std::vector<std::string>{notes.string() + ": holds no camera-model documents (.json)"});
 
 	const fs::path hidden = dir / "hidden";
 	fs::create_directories(hidden);
 	writeText(hidden / ".DS_Store", "");
-	const flowview::FileResult<std::vector<media::FrameSequence>> footage = flowview::openRigFootage(hidden);
+	const data::StrictRead<std::vector<media::FrameSequence>> footage = flowview::openRigFootage(hidden);
 	CHECK_FALSE(footage.value.has_value());
 	CHECK(footage.problems == std::vector<std::string>{hidden.string() + ": holds no footage"});
 }
@@ -264,7 +264,7 @@ TEST_CASE("a rig's footage opens a sequence per camera by name, and an entry tha
 		writeStills(rig / ("cam" + std::to_string(camera)), 16 + 8 * camera);
 	writeText(rig / ".DS_Store", "");
 
-	const flowview::FileResult<std::vector<media::FrameSequence>> opened = flowview::openRigFootage(rig);
+	const data::StrictRead<std::vector<media::FrameSequence>> opened = flowview::openRigFootage(rig);
 	INFO(opened.problems.size() << " problems");
 	REQUIRE(opened.value.has_value());
 	REQUIRE(opened.value->size() == 3);
@@ -286,7 +286,7 @@ TEST_CASE("a rig's footage opens a sequence per camera by name, and an entry tha
 
 	// A note left in the rig is not a camera's footage: the rig is refused, and the note named.
 	writeText(rig / "readme.txt", "three cameras");
-	const flowview::FileResult<std::vector<media::FrameSequence>> refused = flowview::openRigFootage(rig);
+	const data::StrictRead<std::vector<media::FrameSequence>> refused = flowview::openRigFootage(rig);
 	CHECK_FALSE(refused.value.has_value());
 	CHECK(refused.problems == std::vector<std::string>{(rig / "readme.txt").string() + ": could not be opened as footage"});
 	CHECK_FALSE(builtIn().bind(typeid(std::vector<media::FrameSequence>), rig.string()).has_value());
@@ -309,8 +309,8 @@ TEST_CASE("a rig's footage and models pair by camera name, however the names sor
 										  pinhole(500.0 + 10.0 * static_cast<double>(i))));
 	}
 
-	const flowview::FileResult<std::vector<media::FrameSequence>> footage = flowview::openRigFootage(dir / "rig");
-	const flowview::FileResult<std::vector<camera::CameraModel>> models = flowview::loadRigModels(dir / "models");
+	const data::StrictRead<std::vector<media::FrameSequence>> footage = flowview::openRigFootage(dir / "rig");
+	const data::StrictRead<std::vector<camera::CameraModel>> models = flowview::loadRigModels(dir / "models");
 	REQUIRE(footage.value.has_value());
 	REQUIRE(models.value.has_value());
 	CHECK(cameraNames(*footage.value) == names);
@@ -386,7 +386,7 @@ TEST_CASE("a camera of one still is named by the folder holding it", "[flowview]
 	writeStills(rig / "cam1", 24, 1);
 	writeStills(rig / "cam2", 32, 3);
 
-	const flowview::FileResult<std::vector<media::FrameSequence>> opened = flowview::openRigFootage(rig);
+	const data::StrictRead<std::vector<media::FrameSequence>> opened = flowview::openRigFootage(rig);
 	REQUIRE(opened.value.has_value());
 	REQUIRE(opened.value->size() == 3);
 	CHECK((*opened.value)[0].size() == 1);
@@ -432,8 +432,8 @@ TEST_CASE("a video camera is named less its extension, and pairs with its model 
 	REQUIRE(flowview::saveCameraModel(core::Uri::fromPath(models / "cam0.json"), pinhole(500.0)));
 	REQUIRE(flowview::saveCameraModel(core::Uri::fromPath(models / "cam1.json"), pinhole(510.0)));
 
-	const flowview::FileResult<std::vector<media::FrameSequence>> footage = flowview::openRigFootage(rig);
-	const flowview::FileResult<std::vector<camera::CameraModel>> loaded = flowview::loadRigModels(models);
+	const data::StrictRead<std::vector<media::FrameSequence>> footage = flowview::openRigFootage(rig);
+	const data::StrictRead<std::vector<camera::CameraModel>> loaded = flowview::loadRigModels(models);
 	REQUIRE(footage.value.has_value());
 	REQUIRE(loaded.value.has_value());
 	REQUIRE(footage.value->size() == 2);
@@ -451,7 +451,7 @@ TEST_CASE("a video camera is named less its extension, and pairs with its model 
 	const std::string shared = "cam1: " + (rig / "cam1").string() + " and " + (rig / "cam1.mkv").string() +
 							   " would each be camera cam1, and a model cam1.json could not say which it is for";
 	CHECK(flowview::unpairedCameras(rig, models) == std::vector<std::string>{shared});
-	const flowview::FileResult<std::vector<media::FrameSequence>> refused = flowview::openRigFootage(rig);
+	const data::StrictRead<std::vector<media::FrameSequence>> refused = flowview::openRigFootage(rig);
 	CHECK_FALSE(refused.value.has_value());
 	CHECK(refused.problems == std::vector<std::string>{shared});
 	CHECK_FALSE(builtIn().bind(typeid(std::vector<media::FrameSequence>), rig.string()).has_value());

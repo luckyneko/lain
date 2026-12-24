@@ -24,9 +24,9 @@ namespace lain::rigplan::testing
 		INFO("the example rig plan " << file.string());
 		REQUIRE(document.has_value());
 		resolvePaths(*document, file.parent_path());
-		const RigPlanRead read = rigPlanFromValue(*document);
+		const data::StrictRead<RigPlan> read = rigPlanFromValue(*document);
 		INFO("problems: " << read.problems.size() << (read.problems.empty() ? "" : ", the first " + read.problems.front()));
-		REQUIRE(read.plan.has_value());
-		return *read.plan;
+		REQUIRE(read.value.has_value());
+		return *read.value;
 	}
 } // namespace lain::rigplan::testing

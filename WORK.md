@@ -22387,8 +22387,8 @@ it has scene and capture too and no `testing`.
 - **`writeCapture` refuses valid plans.** `namingProblems` (`libs/rigplan/capture/src/capture.cpp`) refuses two camera
   names that sort one way as folders and the other as documents, for a binder that paired by sorted position. It has
   paired by name since 2026-11-03. The contract in `capture.h` and a section of `test_capture.cpp` pin the old rule.
-- **`readStrictly`** (`libs/rigplan/serialize/src/strict.h`) is general, and `lain::camera::serialize` takes the same
-  steps by hand twice (`cameramodel.cpp`, `registeredrig.cpp`). It belongs in `lain::data`.
+- **`readStrictly` is in `lain::data`: built 2026-12-24**, with *The M15 pull request and `lain::camera`, reviewed*
+  › item 2, which holds its notes.
 - **A rig made relative to a reference camera** is written in `rigRelativeTo`, in `lain::camera::testing`'s `truthRig`
   (`rigcompare.h`) and in `apps/flowview/examples/src/camerafootage.cpp`. `libs/camera/src/comparison.cpp` cites
   rigplan's in a comment, a lower library citing a higher one.
@@ -22533,10 +22533,11 @@ built.
 7. **`Document` detects that the plan changed** ("Document detects it"; *Owed: `apps/rigplan`*, its first item).
 
 The owed work is cut along files, so that no two sessions edit one. Three lanes wait on nothing: `libs/render`; the
-gui, editor, flowview and cmake items; and `data::StrictRead` (item 2), which lands first because it renames a
-field at call sites in four areas. Three follow it: `lain::camera`; the rigplan library, with the app's view half
-after it; and the app's model half. Four changes run alone after those: the checked result (item 1), the rig plan's
-mirror structs and paths, the document-editor gui both menus share, and a rig relative to a reference camera.
+gui, editor, flowview and cmake items; and `data::StrictRead` (item 2, built 2026-12-24), which lands first because
+it renames a field at call sites in four areas. Three follow it: `lain::camera`; the rigplan library, with the
+app's view half after it; and the app's model half. Four changes run alone after those: the checked result (item 1),
+the rig plan's mirror structs and paths, the document-editor gui both menus share, and a rig relative to a reference
+camera.
 
 ### Found and not fixed: `ApplicabilityPolicy::Refuse` refuses every registration
 
@@ -22569,13 +22570,24 @@ Each its own change. None changes a saved document; those that reach a report mo
    (ADR-0016 asks for structured diagnostics), and so does `GroupingResult`, a partial success. About 60 files name
    one of the types, 29 outside tests: `.model`, `.pattern` and the rest become `.value`. rigplan repeats the pair
    (`RealisationDiagnostic`, its own `SpecificationDiagnostic`), so `lain::core` is a candidate home.
-2. **`data::StrictRead<T>` where there are twelve structs.** `{optional<T> value; vector<string> problems}`, empty
-   exactly when the value is set, is declared in `lain::data` and again as `CameraModelRead`, `RegisteredRigRead`
-   and `SpecificationRead` (`camera/serialize`), `RigPlanRead`, `CatalogueRead`, `PosesRead`, `BoardTruthRead` and
-   `CaptureManifestRead` (`rigplan/serialize`), `PlanRead`, `DocumentRead` and `CatalogueFileRead`
-   (`apps/rigplan/src/document.h`) and `FileResult<T>` (`apps/flowview/src/camerafiles.h`).
-   `CatalogueFileRead::exists` has one reader, which can ask the file system. It goes with `readStrictly` moving
-   into `lain::data` (§The rigplan library, reviewed).
+2. **`data::StrictRead<T>` where there were twelve structs: built 2026-12-24.** These return it now:
+   `cameraModelFromValue`, `registeredRigFromValue`, `specificationFrom` and `specificationFromValue`
+   (`camera/serialize`); `rigPlanFromValue`, `catalogueFromValue`, `posesFromValue`, `boardTruthFromValue` and
+   `captureManifestFromValue` (`rigplan/serialize`); `readPlan`, `openDocument` and `readCatalogue`
+   (`apps/rigplan/src/document.h`); and flowview's four loaders (`camerafiles.h`). What was read is `.value`
+   everywhere.
+   - **`data::readStrictly<T>(document, kind, newest)`** (`lain/data/versioned.h`) is the strict read of a versioned
+     document's body, and returns a `StrictRead<T>`. All seven versioned readers call it: rigplan's five, whose
+     private `strict.h` is gone, and the camera model's and the rig's, which took its steps by hand.
+   - **Two texts went that nothing could print**: "the document is not a camera model" and "the document is not a
+     rig". `fromValue` refuses a struct only for a document that is not an object, and `versionProblems` has refused
+     that one already. No other problem's text changed, and no document's bytes.
+   - **`saveCatalogue` asks the file system** whether a file is there, once the catalogue has not read.
+   - Test: a case in `libs/data/test/test_versioned.cpp`, seen to fail with the shape comparison taken out.
+   - **Verified** on the Mac, Release, with video, OpenCV and Ceres on: no compiler warning, `ctest`
+     **1759/1759** (+1), 13 of them skipped as before, and `format-check` clean. `rigplan render` of both example
+     plans writes the same bytes as before, all 236 files. **Not run:** gui-mode in either app, MSVC, GCC, a
+     Debug build, CI.
 3. **A registration report holds its rig**, as a calibration report holds its model. Registration's `Report` holds
    `status`, `reference`, `cameras` and `scale` flat, `rig()` builds a `RegisteredRig` of them, and both have
    `referenceFromCamera()`. `status` says only that there is a rig, as calibration's says only that `model` is set.
@@ -22916,7 +22928,7 @@ A comment says what the code does. These tell how it came to, which this file an
 - *The rest:* `gui/texture.h` ("There was an upload()..."), `gui/keys.h` (past bugs of both apps),
   `app/application.h` ("Revisited when the second app arrived"), `app/src/application.cpp` (how the thread count
   was chosen), `image/src/convert.cpp`, and "Moved from", "Hoisted from" and "Lifted from" in
-  `io/src/documentpath.cpp`, `image/src/procedural.cpp`, `documentpath.h`, `framepattern.h`, `versioned.h`,
+  `io/src/documentpath.cpp`, `image/src/procedural.cpp`, `documentpath.h`, `framepattern.h`,
   `procedural.h` and `libs/editor/CMakeLists.txt`.
 
 ## Outstanding work — one index
@@ -23393,7 +23405,7 @@ the review and not built.)*
 - **What the rigplan app does and the library should**: reading a plan file, the reference camera's rule, folding a
   camera's name, finding an object by its identity.
 - **What is the library's and sits outside it**: the example plans and their builder, and the app's namespace.
-- **What belongs below the library**: `readStrictly` in `lain::data`; in `lain::camera`, a rig relative to a
+- **What belongs below the library**: in `lain::camera`, a rig relative to a
   reference camera, a header of `RegisteredRig`'s own, a rigid transform's document form, and `onImage`.
 - **The smaller ones**, thirteen of them: names, headers, a link that is wider than its header, a check that is not one.
 
@@ -23404,7 +23416,8 @@ and the same section says how the work is cut into lanes (*› Decided 2026-12-2
 `lain::camera`, reviewed, under the heading each row names.)*
 
 - **`lain::camera`, fewer types around its verbs**: twenty-two changes, from one checked result and one rig camera
-  to the two reports stating each fact once. About 48 of 197 public types go. *(› Owed: `lain::camera`, fewer types
+  to the two reports stating each fact once. About 48 of 197 public types go. Item 2, `data::StrictRead`, is built
+  (2026-12-24). *(› Owed: `lain::camera`, fewer types
   around its verbs.)*
 - **`lain::camera`'s plain cleanups**: wrong and overgrown comments, bodies written twice, five functions too long
   to read, a test's copy of production. *(› Owed: `lain::camera`, plain cleanups.)*

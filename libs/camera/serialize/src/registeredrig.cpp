@@ -1,7 +1,6 @@
 #include "lain/camera/serialize/registeredrig.h"
 
 #include <lain/data/data.h>
-#include <lain/data/strict.h>
 #include <lain/data/versioned.h>
 #include <lain/string/format.h>
 
@@ -61,12 +60,6 @@ namespace lain::camera::registration
 	// reader refuses it: RigidTransform::fromMatrix's tolerance.
 	static constexpr double kTolerance = 1e-6;
 
-	// {version, reference, scale, cameras}.
-	static data::Value documentOf(const RigDocument& parts)
-	{
-		return data::versionedDocument(kRegisteredRigDocumentVersion, data::toValue(parts));
-	}
-
 	data::Value registeredRigToValue(const RegisteredRig& rig)
 	{
 		RigDocument parts{rig.reference.value, rig.scale, {}};
@@ -76,41 +69,29 @@ namespace lain::camera::registration
 			const math::Vec3d& t = camera.referenceFromCamera.translation();
 			parts.cameras.push_back({camera.camera.value, {{r.w, r.x, r.y, r.z}, {t.x, t.y, t.z}}});
 		}
-		return documentOf(parts);
+		return data::versionedDocument(kRegisteredRigDocumentVersion, data::toValue(parts));
 	}
 
-	RegisteredRigRead registeredRigFromValue(const data::Value& document)
+	data::StrictRead<RegisteredRig> registeredRigFromValue(const data::Value& document)
 	{
-		RegisteredRigRead result;
-		result.problems = data::versionProblems(document, "rig", kRegisteredRigDocumentVersion);
-		if (!result.problems.empty())
-			return result;
+		data::StrictRead<RigDocument> parts = data::readStrictly<RigDocument>(document, "rig", kRegisteredRigDocumentVersion);
+		if (!parts.value)
+			return {std::nullopt, std::move(parts.problems)};
 
-		const std::optional<RigDocument> parts = data::fromValue<RigDocument>(document);
-		if (!parts)
-		{
-			result.problems.push_back("the document is not a rig");
-			return result;
-		}
-		// Not fromValueStrict: the version is a document field outside the parts, so the comparison is
-		// against the whole document written back.
-		result.problems = data::shapeDifferences(document, documentOf(*parts));
-		if (!result.problems.empty())
-			return result;
-
+		data::StrictRead<RegisteredRig> result;
 		// What makes the parts a rig, each problem named by its path as a shape problem is.
-		if (parts->cameras.empty())
+		if (parts.value->cameras.empty())
 			result.problems.push_back("'cameras' is empty: a rig has a camera at least");
 		bool hasReference = false;
-		for (std::size_t i = 0; i < parts->cameras.size(); ++i)
+		for (std::size_t i = 0; i < parts.value->cameras.size(); ++i)
 		{
-			const RigDocumentCamera& camera = parts->cameras[i];
+			const RigDocumentCamera& camera = parts.value->cameras[i];
 			const std::string at = lain::string::format("cameras[{}]", i);
 			if (camera.camera.empty())
 				result.problems.push_back(lain::string::format("'{}.camera' is empty", at));
 			for (std::size_t j = 0; j < i; ++j)
 			{
-				if (parts->cameras[j].camera == camera.camera)
+				if (parts.value->cameras[j].camera == camera.camera)
 					result.problems.push_back(
 						lain::string::format("'{}.camera' is '{}', as 'cameras[{}].camera' is", at, camera.camera, j));
 			}
@@ -121,7 +102,7 @@ namespace lain::camera::registration
 				result.problems.push_back(lain::string::format(
 					"'{}.referenceFromCamera.rotation' is not a unit quaternion: its norm is {}", at, norm));
 
-			if (camera.camera == parts->reference)
+			if (camera.camera == parts.value->reference)
 			{
 				hasReference = true;
 				const RigTranslation& t = camera.referenceFromCamera.translation;
@@ -135,12 +116,12 @@ namespace lain::camera::registration
 		}
 		if (!hasReference)
 			result.problems.push_back(
-				lain::string::format("'reference' is '{}', which is not one of the rig's cameras", parts->reference));
+				lain::string::format("'reference' is '{}', which is not one of the rig's cameras", parts.value->reference));
 		if (!result.problems.empty())
 			return result;
 
-		RegisteredRig rig{{parts->reference}, parts->scale, {}};
-		for (const RigDocumentCamera& camera : parts->cameras)
+		RegisteredRig rig{{parts.value->reference}, parts.value->scale, {}};
+		for (const RigDocumentCamera& camera : parts.value->cameras)
 		{
 			const RigRotation& r = camera.referenceFromCamera.rotation;
 			const RigTranslation& t = camera.referenceFromCamera.translation;
@@ -149,7 +130,7 @@ namespace lain::camera::registration
 		}
 		std::sort(rig.cameras.begin(), rig.cameras.end(), [](const RegisteredCamera& a, const RegisteredCamera& b)
 				  { return a.camera < b.camera; });
-		result.rig = std::move(rig);
+		result.value = std::move(rig);
 		return result;
 	}
 } // namespace lain::camera::registration

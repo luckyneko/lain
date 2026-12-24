@@ -2,6 +2,7 @@
 
 #include "edits.h"
 
+#include <lain/data/data.h>
 #include <lain/data/value.h>
 #include <lain/editor/undo.h>
 #include <lain/rigplan/rigplan.h>
@@ -45,27 +46,14 @@ namespace rigplan
 	// A new, untitled document holding newPlan(), its history started at it.
 	Document newDocument();
 
-	// The outcome of reading a rig plan document: the plan, or every reason there is none, each naming
-	// the file.
-	struct PlanRead
-	{
-		std::optional<lain::rigplan::RigPlan> plan;
-		std::vector<std::string> problems; // empty exactly when `plan` is set
-	};
-
 	// The rig plan document at `path`, its paths read against its own folder (ADR-0027): the ONE way a
-	// plan is read from a file, by `rigplan render` and the editor alike. Needs the data codecs
-	// registered.
-	PlanRead readPlan(const std::filesystem::path& path);
+	// plan is read from a file, by `rigplan render` and the editor alike. Each problem names the file.
+	// Needs the data codecs registered.
+	lain::data::StrictRead<lain::rigplan::RigPlan> readPlan(const std::filesystem::path& path);
 
 	// The document at `path`, opened: its plan, its absolute path, nothing unsaved, and a history started
 	// at it. None, with every reason, when it does not read.
-	struct DocumentRead
-	{
-		std::optional<Document> document;
-		std::vector<std::string> problems;
-	};
-	DocumentRead openDocument(const std::filesystem::path& path);
+	lain::data::StrictRead<Document> openDocument(const std::filesystem::path& path);
 
 	// Writes `document`'s plan to `path` as a rig plan document, its paths relative to the folder `path`
 	// is in where they are inside it (ADR-0027), so a plan written where it was read writes the same
@@ -73,18 +61,11 @@ namespace rigplan
 	// written, or empty; a failed write changes nothing about the document.
 	std::vector<std::string> saveDocument(Document& document, const std::filesystem::path& path);
 
-	// The outcome of reading a specification catalogue document (CONTEXT.md, "Specification catalogue").
-	struct CatalogueFileRead
-	{
-		std::optional<lain::rigplan::Specifications> specifications;
-		bool exists = false;			   // whether a file is there at all
-		std::vector<std::string> problems; // empty exactly when `specifications` is set, each naming the file
-	};
-
-	// The catalogue document at `path`: its specifications, or every reason there are none, one of which
-	// is that no file is there. A catalogue holds no paths, so nothing in it is read against a folder.
-	// Needs the data codecs registered.
-	CatalogueFileRead readCatalogue(const std::filesystem::path& path);
+	// The specification catalogue document (CONTEXT.md, "Specification catalogue") at `path`: its
+	// specifications, or every reason there are none, each naming the file, one of which is that no file is
+	// there. A catalogue holds no paths, so nothing in it is read against a folder. Needs the data codecs
+	// registered.
+	lain::data::StrictRead<lain::rigplan::Specifications> readCatalogue(const std::filesystem::path& path);
 
 	// Saves the specification `kind` `name` of `specifications` out to the catalogue at `path` (saveOut,
 	// edits.h), which is written when it is Saved: a new catalogue where no file is. A file there that does

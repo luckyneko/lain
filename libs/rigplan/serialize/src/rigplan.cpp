@@ -1,11 +1,8 @@
 #include "lain/rigplan/serialize/rigplan.h"
 
-#include "strict.h"
-
 #include <lain/camera/serialize/board.h>	   // a board as a board specification document spells it
 #include <lain/camera/serialize/cameramodel.h> // ImageGeometry and Distortion as the camera-model document has them
 #include <lain/data/data.h>
-#include <lain/data/strict.h>
 #include <lain/data/versioned.h>
 #include <lain/io/documentpath.h>		   // the document-path rule for one path (ADR-0027)
 #include <lain/media/serialize/manifest.h> // FrameRate as {numerator, denominator}
@@ -636,33 +633,32 @@ namespace lain::rigplan
 		return plan;
 	}
 
-	RigPlanRead rigPlanFromValue(const data::Value& document)
+	data::StrictRead<RigPlan> rigPlanFromValue(const data::Value& document)
 	{
-		RigPlanRead result;
-		const std::optional<RigPlanDoc> parts =
-			detail::readStrictly<RigPlanDoc>(document, "rig-plan", kRigPlanDocumentVersion, result.problems);
-		if (!parts)
-			return result;
+		data::StrictRead<RigPlanDoc> parts = data::readStrictly<RigPlanDoc>(document, "rig-plan", kRigPlanDocumentVersion);
+		if (!parts.value)
+			return {std::nullopt, std::move(parts.problems)};
+		data::StrictRead<RigPlan> result;
 		Conversion convert;
-		RigPlan plan = planOf(*parts, convert);
+		RigPlan plan = planOf(*parts.value, convert);
 		result.problems = std::move(convert.problems);
 		if (result.problems.empty())
-			result.plan = std::move(plan);
+			result.value = std::move(plan);
 		return result;
 	}
 
-	CatalogueRead catalogueFromValue(const data::Value& document)
+	data::StrictRead<Specifications> catalogueFromValue(const data::Value& document)
 	{
-		CatalogueRead result;
-		const std::optional<SpecificationsDoc> parts =
-			detail::readStrictly<SpecificationsDoc>(document, "specification-catalogue", kCatalogueDocumentVersion, result.problems);
-		if (!parts)
-			return result;
+		data::StrictRead<SpecificationsDoc> parts =
+			data::readStrictly<SpecificationsDoc>(document, "specification-catalogue", kCatalogueDocumentVersion);
+		if (!parts.value)
+			return {std::nullopt, std::move(parts.problems)};
+		data::StrictRead<Specifications> result;
 		Conversion convert;
-		Specifications specifications = specificationsOf(*parts, "", convert);
+		Specifications specifications = specificationsOf(*parts.value, "", convert);
 		result.problems = std::move(convert.problems);
 		if (result.problems.empty())
-			result.specifications = std::move(specifications);
+			result.value = std::move(specifications);
 		return result;
 	}
 	// --- paths at the file boundary (ADR-0027) ---------------------------------------------

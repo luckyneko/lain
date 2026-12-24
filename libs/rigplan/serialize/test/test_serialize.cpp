@@ -71,17 +71,17 @@ TEST_CASE("a rig plan reads back as it was written, and writes back the same", "
 {
 	const lain::rigplan::RigPlan original = testplan::plan();
 	const Value document = lain::rigplan::rigPlanToValue(original);
-	const lain::rigplan::RigPlanRead read = lain::rigplan::rigPlanFromValue(document);
+	const lain::data::StrictRead<lain::rigplan::RigPlan> read = lain::rigplan::rigPlanFromValue(document);
 	for (const std::string& p : read.problems)
 		UNSCOPED_INFO(p);
-	REQUIRE(read.plan.has_value());
-	REQUIRE(lain::rigplan::rigPlanToValue(*read.plan) == document);
+	REQUIRE(read.value.has_value());
+	REQUIRE(lain::rigplan::rigPlanToValue(*read.value) == document);
 
 	// Writing back the same could hide a field both directions drop, so what the read plan BUILDS is
 	// compared too: every draw depends on the seed, the identities and the tolerances, and every pose on
 	// the offsets, aims and mounts.
 	const auto a = lain::rigplan::realise(original);
-	const auto b = lain::rigplan::realise(*read.plan);
+	const auto b = lain::rigplan::realise(*read.value);
 	REQUIRE(a.realisation.has_value());
 	REQUIRE(b.realisation.has_value());
 	for (std::size_t i = 0; i < a.realisation->cameras.size(); ++i)
@@ -99,7 +99,7 @@ TEST_CASE("a rig plan reads back as it was written, and writes back the same", "
 	REQUIRE(lain::rigplan::rigPlanToValue(a.realisation->plan) == document);
 
 	// And what no draw reads.
-	const lain::rigplan::RigPlan& p = *read.plan;
+	const lain::rigplan::RigPlan& p = *read.value;
 	REQUIRE(p.mounts[0].name == "north pole");
 	REQUIRE(p.cameras[1].name == "cam1");
 	REQUIRE(p.specifications.sensors[0].body.size == original.specifications.sensors[0].body.size);
@@ -126,12 +126,12 @@ TEST_CASE("a sensor's sensor model reads back as it was written", "[rigplan][ser
 	model.output.quality = 85;
 
 	const Value document = lain::rigplan::rigPlanToValue(original);
-	const lain::rigplan::RigPlanRead read = lain::rigplan::rigPlanFromValue(document);
+	const lain::data::StrictRead<lain::rigplan::RigPlan> read = lain::rigplan::rigPlanFromValue(document);
 	for (const std::string& p : read.problems)
 		UNSCOPED_INFO(p);
-	REQUIRE(read.plan.has_value());
-	REQUIRE(lain::rigplan::rigPlanToValue(*read.plan) == document);
-	const lain::rigplan::SensorModel& back = read.plan->specifications.sensors[0].sensorModel;
+	REQUIRE(read.value.has_value());
+	REQUIRE(lain::rigplan::rigPlanToValue(*read.value) == document);
+	const lain::rigplan::SensorModel& back = read.value->specifications.sensors[0].sensorModel;
 	REQUIRE(back.gain == 0.75);
 	REQUIRE(back.fullWellElectrons == 4500);
 	REQUIRE(back.readNoiseElectrons == 2.25);
@@ -186,44 +186,44 @@ TEST_CASE("a strict read names what a hand edit got wrong", "[rigplan][serialize
 	{
 		rename(element(member(member(document, "specifications"), "lenses"), 0), "focalLengthMm", "focalLenghtMm");
 		const auto read = lain::rigplan::rigPlanFromValue(document);
-		REQUIRE_FALSE(read.plan.has_value());
+		REQUIRE_FALSE(read.value.has_value());
 		REQUIRE(mentions(read.problems, "focalLenghtMm"));
 	}
 	SECTION("a missing key")
 	{
 		remove(document, "seed");
 		const auto read = lain::rigplan::rigPlanFromValue(document);
-		REQUIRE_FALSE(read.plan.has_value());
+		REQUIRE_FALSE(read.value.has_value());
 		REQUIRE(mentions(read.problems, "seed"));
 	}
 	SECTION("a value of the wrong kind")
 	{
 		member(document, "seed") = Value(std::string("seven"));
-		REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).plan.has_value());
+		REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).value.has_value());
 	}
 	SECTION("a light kind that does not exist")
 	{
 		member(element(member(member(document, "specifications"), "lights"), 0), "kind") = Value(std::string("Floodlight"));
-		REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).plan.has_value());
+		REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).value.has_value());
 	}
 	SECTION("a distortion model that does not exist")
 	{
 		Value& distortion = member(element(member(member(document, "specifications"), "lenses"), 0), "distortion");
 		member(distortion, "type") = Value(std::string("brownConrady6"));
-		REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).plan.has_value());
+		REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).value.has_value());
 	}
 	SECTION("an output format that does not exist")
 	{
 		Value& sensor = element(member(member(document, "specifications"), "sensors"), 0);
 		member(member(member(sensor, "sensorModel"), "output"), "format") = Value(std::string("Webp"));
-		REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).plan.has_value());
+		REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).value.has_value());
 	}
 	SECTION("a misspelled sensor-model key")
 	{
 		Value& sensor = element(member(member(document, "specifications"), "sensors"), 0);
 		rename(member(sensor, "sensorModel"), "fullWellElectrons", "fullWell");
 		const auto read = lain::rigplan::rigPlanFromValue(document);
-		REQUIRE_FALSE(read.plan.has_value());
+		REQUIRE_FALSE(read.value.has_value());
 		REQUIRE(mentions(read.problems, "fullWell"));
 	}
 	SECTION("a board dictionary that does not exist")
@@ -232,13 +232,13 @@ TEST_CASE("a strict read names what a hand edit got wrong", "[rigplan][serialize
 		withBoard.boards.push_back(testplan::board());
 		document = lain::rigplan::rigPlanToValue(withBoard);
 		member(member(element(member(document, "boards"), 0), "pattern"), "dictionary") = Value(std::string("Aruco5x5_99"));
-		REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).plan.has_value());
+		REQUIRE_FALSE(lain::rigplan::rigPlanFromValue(document).value.has_value());
 	}
 	SECTION("an identity that is not a uuid")
 	{
 		member(element(member(document, "cameras"), 0), "mount") = Value(std::string("north pole"));
 		const auto read = lain::rigplan::rigPlanFromValue(document);
-		REQUIRE_FALSE(read.plan.has_value());
+		REQUIRE_FALSE(read.value.has_value());
 		REQUIRE(mentions(read.problems, "cameras[0].mount"));
 	}
 	SECTION("a length no length can be")
@@ -246,14 +246,14 @@ TEST_CASE("a strict read names what a hand edit got wrong", "[rigplan][serialize
 		// core::Length would assert on it; the reader refuses it first.
 		member(element(member(member(document, "specifications"), "lenses"), 0), "focalLengthMm") = Value(1e300);
 		const auto read = lain::rigplan::rigPlanFromValue(document);
-		REQUIRE_FALSE(read.plan.has_value());
+		REQUIRE_FALSE(read.value.has_value());
 		REQUIRE(mentions(read.problems, "focalLengthMm"));
 	}
 	SECTION("a newer version")
 	{
 		member(document, "version") = Value(std::uint64_t{2});
 		const auto read = lain::rigplan::rigPlanFromValue(document);
-		REQUIRE_FALSE(read.plan.has_value());
+		REQUIRE_FALSE(read.value.has_value());
 		REQUIRE(mentions(read.problems, "newer than this build reads"));
 	}
 }
@@ -264,8 +264,8 @@ TEST_CASE("reading judges a rig plan's shape, not its content", "[rigplan][seria
 	lain::rigplan::RigPlan plan = testplan::plan();
 	plan.cameras[0].camera = "hd-35mm";
 	const auto read = lain::rigplan::rigPlanFromValue(lain::rigplan::rigPlanToValue(plan));
-	REQUIRE(read.plan.has_value());
-	const auto problems = lain::rigplan::check(*read.plan);
+	REQUIRE(read.value.has_value());
+	const auto problems = lain::rigplan::check(*read.value);
 	REQUIRE(problems.size() == 1);
 	REQUIRE(problems[0].problem == lain::rigplan::PlanProblem::UnknownSpecification);
 }
@@ -278,14 +278,14 @@ TEST_CASE("a specification catalogue is a document of specifications", "[rigplan
 	const Value document = lain::rigplan::catalogueToValue(specifications);
 	REQUIRE(keysOf(document) == std::vector<std::string>{"version", "sensors", "lenses", "cameras", "lights"});
 
-	const lain::rigplan::CatalogueRead read = lain::rigplan::catalogueFromValue(document);
-	REQUIRE(read.specifications.has_value());
-	REQUIRE(lain::rigplan::catalogueToValue(*read.specifications) == document);
-	REQUIRE(read.specifications->lenses[0].focalLength == specifications.lenses[0].focalLength);
+	const lain::data::StrictRead<lain::rigplan::Specifications> read = lain::rigplan::catalogueFromValue(document);
+	REQUIRE(read.value.has_value());
+	REQUIRE(lain::rigplan::catalogueToValue(*read.value) == document);
+	REQUIRE(read.value->lenses[0].focalLength == specifications.lenses[0].focalLength);
 
 	// A rig plan is not a catalogue, though it holds one.
 	const auto wrong = lain::rigplan::catalogueFromValue(lain::rigplan::rigPlanToValue(testplan::plan()));
-	REQUIRE_FALSE(wrong.specifications.has_value());
+	REQUIRE_FALSE(wrong.value.has_value());
 	REQUIRE(lain::rigplan::catalogueFromValue(Value(std::uint64_t{1})).problems ==
 			std::vector<std::string>{"a specification-catalogue document is an object"});
 }
@@ -296,13 +296,13 @@ TEST_CASE("a furnished rig plan reads back as it was written", "[rigplan][serial
 {
 	const lain::rigplan::RigPlan original = testplan::furnished();
 	const Value document = lain::rigplan::rigPlanToValue(original);
-	const lain::rigplan::RigPlanRead read = lain::rigplan::rigPlanFromValue(document);
+	const lain::data::StrictRead<lain::rigplan::RigPlan> read = lain::rigplan::rigPlanFromValue(document);
 	for (const std::string& p : read.problems)
 		UNSCOPED_INFO(p);
-	REQUIRE(read.plan.has_value());
-	REQUIRE(lain::rigplan::rigPlanToValue(*read.plan) == document);
+	REQUIRE(read.value.has_value());
+	REQUIRE(lain::rigplan::rigPlanToValue(*read.value) == document);
 
-	const lain::rigplan::RigPlan& p = *read.plan;
+	const lain::rigplan::RigPlan& p = *read.value;
 	REQUIRE(p.room.has_value());
 	REQUIRE(p.room->size == original.room->size);
 	REQUIRE_FALSE(p.room->ceiling.present);
@@ -333,14 +333,14 @@ TEST_CASE("movers read back as they were written", "[rigplan][serialize][mover]"
 	original.props[0].path = lain::rigplan::Path{{{3, {0.5, -1.0, 0.0}, {10.0, 0.0, 0.0}}, {9, {1.5, -0.5, 0.0}, {40.0, 0.0, 0.0}}}};
 
 	Value document = lain::rigplan::rigPlanToValue(original);
-	const lain::rigplan::RigPlanRead read = lain::rigplan::rigPlanFromValue(document);
+	const lain::data::StrictRead<lain::rigplan::RigPlan> read = lain::rigplan::rigPlanFromValue(document);
 	for (const std::string& p : read.problems)
 		UNSCOPED_INFO(p);
-	REQUIRE(read.plan.has_value());
-	REQUIRE(lain::rigplan::rigPlanToValue(*read.plan) == document);
+	REQUIRE(read.value.has_value());
+	REQUIRE(lain::rigplan::rigPlanToValue(*read.value) == document);
 
 	// What the movers do, not only what they write: the same pose at every frame.
-	const lain::rigplan::RigPlan& p = *read.plan;
+	const lain::rigplan::RigPlan& p = *read.value;
 	REQUIRE(p.boards.size() == 1);
 	REQUIRE(p.boards[0].pattern.squaresX == 7);
 	REQUIRE(p.boards[0].instance.squareLength.value == original.boards[0].instance.squareLength.value);
@@ -397,8 +397,8 @@ TEST_CASE("a rig plan document's paths are relative inside its folder, and absol
 	// Read back from the folder, every path is what the rig plan held.
 	lain::rigplan::resolvePaths(document, folder);
 	const auto read = lain::rigplan::rigPlanFromValue(document);
-	REQUIRE(read.plan.has_value());
-	REQUIRE(lain::rigplan::rigPlanToValue(*read.plan) == lain::rigplan::rigPlanToValue(testplan::furnished(folder)));
+	REQUIRE(read.value.has_value());
+	REQUIRE(lain::rigplan::rigPlanToValue(*read.value) == lain::rigplan::rigPlanToValue(testplan::furnished(folder)));
 }
 
 TEST_CASE("relativizing reaches every material a rig plan holds", "[rigplan][serialize][environment]")

@@ -51,7 +51,7 @@ static std::string bytesOf(const fs::path& file)
 }
 
 // The committed example as rigplan render reads it: its paths read against its own folder (ADR-0027).
-static lain::rigplan::RigPlanRead readCommitted(const Example& example)
+static lain::data::StrictRead<lain::rigplan::RigPlan> readCommitted(const Example& example)
 {
 	std::optional<lain::data::Value> document = lain::io::data::load(lain::core::Uri::fromPath(kExamples / (example.name + ".json")));
 	REQUIRE(document.has_value());
@@ -91,22 +91,22 @@ TEST_CASE("every example rig plan reads back strictly and can be realised", "[ri
 	for (const Example& example : catalog())
 	{
 		INFO(example.name);
-		const lain::rigplan::RigPlanRead read = readCommitted(example);
+		const lain::data::StrictRead<lain::rigplan::RigPlan> read = readCommitted(example);
 		INFO((read.problems.empty() ? std::string() : read.problems.front()));
 		REQUIRE(read.problems.empty());
-		REQUIRE(read.plan.has_value());
+		REQUIRE(read.value.has_value());
 
-		const std::vector<lain::rigplan::PlanDiagnostic> problems = lain::rigplan::check(*read.plan);
+		const std::vector<lain::rigplan::PlanDiagnostic> problems = lain::rigplan::check(*read.value);
 		INFO((problems.empty() ? std::string() : problems.front().detail));
 		CHECK(problems.empty());
 		// What was read writes back as the builder wrote it: a field the reader dropped would show here.
-		CHECK(lain::rigplan::rigPlanToValue(*read.plan) == lain::rigplan::rigPlanToValue(example.build()));
+		CHECK(lain::rigplan::rigPlanToValue(*read.value) == lain::rigplan::rigPlanToValue(example.build()));
 
-		const lain::rigplan::SizeEstimate estimate = lain::rigplan::estimateSize(*read.plan, {});
+		const lain::rigplan::SizeEstimate estimate = lain::rigplan::estimateSize(*read.value, {});
 		INFO((estimate.problems.empty() ? std::string() : estimate.problems.front()));
 		CHECK(estimate.problems.empty());
-		CHECK(estimate.cameras.size() == read.plan->cameras.size());
-		CHECK(estimate.frames == read.plan->timeline.frames);
+		CHECK(estimate.cameras.size() == read.value->cameras.size());
+		CHECK(estimate.frames == read.value->timeline.frames);
 	}
 }
 
@@ -120,16 +120,16 @@ TEST_CASE("an example that waves a board is refused a capture where no board ren
 		if (!example.needsBoardRenderer)
 			continue;
 		INFO(example.name);
-		const lain::rigplan::RigPlanRead read = readCommitted(example);
-		REQUIRE(read.plan.has_value());
-		REQUIRE_FALSE(read.plan->boards.empty());
+		const lain::data::StrictRead<lain::rigplan::RigPlan> read = readCommitted(example);
+		REQUIRE(read.value.has_value());
+		REQUIRE_FALSE(read.value->boards.empty());
 
 		lain::rigplan::CaptureOptions options;
 		options.out = lain::testing::scratchPath("refused-capture");
 		acm::Device none; // never reached: the refusal comes first
-		const lain::rigplan::CaptureReport report = lain::rigplan::writeCapture(*read.plan, none, options);
+		const lain::rigplan::CaptureReport report = lain::rigplan::writeCapture(*read.value, none, options);
 		CHECK(report.refused);
-		CHECK(mentions(report.problems, "board '" + read.plan->boards.front().name + "'"));
+		CHECK(mentions(report.problems, "board '" + read.value->boards.front().name + "'"));
 		CHECK_FALSE(fs::exists(options.out));
 	}
 }

@@ -58,7 +58,7 @@ namespace lain::camera::fixture
 			return result;
 		}
 
-		const board::SpecificationRead board = board::specificationFrom(document.board);
+		const data::StrictRead<board::Specification> board = board::specificationFrom(document.board);
 		for (const std::string& p : board.problems)
 			problem("board: " + p);
 
@@ -125,7 +125,7 @@ namespace lain::camera::fixture
 
 		if (!result.problems.empty())
 			return result;
-		result.fixture = Fixture{document.name, root, *board.specification, document.model, std::move(sessions)};
+		result.fixture = Fixture{document.name, root, *board.value, document.model, std::move(sessions)};
 		return result;
 	}
 

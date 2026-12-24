@@ -210,50 +210,50 @@ TEST_CASE("a capture writes its frames, its truth and its manifest in the layout
 	// The truth is the realisation the capture was rendered with, read back through its own readers.
 	const RigPlan captured = capturedPlan(plan, options);
 	const Realisation realisation = *realise(captured).realisation;
-	const PosesRead poses = posesFromValue(document(options.out / "truth" / "poses.json"));
-	REQUIRE(poses.poses.has_value());
-	REQUIRE(poses.poses->size() == 3);
+	const data::StrictRead<std::vector<CameraPose>> poses = posesFromValue(document(options.out / "truth" / "poses.json"));
+	REQUIRE(poses.value.has_value());
+	REQUIRE(poses.value->size() == 3);
 	for (std::size_t c = 0; c < 3; ++c)
 	{
 		const RealisedCamera& camera = realisation.cameras[c];
-		const CameraPose& pose = (*poses.poses)[c];
+		const CameraPose& pose = (*poses.value)[c];
 		CHECK(pose.id == camera.id);
 		CHECK(pose.name == camera.name);
 		CHECK(math::length(pose.planFromCamera.translation() - camera.planFromCamera.translation()) < 1e-12);
-		const camera::CameraModelRead model = camera::cameraModelFromValue(document(options.out / "truth" / "models" / (camera.name + ".json")));
-		REQUIRE(model.model.has_value());
-		CHECK(model.model->parameters().intrinsics.fx == camera.model.parameters().intrinsics.fx);
-		CHECK(model.model->parameters().intrinsics.cx == camera.model.parameters().intrinsics.cx);
-		const camera::CameraModelRead nominal = camera::cameraModelFromValue(document(options.out / "nominal" / (camera.name + ".json")));
-		REQUIRE(nominal.model.has_value());
+		const data::StrictRead<camera::CameraModel> model = camera::cameraModelFromValue(document(options.out / "truth" / "models" / (camera.name + ".json")));
+		REQUIRE(model.value.has_value());
+		CHECK(model.value->parameters().intrinsics.fx == camera.model.parameters().intrinsics.fx);
+		CHECK(model.value->parameters().intrinsics.cx == camera.model.parameters().intrinsics.cx);
+		const data::StrictRead<camera::CameraModel> nominal = camera::cameraModelFromValue(document(options.out / "nominal" / (camera.name + ".json")));
+		REQUIRE(nominal.value.has_value());
 		// The capture is realised at full intrinsic scale, so the truth parts from the datasheet.
-		CHECK(nominal.model->parameters().intrinsics.fx != camera.model.parameters().intrinsics.fx);
+		CHECK(nominal.value->parameters().intrinsics.fx != camera.model.parameters().intrinsics.fx);
 	}
-	const camera::registration::RegisteredRigRead rig = camera::registration::registeredRigFromValue(document(options.out / "truth" / "rig.json"));
-	REQUIRE(rig.rig.has_value());
-	CHECK(rig.rig->reference.value == "cam0");
-	CHECK(rig.rig->cameras.size() == 3);
-	const BoardTruthRead board = boardTruthFromValue(document(options.out / "truth" / "board.json"));
-	REQUIRE(board.truth.has_value());
-	CHECK(board.truth->size() == 3); // one board, three frames
+	const data::StrictRead<camera::registration::RegisteredRig> rig = camera::registration::registeredRigFromValue(document(options.out / "truth" / "rig.json"));
+	REQUIRE(rig.value.has_value());
+	CHECK(rig.value->reference.value == "cam0");
+	CHECK(rig.value->cameras.size() == 3);
+	const data::StrictRead<std::vector<BoardTruth>> board = boardTruthFromValue(document(options.out / "truth" / "board.json"));
+	REQUIRE(board.value.has_value());
+	CHECK(board.value->size() == 3); // one board, three frames
 
 	// The manifest: the plan as rendered, which alone reproduces the capture, and each camera's output
 	// and record, its imported model the nominal one.
-	const CaptureManifestRead manifest = captureManifestFromValue(document(options.out / "capture.json"), options.out);
+	const data::StrictRead<CaptureManifest> manifest = captureManifestFromValue(document(options.out / "capture.json"), options.out);
 	INFO((manifest.problems.empty() ? "" : manifest.problems[0]));
-	REQUIRE(manifest.manifest.has_value());
-	CHECK(manifest.manifest->plan.seed == 11);
-	CHECK(manifest.manifest->plan.scales.noise == 1.0);
-	CHECK(manifest.manifest->shutter == Shutter::Global);
-	CHECK(manifest.manifest->deviceKind == (device.deviceInfo().type == acm::PhysicalDeviceType::Cpu ? "cpu" : "hardware"));
-	REQUIRE(manifest.manifest->cameras.size() == 3);
-	CHECK(manifest.manifest->cameras[2].output.format == OutputFormat::Tiff);
-	const camera::CaptureRecord& record = manifest.manifest->cameras[0].record;
+	REQUIRE(manifest.value.has_value());
+	CHECK(manifest.value->plan.seed == 11);
+	CHECK(manifest.value->plan.scales.noise == 1.0);
+	CHECK(manifest.value->shutter == Shutter::Global);
+	CHECK(manifest.value->deviceKind == (device.deviceInfo().type == acm::PhysicalDeviceType::Cpu ? "cpu" : "hardware"));
+	REQUIRE(manifest.value->cameras.size() == 3);
+	CHECK(manifest.value->cameras[2].output.format == OutputFormat::Tiff);
+	const camera::CaptureRecord& record = manifest.value->cameras[0].record;
 	CHECK(record.stream.width == 128);
 	CHECK(record.stream.format == "RGB8");
 	REQUIRE(record.importedModel.has_value());
-	const camera::CameraModelRead nominal0 = camera::cameraModelFromValue(document(options.out / "nominal" / "cam0.json"));
-	CHECK(record.importedModel->parameters.intrinsics.fx == nominal0.model->parameters().intrinsics.fx);
+	const data::StrictRead<camera::CameraModel> nominal0 = camera::cameraModelFromValue(document(options.out / "nominal" / "cam0.json"));
+	CHECK(record.importedModel->parameters.intrinsics.fx == nominal0.value->parameters().intrinsics.fx);
 }
 
 TEST_CASE("a capture's noise is the same however many threads record it, and its seed decides it", "[rigplan][capture][gpu]")

@@ -1,8 +1,7 @@
 #include "lain/rigplan/serialize/capture.h"
 
-#include "strict.h"
-
 #include <lain/camera/serialize/capturerecord.h> // a capture record as camera documents spell it
+#include <lain/data/versioned.h>
 #include <lain/rigplan/serialize/rigplan.h>
 #include <lain/string/format.h>
 
@@ -79,9 +78,8 @@ namespace lain::rigplan
 		return document;
 	}
 
-	CaptureManifestRead captureManifestFromValue(const data::Value& document, const std::filesystem::path& folder)
+	data::StrictRead<CaptureManifest> captureManifestFromValue(const data::Value& document, const std::filesystem::path& folder)
 	{
-		CaptureManifestRead result;
 		// The rig plan out first, so the rest reads as its parts; a document with no rig plan is missing
 		// a key, which is a problem of the same kind as any other.
 		data::Value rest = document;
@@ -98,28 +96,25 @@ namespace lain::rigplan
 				}
 			}
 		}
-		const std::optional<CaptureManifestDoc> parts =
-			detail::readStrictly<CaptureManifestDoc>(rest, "capture", kCaptureDocumentVersion, result.problems);
-		if (!parts)
-			return result;
+		data::StrictRead<CaptureManifestDoc> parts = data::readStrictly<CaptureManifestDoc>(rest, "capture", kCaptureDocumentVersion);
+		if (!parts.value)
+			return {std::nullopt, std::move(parts.problems)};
 		if (!plan)
-		{
-			result.problems.push_back(string::format("'{}' is missing", kRigPlanKey));
-			return result;
-		}
+			return {std::nullopt, {string::format("'{}' is missing", kRigPlanKey)}};
 		resolvePaths(*plan, folder);
-		RigPlanRead read = rigPlanFromValue(*plan);
+		data::StrictRead<RigPlan> read = rigPlanFromValue(*plan);
+		data::StrictRead<CaptureManifest> result;
 		for (const std::string& problem : read.problems)
 			result.problems.push_back(string::format("'{}': {}", kRigPlanKey, problem));
 
 		CaptureManifest manifest;
-		manifest.generator = parts->generator;
-		manifest.device = parts->device.name;
-		manifest.deviceKind = parts->device.kind;
-		manifest.shutter = parts->shutter;
-		for (std::size_t i = 0; i < parts->cameras.size(); ++i)
+		manifest.generator = parts.value->generator;
+		manifest.device = parts.value->device.name;
+		manifest.deviceKind = parts.value->device.kind;
+		manifest.shutter = parts.value->shutter;
+		for (std::size_t i = 0; i < parts.value->cameras.size(); ++i)
 		{
-			const CaptureCameraDoc& camera = parts->cameras[i];
+			const CaptureCameraDoc& camera = parts.value->cameras[i];
 			const std::optional<core::Uuid> id = core::Uuid::parse(camera.id);
 			if (!id)
 				result.problems.push_back(string::format("'cameras[{}].id' is '{}', which is not a uuid", i, camera.id));
@@ -130,8 +125,8 @@ namespace lain::rigplan
 		}
 		if (result.problems.empty())
 		{
-			manifest.plan = std::move(*read.plan);
-			result.manifest = std::move(manifest);
+			manifest.plan = std::move(*read.value);
+			result.value = std::move(manifest);
 		}
 		return result;
 	}

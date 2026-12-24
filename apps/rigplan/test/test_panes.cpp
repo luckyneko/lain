@@ -512,9 +512,9 @@ TEST_CASE("Save to Catalogue saves the selected specification, or asks about a c
 	};
 	const auto width = [](const fs::path& file, const std::string& name) -> std::uint32_t
 	{
-		const rigplan::CatalogueFileRead read = rigplan::readCatalogue(file);
-		REQUIRE(read.specifications);
-		const rp::SensorSpecification* s = rp::findSensor(*read.specifications, name);
+		const lain::data::StrictRead<rp::Specifications> read = rigplan::readCatalogue(file);
+		REQUIRE(read.value);
+		const rp::SensorSpecification* s = rp::findSensor(*read.value, name);
 		return s ? s->image.width : 0;
 	};
 
@@ -528,8 +528,8 @@ TEST_CASE("Save to Catalogue saves the selected specification, or asks about a c
 	specifications.saveSelected(ctx, folder / "new", rigplan::CatalogueTarget::New);
 	CHECK(ctx.message == "Saved lens '4mm' to new.json");
 	CHECK_FALSE(ctx.messageIsError);
-	REQUIRE(rigplan::readCatalogue(folder / "new.json").specifications);
-	CHECK(rp::findLens(*rigplan::readCatalogue(folder / "new.json").specifications, "4mm"));
+	REQUIRE(rigplan::readCatalogue(folder / "new.json").value);
+	CHECK(rp::findLens(*rigplan::readCatalogue(folder / "new.json").value, "4mm"));
 	// Never over a file that is there, which a save panel will have offered to replace: the sensor it
 	// lacks is not added to it.
 	ctx.selection = Selection::specificationOf(rigplan::SpecificationKind::Sensor, "hd");

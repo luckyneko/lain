@@ -62,8 +62,8 @@ namespace rigplan
 
 	bool MenuBarPane::openPath(AppContext& ctx, const fs::path& path)
 	{
-		DocumentRead opened = openDocument(path);
-		if (!opened.document)
+		data::StrictRead<Document> opened = openDocument(path);
+		if (!opened.value)
 		{
 			ctx.openProblems = std::move(opened.problems);
 			ctx.note(string::format("{} did not open, so the current plan is kept", path.filename().string()), true);
@@ -77,7 +77,7 @@ namespace rigplan
 			}
 			return false;
 		}
-		ctx.document = std::move(*opened.document);
+		ctx.document = std::move(*opened.value);
 		++ctx.opened;
 		ctx.selection = Selection::nothing();
 		ctx.frame = 0;

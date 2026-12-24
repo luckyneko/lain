@@ -79,12 +79,12 @@ namespace rigplan
 		io::data::registerDataCodecs();
 		camera::registerCameraBackends();
 
-		const PlanRead read = readPlan(m_planPath);
+		const data::StrictRead<lain::rigplan::RigPlan> read = readPlan(m_planPath);
 		for (const std::string& problem : read.problems)
 			log::error("{}", problem);
-		if (!read.plan)
+		if (!read.value)
 			return 1;
-		const lain::rigplan::RigPlan& plan = *read.plan;
+		const lain::rigplan::RigPlan& plan = *read.value;
 		lain::rigplan::CaptureOptions options;
 		options.out = m_out;
 		if (m_render->count("--seed"))

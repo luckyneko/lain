@@ -90,10 +90,10 @@ namespace
 		document.model = DistortionModel::None;
 		document.board = boardParameters();
 
-		const board::SpecificationRead spec = board::specificationFrom(document.board);
-		REQUIRE(spec.specification.has_value());
+		const data::StrictRead<board::Specification> spec = board::specificationFrom(document.board);
+		REQUIRE(spec.value.has_value());
 		const std::optional<board::Rendering> rendering =
-			board::render(spec.specification->pattern(), board::RenderRequest{60, 20}).rendering;
+			board::render(spec.value->pattern(), board::RenderRequest{60, 20}).rendering;
 		REQUIRE(rendering.has_value());
 
 		for (const SessionPlan& plan : plans)
@@ -102,9 +102,9 @@ namespace
 			fs::create_directories(folder);
 			for (std::size_t i = 0; i < plan.frames; ++i)
 			{
-				const math::RigidTransformd pose = synthetic::sweepPose(*spec.specification, i, plan.frames, plan.phase);
+				const math::RigidTransformd pose = synthetic::sweepPose(*spec.value, i, plan.frames, plan.phase);
 				REQUIRE(io::image::save(core::Uri::fromPath(folder / frameName(i)),
-										synthetic::view(*rendering, *spec.specification, plan.camera, pose)));
+										synthetic::view(*rendering, *spec.value, plan.camera, pose)));
 			}
 			SessionDocument session{plan.name, plan.name, captureOf(plan.camera.width, plan.camera.height)};
 			session.capture.importedModel = plan.imported;

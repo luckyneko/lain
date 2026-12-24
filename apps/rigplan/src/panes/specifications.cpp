@@ -145,15 +145,15 @@ namespace rigplan
 
 	bool SpecificationsMenu::beginCopyIn(AppContext& ctx, const fs::path& file)
 	{
-		CatalogueFileRead read = readCatalogue(file);
-		if (!read.specifications)
+		data::StrictRead<rp::Specifications> read = readCatalogue(file);
+		if (!read.value)
 		{
 			ctx.note(read.problems.empty() ? format("{} does not read as a catalogue", file.filename().string()) : read.problems.front(), true);
 			return false;
 		}
 		CopyingIn copying;
 		copying.file = file;
-		copying.catalogue = std::move(*read.specifications);
+		copying.catalogue = std::move(*read.value);
 		for (SpecificationKind kind : kKinds)
 		{
 			const std::vector<std::string> those = names(copying.catalogue, kind);

@@ -2,13 +2,12 @@
 
 #include <lain/camera/capturerecord.h>
 #include <lain/core/uuid.h>
-#include <lain/data/value.h>
+#include <lain/data/data.h>
 #include <lain/rigplan/rigplan.h>
 #include <lain/rigplan/specification.h>
 
 #include <cstdint>
 #include <filesystem>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,13 +59,7 @@ namespace lain::rigplan
 	// (JPEG is the lossy one), for a reader with no codecs to ask.
 	data::Value captureManifestToValue(const CaptureManifest& manifest, const std::filesystem::path& folder);
 
-	struct CaptureManifestRead
-	{
-		std::optional<CaptureManifest> manifest;
-		std::vector<std::string> problems; // empty exactly when `manifest` is set
-	};
-
 	// A manifest from a document, read strictly as the truth documents are, its rig plan's paths
 	// resolved against `folder`. A `lossy` that disagrees with its format is a problem.
-	CaptureManifestRead captureManifestFromValue(const data::Value& document, const std::filesystem::path& folder);
+	data::StrictRead<CaptureManifest> captureManifestFromValue(const data::Value& document, const std::filesystem::path& folder);
 } // namespace lain::rigplan

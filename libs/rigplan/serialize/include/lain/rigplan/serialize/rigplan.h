@@ -1,13 +1,10 @@
 #pragma once
 
-#include <lain/data/value.h>
+#include <lain/data/data.h>
 #include <lain/rigplan/rigplan.h>
 
 #include <cstdint>
 #include <filesystem>
-#include <optional>
-#include <string>
-#include <vector>
 
 // Rig plans and specification catalogues as documents (CONTEXT.md, "Rig plan", "Specification
 // catalogue"). A separate target over lain::rigplan + lain::data by the boundary rule
@@ -35,19 +32,12 @@ namespace lain::rigplan
 	// spells them, and a path is {keys: [{frame, position, aim}]}.
 	data::Value rigPlanToValue(const RigPlan& plan);
 
-	// The outcome of reading a rig plan document: a rig plan, or every reason there is none.
-	struct RigPlanRead
-	{
-		std::optional<RigPlan> plan;
-		std::vector<std::string> problems; // empty exactly when `plan` is set
-	};
-
 	// A rig plan from a document, its SHAPE read strictly, as the camera documents are: an unknown or
 	// missing key, an unknown name for a light's kind or a distortion, an identity that is not a uuid,
 	// or a value of the wrong kind is a problem named by its path, never a silent default. Its CONTENT
 	// is not judged: a rig plan naming a specification it lacks still reads, so it can be opened and
 	// fixed, and check() is what says it cannot be realised.
-	RigPlanRead rigPlanFromValue(const data::Value& document);
+	data::StrictRead<RigPlan> rigPlanFromValue(const data::Value& document);
 
 	// ADR-0027 at the file boundary, for a rig plan document: every path it holds (an image material's
 	// picture, a prop's mesh) rewritten relative to `folder` when inside its tree (relativizePaths, after
@@ -60,14 +50,7 @@ namespace lain::rigplan
 	// A specification catalogue as a document: {version, sensors, lenses, cameras, lights}.
 	data::Value catalogueToValue(const Specifications& specifications);
 
-	// The outcome of reading a catalogue document: its specifications, or every reason there are none.
-	struct CatalogueRead
-	{
-		std::optional<Specifications> specifications;
-		std::vector<std::string> problems; // empty exactly when `specifications` is set
-	};
-
 	// A catalogue from a document, read as a rig plan's specifications are: shape strictly, content
 	// left to check().
-	CatalogueRead catalogueFromValue(const data::Value& document);
+	data::StrictRead<Specifications> catalogueFromValue(const data::Value& document);
 } // namespace lain::rigplan

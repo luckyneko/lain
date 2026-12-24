@@ -184,7 +184,7 @@ namespace
 		const std::optional<data::Value> document = io::data::load(core::Uri::fromPath(file));
 		if (!document)
 			return std::nullopt;
-		return camera::cameraModelFromValue(*document).model;
+		return camera::cameraModelFromValue(*document).value;
 	}
 
 	// `entries` of `dir` copied whole into a folder three levels further down, which is returned: the
@@ -304,10 +304,10 @@ static std::optional<camera::registration::RegisteredRig> readRig(const fs::path
 	const std::optional<data::Value> document = io::data::load(core::Uri::fromPath(file));
 	if (!document)
 		return std::nullopt;
-	const camera::registration::RegisteredRigRead read = camera::registration::registeredRigFromValue(*document);
+	const data::StrictRead<camera::registration::RegisteredRig> read = camera::registration::registeredRigFromValue(*document);
 	INFO("problems: " << read.problems.size() << (read.problems.empty() ? "" : ", the first " + read.problems.front()));
 	CHECK(read.problems.empty());
-	return read.rig;
+	return read.value;
 }
 
 // How far a written rig is from `worldFromCamera`, the poses its footage was drawn from: the truth

@@ -121,24 +121,24 @@ static Capture captureOf(acm::Device& device, const fs::path& dir)
 	std::vector<capture::CameraFootage> byPosition;
 	for (std::size_t i = 0; i < sequences.size(); ++i)
 	{
-		const CameraModelRead model = cameraModelFromValue(document(capture / "truth" / "models" / (c.identities[i].value + ".json")));
-		REQUIRE(model.model.has_value());
-		c.footage.push_back({c.identities[i], *model.model, sequences[i]});
+		const data::StrictRead<CameraModel> model = cameraModelFromValue(document(capture / "truth" / "models" / (c.identities[i].value + ".json")));
+		REQUIRE(model.value.has_value());
+		c.footage.push_back({c.identities[i], *model.value, sequences[i]});
 		byPosition.push_back({c.identities[i], sequences[i]});
 	}
 	const capture::GroupingResult grouping = capture::groupsByPosition(byPosition);
 	REQUIRE(grouping.groups.size() == kFrames);
 	c.groups = grouping.groups;
 
-	const rigplan::PosesRead poses = rigplan::posesFromValue(document(capture / "truth" / "poses.json"));
-	REQUIRE(poses.poses.has_value());
-	c.poses = *poses.poses;
-	const registration::RegisteredRigRead rig = registration::registeredRigFromValue(document(capture / "truth" / "rig.json"));
-	REQUIRE(rig.rig.has_value());
-	c.truth = *rig.rig;
-	const rigplan::BoardTruthRead board = rigplan::boardTruthFromValue(document(capture / "truth" / "board.json"));
-	REQUIRE(board.truth.has_value());
-	c.board = *board.truth;
+	const data::StrictRead<std::vector<rigplan::CameraPose>> poses = rigplan::posesFromValue(document(capture / "truth" / "poses.json"));
+	REQUIRE(poses.value.has_value());
+	c.poses = *poses.value;
+	const data::StrictRead<registration::RegisteredRig> rig = registration::registeredRigFromValue(document(capture / "truth" / "rig.json"));
+	REQUIRE(rig.value.has_value());
+	c.truth = *rig.value;
+	const data::StrictRead<std::vector<rigplan::BoardTruth>> board = rigplan::boardTruthFromValue(document(capture / "truth" / "board.json"));
+	REQUIRE(board.value.has_value());
+	c.board = *board.value;
 	REQUIRE(c.board.size() == kFrames);
 
 	// The scene the casts ask is the one the capture was rendered from: its build's cameras are where

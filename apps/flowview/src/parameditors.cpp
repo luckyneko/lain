@@ -257,7 +257,7 @@ namespace flowview
 	// the same order through either. A refusal is said out loud with every problem the reading found:
 	// a misspelled coefficient named in a message is found at once, and silence reads as a broken button.
 	template <typename T>
-	static bool bindLoaded(FileResult<T> loaded, flow::PortValue& value, const std::string& title)
+	static bool bindLoaded(data::StrictRead<T> loaded, flow::PortValue& value, const std::string& title)
 	{
 		if (!loaded.value)
 		{

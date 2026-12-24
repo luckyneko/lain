@@ -57,7 +57,7 @@ namespace lain::data
 		return std::nullopt;
 	}
 
-	// The outcome of a strict read: the value, or every way the document failed to be one.
+	// The outcome of a strict read: the value, or every reason there is none.
 	template <typename T>
 	struct StrictRead
 	{

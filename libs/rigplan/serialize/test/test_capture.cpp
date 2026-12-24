@@ -65,20 +65,20 @@ TEST_CASE("a capture manifest reads back as it was written", "[rigplan][serializ
 	Value edited = document;
 	CHECK(*member((*member(edited, "cameras")->asArray())[0], "output")->find("lossy")->asBool() == true); // JPEG
 
-	const CaptureManifestRead read = captureManifestFromValue(document, folder);
+	const lain::data::StrictRead<CaptureManifest> read = captureManifestFromValue(document, folder);
 	INFO((read.problems.empty() ? "" : read.problems[0]));
-	REQUIRE(read.manifest.has_value());
-	CHECK(read.manifest->generator == "rigplan 0.1.0");
-	CHECK(read.manifest->device == "Apple M4 Pro");
-	CHECK(read.manifest->deviceKind == "hardware");
-	CHECK(read.manifest->shutter == Shutter::Global);
-	CHECK(read.manifest->plan.seed == 42);
+	REQUIRE(read.value.has_value());
+	CHECK(read.value->generator == "rigplan 0.1.0");
+	CHECK(read.value->device == "Apple M4 Pro");
+	CHECK(read.value->deviceKind == "hardware");
+	CHECK(read.value->shutter == Shutter::Global);
+	CHECK(read.value->plan.seed == 42);
 	// The plan comes back whole: written again, it is the same document.
-	CHECK(rigPlanToValue(read.manifest->plan) == rigPlanToValue(written.plan));
-	REQUIRE(read.manifest->cameras.size() == written.cameras.size());
-	CHECK(read.manifest->cameras[1].id == written.cameras[1].id);
-	CHECK(read.manifest->cameras[1].output.quality == std::optional<std::uint8_t>{90});
-	CHECK(read.manifest->cameras[1].record.stream.framesPerSecond == std::optional<double>{24.0});
+	CHECK(rigPlanToValue(read.value->plan) == rigPlanToValue(written.plan));
+	REQUIRE(read.value->cameras.size() == written.cameras.size());
+	CHECK(read.value->cameras[1].id == written.cameras[1].id);
+	CHECK(read.value->cameras[1].output.quality == std::optional<std::uint8_t>{90});
+	CHECK(read.value->cameras[1].record.stream.framesPerSecond == std::optional<double>{24.0});
 }
 
 TEST_CASE("a capture manifest's rig plan names its pictures relative to the capture folder", "[rigplan][serialize][capture]")
@@ -102,8 +102,8 @@ TEST_CASE("a capture manifest a hand edit got wrong is refused, naming the edit"
 		auto& entries = *document.asObject();
 		entries.erase(std::find_if(entries.begin(), entries.end(), [](const auto& e)
 								   { return e.first == "rigPlan"; }));
-		const CaptureManifestRead read = captureManifestFromValue(document, folder);
-		CHECK_FALSE(read.manifest.has_value());
+		const lain::data::StrictRead<CaptureManifest> read = captureManifestFromValue(document, folder);
+		CHECK_FALSE(read.value.has_value());
 		REQUIRE(read.problems.size() == 1);
 		CHECK(read.problems[0].find("'rigPlan' is missing") != std::string::npos);
 	}
@@ -112,8 +112,8 @@ TEST_CASE("a capture manifest a hand edit got wrong is refused, naming the edit"
 		Value document = captureManifestToValue(manifest(), folder);
 		Value& output = *member((*member(document, "cameras")->asArray())[0], "output");
 		*member(output, "lossy") = Value(false);
-		const CaptureManifestRead read = captureManifestFromValue(document, folder);
-		CHECK_FALSE(read.manifest.has_value());
+		const lain::data::StrictRead<CaptureManifest> read = captureManifestFromValue(document, folder);
+		CHECK_FALSE(read.value.has_value());
 		REQUIRE_FALSE(read.problems.empty());
 		CHECK(read.problems[0].find("'cameras[0].output.lossy'") != std::string::npos);
 	}
@@ -126,16 +126,16 @@ TEST_CASE("a capture manifest a hand edit got wrong is refused, naming the edit"
 		entries.erase(std::find_if(entries.begin(), entries.end(), [](const auto& e)
 								   { return e.first == "generator"; }));
 		document.set("generater", moved);
-		const CaptureManifestRead read = captureManifestFromValue(document, folder);
-		CHECK_FALSE(read.manifest.has_value());
+		const lain::data::StrictRead<CaptureManifest> read = captureManifestFromValue(document, folder);
+		CHECK_FALSE(read.value.has_value());
 		CHECK_FALSE(read.problems.empty());
 	}
 	SECTION("a problem in its rig plan, named under it")
 	{
 		Value document = captureManifestToValue(manifest(), folder);
 		*member(*member(document, "rigPlan"), "seed") = Value("forty-two");
-		const CaptureManifestRead read = captureManifestFromValue(document, folder);
-		CHECK_FALSE(read.manifest.has_value());
+		const lain::data::StrictRead<CaptureManifest> read = captureManifestFromValue(document, folder);
+		CHECK_FALSE(read.value.has_value());
 		REQUIRE_FALSE(read.problems.empty());
 		CHECK(read.problems[0].rfind("'rigPlan': ", 0) == 0);
 	}

@@ -202,16 +202,16 @@ TEST_CASE("a specification saved out to a new catalogue and copied back in is th
 	const SaveOutResult saved = rigplan::saveCatalogue(file, plan.specifications, SpecificationKind::Camera, "hd-4mm", std::nullopt);
 	REQUIRE(saved.outcome == SaveOutResult::Outcome::Saved);
 	CHECK(saved.savedAs == "hd-4mm");
-	const rigplan::CatalogueFileRead read = rigplan::readCatalogue(file);
-	REQUIRE(read.specifications);
-	CHECK(read.specifications->sensors.size() == 1);
-	CHECK(read.specifications->lenses.size() == 1);
-	CHECK(read.specifications->cameras.size() == 1);
-	CHECK(read.specifications->lights.empty()); // only what the camera specification brings
+	const lain::data::StrictRead<rp::Specifications> read = rigplan::readCatalogue(file);
+	REQUIRE(read.value);
+	CHECK(read.value->sensors.size() == 1);
+	CHECK(read.value->lenses.size() == 1);
+	CHECK(read.value->cameras.size() == 1);
+	CHECK(read.value->lights.empty()); // only what the camera specification brings
 
 	// Into a plan with none, it brings back what was saved, exactly.
 	rp::RigPlan empty;
-	REQUIRE(rigplan::copyIn(empty, *read.specifications, SpecificationKind::Camera, "hd-4mm").changed());
+	REQUIRE(rigplan::copyIn(empty, *read.value, SpecificationKind::Camera, "hd-4mm").changed());
 	rp::Specifications expected = plan.specifications;
 	expected.lights.clear();
 	CHECK(rp::catalogueToValue(empty.specifications) == rp::catalogueToValue(expected));
@@ -241,12 +241,12 @@ TEST_CASE("saving out over a different specification of its name asks, and each 
 	// Replace: the catalogue's "hd" is the plan's now.
 	REQUIRE(save(ClashAnswer::Replace).outcome == SaveOutResult::Outcome::Saved);
 	{
-		const rigplan::CatalogueFileRead read = rigplan::readCatalogue(file);
-		REQUIRE(read.specifications);
-		REQUIRE(read.specifications->sensors.size() == 1);
-		CHECK(read.specifications->sensors[0].image.width == 1280);
-		CHECK(rp::findCamera(*read.specifications, "hd-4mm")->sensor == "hd");
-		CHECK(rp::check(*read.specifications).empty());
+		const lain::data::StrictRead<rp::Specifications> read = rigplan::readCatalogue(file);
+		REQUIRE(read.value);
+		REQUIRE(read.value->sensors.size() == 1);
+		CHECK(read.value->sensors[0].image.width == 1280);
+		CHECK(rp::findCamera(*read.value, "hd-4mm")->sensor == "hd");
+		CHECK(rp::check(*read.value).empty());
 	}
 
 	// Keep both: the plan's "hd" is saved as "hd 2", and the camera specification names it.
@@ -254,12 +254,12 @@ TEST_CASE("saving out over a different specification of its name asks, and each 
 	const SaveOutResult kept = save(ClashAnswer::KeepBoth);
 	REQUIRE(kept.outcome == SaveOutResult::Outcome::Saved);
 	CHECK(kept.savedAs == "hd-4mm");
-	const rigplan::CatalogueFileRead read = rigplan::readCatalogue(file);
-	REQUIRE(read.specifications);
-	CHECK(rp::findSensor(*read.specifications, "hd")->image.width == 1920);
-	REQUIRE(rp::findSensor(*read.specifications, "hd 2"));
-	CHECK(rp::findSensor(*read.specifications, "hd 2")->image.width == 1280);
-	CHECK(rp::findCamera(*read.specifications, "hd-4mm")->sensor == "hd 2");
-	CHECK(read.specifications->lenses.size() == 1);
-	CHECK(rp::check(*read.specifications).empty());
+	const lain::data::StrictRead<rp::Specifications> read = rigplan::readCatalogue(file);
+	REQUIRE(read.value);
+	CHECK(rp::findSensor(*read.value, "hd")->image.width == 1920);
+	REQUIRE(rp::findSensor(*read.value, "hd 2"));
+	CHECK(rp::findSensor(*read.value, "hd 2")->image.width == 1280);
+	CHECK(rp::findCamera(*read.value, "hd-4mm")->sensor == "hd 2");
+	CHECK(read.value->lenses.size() == 1);
+	CHECK(rp::check(*read.value).empty());
 }
