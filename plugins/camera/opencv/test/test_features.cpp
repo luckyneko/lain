@@ -57,8 +57,7 @@ namespace
 
 	math::Vec3d rayOf(const CameraModel& m, const math::Vec2d& pixel)
 	{
-		const Unprojection<double> r = unproject(m, pixel.x, pixel.y);
-		return r.ok() ? math::Vec3d{r.x, r.y, r.z} : math::Vec3d{0.0};
+		return unproject(m, pixel).value_or(math::Vec3d{0.0});
 	}
 
 	double wrapped(double a)

@@ -23,6 +23,12 @@ FetchContent_Declare(glfw3
 )
 FetchContent_MakeAvailable(glfw3)
 
+# GLFW's notice for --licenses (lainNotices.cmake).
+include(lainNotices)
+lain_register_notice(glfw NAME "GLFW" VERSION "${GLFW_VER}" SPDX "Zlib"
+	SOURCE_DIR "${glfw3_SOURCE_DIR}" FILES LICENSE.md
+	PACKAGE_DIR "${glfw3_DIR}" PACKAGE_VERSION "${glfw3_VERSION}")
+
 # glfw3.h includes the system's OpenGL header, GL/gl.h, unless GLFW_INCLUDE_NONE is defined. The
 # GLFW_INCLUDE_VULKAN that lain's own GLFW files define adds Vulkan's header without stopping that. lain
 # draws with Vulkan only, so every consumer of the glfw target gets GLFW_INCLUDE_NONE, ImGui's GLFW

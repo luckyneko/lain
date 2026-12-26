@@ -1,0 +1,120 @@
+#include "remapdrawing.h"
+
+#include "blocks.h"
+#include "buffers.h"
+#include "kinds.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+
+namespace lain::render::detail
+{
+	static std::uint32_t groupsOver(int pixels)
+	{
+		return std::uint32_t((pixels + kGroupSide - 1) / kGroupSide);
+	}
+
+	acm::Error RemapScratch::fit(acm::Device& device, const DeviceRayTable& table)
+	{
+		const acm::Extent2D held = m_intermediate.extent();
+		if (!m_intermediate.valid() || held.width != table.largest.width || held.height != table.largest.height)
+		{
+			// As large as the largest tile, and as a Light target is, but finished for the remap to read: so its
+			// reads wait for a tile's drawing directly, and the next tile's drawing waits for those reads.
+			const acm::Texture texture = device.createTexture(formatOf(Target::Kind::Light), table.largest);
+			if (!texture.valid())
+				return texture.error();
+			acm::RenderTargetConfig config = configOf(device, Target::Kind::Light);
+			config.sampledBy = acm::ShaderStage::Compute;
+			m_intermediate = device.createRenderTarget(texture, config);
+			if (!m_intermediate.valid())
+				return m_intermediate.error();
+		}
+		m_sums.resize(table.bands.size());
+		for (std::size_t b = 0; b < m_sums.size(); ++b)
+		{
+			const std::size_t bytes = std::size_t(table.bands[b].end - table.bands[b].first) * table.image.width * 4 * sizeof(float);
+			if (!m_sums[b].valid() || m_sums[b].size() != bytes)
+				m_sums[b] = device.createBuffer(bytes, acm::BufferUsage::Storage);
+			if (!m_sums[b].valid())
+				return m_sums[b].error();
+		}
+		return {};
+	}
+
+	RemapDrawing::RemapDrawing(acm::Device& device, const RemapProgram& program, RemapScratch& scratch, std::shared_ptr<const DeviceRayTable> table,
+							   std::uint32_t samples)
+		: m_program(&program)
+		, m_table(std::move(table))
+		, m_samples(samples)
+		, m_error(scratch.fit(device, *m_table))
+	{
+		if (m_error)
+			return;
+		m_intermediate = scratch.intermediate();
+		for (std::size_t b = 0; b < m_table->bands.size(); ++b)
+		{
+			Band band{scratch.sums(b), device.createDescriptorSet(program.sumsLayout()), device.createDescriptorSet(program.remapLayout())};
+			keepFirst(m_error, {band.sumsSet.error(), band.remapSet.error(), band.sumsSet.setBuffer(0, band.sums),
+								band.remapSet.setBuffer(0, m_table->tileConstants), band.remapSet.setSampledImage(1, m_intermediate.texture()),
+								band.remapSet.setBuffer(2, m_table->bands[b].corners), band.remapSet.setBuffer(3, band.sums)});
+			m_bands.push_back(std::move(band));
+		}
+	}
+
+	void RemapDrawing::addTile(acm::CommandBuffer& cmd, std::size_t t) const
+	{
+		// What the tile before wrote, made visible to this one's additions.
+		for (const Band& band : m_bands)
+			cmd.bufferBarrier(band.sums, acm::ShaderStage::Compute, acm::ShaderStage::Compute);
+		const RayTable::Tile& tile = m_table->tiles[t];
+		cmd.bindComputePipeline(m_program->remap());
+		for (std::size_t b = 0; b < m_bands.size(); ++b)
+		{
+			const RemapPush push{std::uint32_t(t), m_samples, std::int32_t(m_table->bands[b].first), std::int32_t(m_table->bands[b].end), std::int32_t(m_table->image.width)};
+			const int first = std::max(tile.pixelFirst.y, push.first);
+			const int end = std::min(tile.pixelEnd.y, push.end);
+			if (first >= end)
+				continue;
+			cmd.bindComputeDescriptorSet(m_program->remap(), m_bands[b].remapSet);
+			cmd.pushConstants(m_program->remap(), &push, sizeof(push));
+			cmd.dispatch(groupsOver(tile.pixelEnd.x - tile.pixelFirst.x), groupsOver(end - first));
+		}
+	}
+
+	void RemapDrawing::record(acm::CommandBuffer& cmd, const SceneDrawing& scene, const image::ColorRGBf& background) const
+	{
+		// The render before may still be adding to the sums or resolving them: a fill waits for both.
+		for (const Band& band : m_bands)
+			cmd.fillBuffer(band.sums, 0, acm::ShaderStage::Compute | acm::ShaderStage::Fragment);
+		for (std::size_t t = 0; t < m_table->tiles.size(); ++t)
+		{
+			const RayTable::Tile& tile = m_table->tiles[t];
+			if (tile.pixelFirst.x >= tile.pixelEnd.x || tile.pixelFirst.y >= tile.pixelEnd.y)
+				continue; // no ray of the image reaches it
+			// Alpha 0 where nothing is drawn, so coverage is summed.
+			cmd.beginRendering(m_intermediate, background.r, background.g, background.b, 0.0f);
+			cmd.setViewportAndScissor(acm::Extent2D{std::uint32_t(tile.last.x - tile.first.x + 1), std::uint32_t(tile.last.y - tile.first.y + 1)});
+			scene.record(cmd, Target::Kind::Light, std::uint32_t(t)); // which the intermediate image is stored as
+			cmd.endRendering();
+			addTile(cmd, t);
+		}
+		// Every tile's additions, made visible to the resolve.
+		for (const Band& band : m_bands)
+			cmd.bufferBarrier(band.sums, acm::ShaderStage::Compute, acm::ShaderStage::Fragment);
+	}
+
+	void RemapDrawing::resolve(acm::CommandBuffer& cmd, Target::Kind kind) const
+	{
+		const acm::Pipeline& pipeline = m_program->resolve(kind);
+		cmd.bindPipeline(pipeline);
+		for (std::size_t b = 0; b < m_bands.size(); ++b)
+		{
+			const ResolvePush push{m_table->bands[b].first, m_table->bands[b].end, m_table->image.width, m_table->image.height, m_samples, kind == Target::Kind::Display ? 1u : 0u};
+			cmd.bindDescriptorSet(pipeline, m_bands[b].sumsSet);
+			cmd.pushConstants(pipeline, &push, sizeof(push));
+			cmd.draw(6);
+		}
+	}
+} // namespace lain::render::detail

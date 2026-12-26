@@ -8,6 +8,7 @@
 add_executable(test-camera
 	test_distortion.cpp
 	test_projection.cpp
+	test_cubeface.cpp
 	test_cameramodel.cpp
 	test_boardpattern.cpp
 	test_boardseams.cpp
@@ -16,6 +17,7 @@ add_executable(test-camera
 	test_triangulation.cpp
 	test_refinementseam.cpp
 	test_attempts.cpp
+	test_comparison.cpp
 )
 target_compile_features(test-camera PRIVATE cxx_std_17)
 target_link_libraries(test-camera PRIVATE lain::camera lain::camera::testing lain::warnings Catch2::Catch2WithMain)

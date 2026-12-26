@@ -161,16 +161,16 @@ namespace lain::camera::testing::rig
 		for (std::uint32_t id = 0; id < spec.pattern().cornerCount(); ++id)
 		{
 			const math::Vec3d p = pose.apply(*spec.cornerPosition(id));
-			const Projection<double> pixel = project(m, p.x, p.y, p.z);
+			const std::optional<math::Vec2d> pixel = project(m, p);
 			const double nx = gaussian() * s.pixelNoiseX, ny = gaussian() * s.pixelNoiseY;
-			if (!pixel.ok() || !contains(m, pixel.u, pixel.v))
+			if (!pixel || !contains(m, pixel->x, pixel->y))
 				continue;
 			std::optional<std::array<double, 3>> covariance;
 			if (s.reportCovariance)
 				covariance = std::array<double, 3>{s.pixelNoiseX * s.pixelNoiseX, 0.0, s.pixelNoiseY * s.pixelNoiseY};
 			if (const auto reported = s.reportedCovariance.find({camera, group}); reported != s.reportedCovariance.end())
 				covariance = reported->second;
-			observation.features.push_back({id, {pixel.u + nx, pixel.v + ny}, covariance});
+			observation.features.push_back({id, {pixel->x + nx, pixel->y + ny}, covariance});
 		}
 		if (observation.features.size() < 4)
 		{

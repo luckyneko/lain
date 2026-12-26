@@ -27,7 +27,7 @@ endif()
 # Tests and apps only when lain is the top-level project (consumed via
 # add_subdirectory they stay off, matching the siblings).
 option(LAIN_BUILD_TESTING "Build the unit/integration tests" ${LAIN_NOT_SUBPROJECT})
-option(LAIN_BUILD_APPS "Build the runnable apps (flowview)" ${LAIN_NOT_SUBPROJECT})
+option(LAIN_BUILD_APPS "Build the runnable apps (flowview, rigplan)" ${LAIN_NOT_SUBPROJECT})
 # Measurements, beside the tests and not run by ctest: what something costs in time or memory depends
 # on the machine and on what else runs, so a bound on it is no regression check (WORK.md, Measurements
 # out of ctest). Built as the tests are, so a bench cannot stop compiling unnoticed; run by hand.
@@ -54,6 +54,19 @@ add_subdirectory(extern/archimedes)     # acm:: Vulkan renderer (for flow + flow
 add_subdirectory(extern/multi)          # multi:: work-stealing pool (behind lain::task)
 # add_subdirectory(extern/thorax)       # deferred — no M1 consumer yet
 
+# lain's own notice and its submodules', first in --licenses (lainNotices.cmake): they are MIT too, and
+# whoever redistributes a lain binary owes them as much as any third party's. A submodule's version is
+# read from its own project() call.
+include(lainNotices)
+lain_register_notice(lain NAME "lain" VERSION "${lain_VERSION}" SPDX "MIT"
+	SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}" FILES LICENSE)
+get_directory_property(_lain_archimedes_version DIRECTORY extern/archimedes DEFINITION archimedes_VERSION)
+lain_register_notice(archimedes NAME "archimedes" VERSION "${_lain_archimedes_version}" SPDX "MIT"
+	SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/extern/archimedes" FILES LICENSE)
+get_directory_property(_lain_multi_version DIRECTORY extern/multi DEFINITION multi_VERSION)
+lain_register_notice(multi NAME "multi" VERSION "${_lain_multi_version}" SPDX "MIT"
+	SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/extern/multi" FILES LICENSE.md)
+
 # Third-party deps via cmake/addXXX.cmake FetchContent modules (prefer system
 # package, else pinned release; headers re-exposed SYSTEM under strict flags).
 include(addGLM)
@@ -68,6 +81,8 @@ include(addmagicenum)  # enum reflection behind lain::meta
 # and pulls MoltenVK on macOS.
 if(LAIN_BUILD_TESTING OR LAIN_BUILD_APPS)
 	acm_require_vulkan_runtime()
+
+	include(lainVulkanNotices) # the Vulkan stack's notices for --licenses
 
 	# Say which assembler owns the loader's .asm, because in this tree two languages claim that
 	# extension. The loader enables ASM_MASM for its unknown-function trampolines; libpng then
@@ -117,6 +132,7 @@ endif()
 # The benchmarks run on Catch2 too, as their cases' tests do, without registering anything with ctest.
 if(LAIN_BUILD_TESTING OR LAIN_BUILD_BENCHMARK)
 	include(addcatch2)
+	include(lainDeviceTests)
 endif()
 
 # ---- Libraries (lain::<name>) -----------------------------------------------
@@ -127,12 +143,23 @@ add_subdirectory(libs/string)           # fmt-backed format() + lain-type format
 add_subdirectory(libs/meta)             # enum reflection (magic_enum) — lain::meta
 add_subdirectory(libs/math)             # typed GLM wrapper
 add_subdirectory(libs/image)            # CPU raster + pixel formats (lain::image)
+add_subdirectory(libs/mesh)             # CPU triangle meshes + mesh clips (lain::mesh, WORK.md M15)
 add_subdirectory(libs/media)            # frame sequences: finite lazy footage (WORK.md M10)
 add_subdirectory(libs/io)               # transport seam: read(uri) -> Buffer (WORK.md M3)
 add_subdirectory(libs/data)             # serialization DOM (Value) + reflection (WORK.md Tier A #1)
 add_subdirectory(libs/camera)           # camera geometry: models, distortion, projection (WORK.md M9)
 add_subdirectory(libs/task)
 add_subdirectory(libs/flow)             # the node-graph engine (WORK.md M1)
+add_subdirectory(libs/editor)           # document editors' undo, recents, session, unsaved guard (WORK.md M15)
+# The raster renderer (WORK.md M15, ADR-0028), only where the Vulkan runtime is set up above: it
+# compiles its GLSL at build time, and a headless consumer of lain::flow should not build a compiler.
+if(LAIN_BUILD_TESTING OR LAIN_BUILD_APPS)
+	add_subdirectory(libs/render)
+endif()
+# Rig design (WORK.md M15): specifications, rig plans, realisations, and where there is a renderer,
+# render scenes and synthetic captures. After libs/render, not beside libs/camera: it adds those two
+# only if(TARGET lain::render), which sees a target only once its directory has been added.
+add_subdirectory(libs/rigplan)
 
 # Test-support, built only when there are tests (or benchmarks, which start the pool through
 # lain::testing's ThreadPool and skip in Debug through its skip.h) to support.
@@ -155,10 +182,12 @@ if(LAIN_BUILD_APPS)
 	include(addCLI11)
 	include(addImGui)
 	include(addImnodes)
+	include(addImGuizmo)
 	include(addPortableFileDialogs)
 	add_subdirectory(libs/app)            # GLFW + CLI11 app harness
-	add_subdirectory(libs/gui)            # Dear ImGui + imnodes wrapper
+	add_subdirectory(libs/gui)            # Dear ImGui + imnodes + ImGuizmo wrapper
 	add_subdirectory(apps/flowview)       # the inspector (step 9)
+	add_subdirectory(apps/rigplan)        # rig design: synthetic captures of rig plans (WORK.md M15)
 endif()
 
 # What this configure built, last, where an option that was asked for but could not be honoured is

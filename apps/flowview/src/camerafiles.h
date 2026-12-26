@@ -3,10 +3,10 @@
 #include <lain/camera/cameramodel.h>
 #include <lain/camera/registration/report.h>
 #include <lain/core/uri.h>
+#include <lain/data/data.h>
 #include <lain/media/framesequence.h>
 
 #include <filesystem>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,20 +20,14 @@ namespace flowview
 	// back. A registration's rig document is read and written here as well, for `run --rig` and the
 	// `--rig` binder, so it has one reader however it arrives.
 	//
+	// Each problem a load hands back names the file or folder it is about, so a caller logs or shows it as
+	// it stands.
+	//
 	// Driver-free (no window, no device), so apps/flowview/test compiles it as it is.
-
-	// What a load hands back: the value, or every reason there is none. Each problem names the file or
-	// folder it is about, so a caller logs or shows it as it stands.
-	template <typename T>
-	struct FileResult
-	{
-		std::optional<T> value;
-		std::vector<std::string> problems; // empty exactly when `value` is set
-	};
 
 	// A camera-model document, read STRICTLY (camera::cameraModelFromValue): an unknown key or a
 	// misspelled coefficient is a problem naming it, never a silent default.
-	FileResult<lain::camera::CameraModel> loadCameraModel(const lain::core::Uri& uri);
+	lain::data::StrictRead<lain::camera::CameraModel> loadCameraModel(const lain::core::Uri& uri);
 
 	// `model` as a camera-model document, in the data format the uri's extension names. False when it
 	// could not be written; io::data::save logs why.
@@ -41,7 +35,7 @@ namespace flowview
 
 	// A rig document, what a registration's rig output was written as, read STRICTLY
 	// (camera::registration::registeredRigFromValue), as a camera model is.
-	FileResult<lain::camera::registration::RegisteredRig> loadRegisteredRig(const lain::core::Uri& uri);
+	lain::data::StrictRead<lain::camera::registration::RegisteredRig> loadRegisteredRig(const lain::core::Uri& uri);
 
 	// `rig` as a rig document, in the data format the uri's extension names. False when it could not be
 	// written; io::data::save logs why.
@@ -66,12 +60,12 @@ namespace flowview
 
 	// A rig's camera models: every `.json` entry, each read as loadCameraModel reads one. Refused, with
 	// every problem, when any of them is, or when there is none.
-	FileResult<std::vector<lain::camera::CameraModel>> loadRigModels(const std::filesystem::path& folder);
+	lain::data::StrictRead<std::vector<lain::camera::CameraModel>> loadRigModels(const std::filesystem::path& folder);
 
 	// A rig's footage: every entry opened as one camera's sequence (a folder of stills, or a video file).
 	// Refused, with every problem, when any of them does not open, when two would be one camera, or when
 	// there is none.
-	FileResult<std::vector<lain::media::FrameSequence>> openRigFootage(const std::filesystem::path& folder);
+	lain::data::StrictRead<std::vector<lain::media::FrameSequence>> openRigFootage(const std::filesystem::path& folder);
 
 	// Every camera one of a rig's two folders names and the other does not, by name, one problem each:
 	// footage with no model, and a model with no footage, each naming the entry it has and what it lacks;

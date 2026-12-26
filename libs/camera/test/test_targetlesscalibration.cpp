@@ -8,6 +8,7 @@
 
 #include <lain/camera/calibration/targetless.h>
 #include <lain/camera/feature/sequenceextraction.h>
+#include <lain/camera/projection.h>
 #include <lain/camera/testing/passthroughrefiner.h>
 #include <lain/camera/testing/syntheticscene.h>
 #include <lain/camera/testing/targetlesscalibrationtext.h>
@@ -354,6 +355,63 @@ TEST_CASE("what the adjustment's result does not explain is named, and left out 
 		CHECK(targetlessOf(report).pruned == 0);
 		CHECK(targetlessOf(report).outliers.empty());
 	}
+}
+
+TEST_CASE("a pixel the refined model cannot unproject is left out and named, whatever the loss scale",
+		  "[camera][calibration][targetless]")
+{
+	// One observation moved outside the image, 450 px right of its centre: the start, which has no
+	// distortion, has a ray there. The refiner stand-in answers with a barrel whose distorted radius
+	// folds at 0.82, past the image's corners at 0.80 and short of the moved pixel at 0.90, so the
+	// refined model has none. The loss scale is infinite, so no residual is an outlier by its size.
+	setUp();
+	feature::TrackSet set = scene::sequenceTrackSetOf();
+	const feature::Track* wrong = nullptr;
+	feature::SceneObservation* moved = nullptr;
+	for (feature::Track& track : set.tracks)
+	{
+		for (feature::SceneObservation& o : track.observations)
+		{
+			if (o.view != 2 && o.view != 7 && (!moved || o.pixel.x > moved->pixel.x)) // not a held-out frame's
+			{
+				wrong = &track;
+				moved = &o;
+			}
+		}
+	}
+	REQUIRE(moved != nullptr);
+	moved->pixel = math::Vec2d{769.5, 239.5};
+	{
+		std::lock_guard<std::mutex> lock(standin::refinerScript().mutex);
+		standin::refinerScript().adjust = [](std::size_t, const refinement::Problem&, refinement::Solution& solution)
+		{ solution.models.front().distortion = BrownConrady5{-0.22, 0, 0, 0, 0}; };
+	}
+	Request request;
+	request.model = DistortionModel::BrownConrady5;
+	request.imported = pinhole(500);
+	request.importedPolicy = ImportedModelPolicy::Initial;
+	request.resamples = 0;
+	const Report report = run(set, request, unpruned());
+	{
+		std::lock_guard<std::mutex> lock(standin::refinerScript().mutex);
+		standin::refinerScript().adjust = nullptr;
+	}
+	INFO(report.toString());
+	REQUIRE(report.status == CalibrationStatus::Succeeded);
+	REQUIRE_FALSE(unproject(*report.model, moved->pixel).has_value());
+	const TargetlessDiagnostics& t = targetlessOf(report);
+	CHECK(t.pruned == 1);
+	REQUIRE(t.outliers.size() == 1);
+	CHECK(t.outliers[0].track == wrong->identity);
+	CHECK(t.outliers[0].frame == moved->view);
+	CHECK(std::isinf(t.outliers[0].rmsWhitened));
+
+	// The first adjustment fitted it, and the second did not.
+	const std::vector<standin::RefinerScript::Asked> calls = asked();
+	REQUIRE(calls.size() == 2);
+	CHECK(std::count(calls[0].pixels.begin(), calls[0].pixels.end(), moved->pixel) == 1);
+	CHECK(std::count(calls[1].pixels.begin(), calls[1].pixels.end(), moved->pixel) == 0);
+	CHECK(calls[1].landmarkObservations == calls[0].landmarkObservations - 1);
 }
 
 TEST_CASE("an observation the start left out is still named when a second adjustment runs",

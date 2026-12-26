@@ -182,7 +182,7 @@ namespace flowview
 	// parse" alone would leave a typo in a coefficient name to be found by hand. The reading itself is
 	// camerafiles', which the gui's editors call too.
 	template <typename T>
-	static std::optional<flow::PortValue> bindLoaded(FileResult<T> loaded)
+	static std::optional<flow::PortValue> bindLoaded(data::StrictRead<T> loaded)
 	{
 		for (const std::string& problem : loaded.problems)
 			log::error("flowview: {}", problem);

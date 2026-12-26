@@ -1,0 +1,145 @@
+#include "picking.h"
+
+#include "overlays.h" // kMarkerRadius: a marker is as big to click as it is drawn
+
+#include <lain/mesh/mesh.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <optional>
+#include <utility>
+#include <variant>
+
+namespace rigplan
+{
+	namespace math = lain::math;
+	namespace rp = lain::rigplan;
+
+	// The distance along `ray` to where it enters the box of half extents `half` about `pose`'s origin,
+	// in its axes, or to where it leaves when it starts inside; none when it misses. Its bounds are not
+	// `near` and `far`, which <windows.h> defines as empty macros.
+	static std::optional<double> hitBox(const math::Ray3d& ray, const math::RigidTransformd& pose, const math::Vec3d& half)
+	{
+		const math::RigidTransformd boxFromPlan = pose.inverse();
+		const math::Vec3d origin = boxFromPlan.apply(ray.origin);
+		const math::Vec3d direction = boxFromPlan.rotate(ray.direction);
+		double entry = -std::numeric_limits<double>::infinity();
+		double exit = std::numeric_limits<double>::infinity();
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			if (std::abs(direction[axis]) < 1e-15)
+			{
+				if (std::abs(origin[axis]) > half[axis])
+					return std::nullopt;
+				continue;
+			}
+			double t0 = (-half[axis] - origin[axis]) / direction[axis];
+			double t1 = (half[axis] - origin[axis]) / direction[axis];
+			if (t0 > t1)
+				std::swap(t0, t1);
+			entry = std::max(entry, t0);
+			exit = std::min(exit, t1);
+		}
+		if (entry > exit || exit <= 0.0)
+			return std::nullopt;
+		return entry > 0.0 ? entry : exit;
+	}
+
+	static std::optional<double> hitSphere(const math::Ray3d& ray, const math::Vec3d& centre, double radius)
+	{
+		const math::Vec3d toCentre = centre - ray.origin;
+		const double along = math::dot(toCentre, ray.direction);
+		const double miss = math::dot(toCentre, toCentre) - along * along;
+		if (miss > radius * radius)
+			return std::nullopt;
+		const double half = std::sqrt(radius * radius - miss);
+		const double t = along - half > 0.0 ? along - half : along + half;
+		return t > 0.0 ? std::optional<double>(t) : std::nullopt;
+	}
+
+	// The selection a scene instance stands for.
+	static Selection ownerSelection(const rp::SceneOwner& owner)
+	{
+		switch (owner.object)
+		{
+			case rp::SceneObject::Room:
+				return Selection::room();
+			case rp::SceneObject::Plane:
+				return Selection::object(Selected::Plane, owner.id);
+			case rp::SceneObject::Box:
+				return Selection::object(Selected::Box, owner.id);
+			case rp::SceneObject::Prop:
+				return Selection::object(Selected::Prop, owner.id);
+			case rp::SceneObject::Board:
+				return Selection::object(Selected::Board, owner.id);
+			case rp::SceneObject::Pole:
+				return Selection::object(Selected::Mount, owner.id);
+		}
+		return Selection::nothing();
+	}
+
+	// The nearest hit so far, and what it selects.
+	struct Nearest
+	{
+		double t = std::numeric_limits<double>::infinity();
+		Selection selection;
+
+		void offer(const std::optional<double>& hit, const Selection& what)
+		{
+			if (hit && *hit < t)
+			{
+				t = *hit;
+				selection = what;
+			}
+		}
+	};
+
+	static void offerPath(Nearest& nearest, const math::Ray3d& ray, const lain::core::Uuid& mover, const rp::Path& path)
+	{
+		for (std::size_t k = 0; k < path.keys.size(); ++k)
+			nearest.offer(hitSphere(ray, path.keys[k].position, kMarkerRadius), Selection::keyOf(mover, k));
+	}
+
+	Selection pick(const rp::RigPlan& plan, const rp::NominalLayout& layout, const rp::SceneResult& scene, const math::Ray3d& ray)
+	{
+		Nearest nearest;
+		Nearest room;
+		for (const rp::SceneInstance& drawn : scene.instances)
+		{
+			const std::optional<double> hit = drawn.instance.mesh ? lain::mesh::hit(*drawn.instance.mesh, drawn.instance.worldFromMesh, ray) : std::nullopt;
+			(drawn.owner.object == rp::SceneObject::Room ? room : nearest).offer(hit, ownerSelection(drawn.owner));
+		}
+
+		for (const rp::PlacedCamera& placed : plan.cameras)
+		{
+			const rp::NominalLayout::Camera* laid = rp::findCamera(layout, placed.id);
+			if (!laid || !laid->planFromCamera)
+				continue;
+			const rp::CameraSpecification* spec = rp::findCamera(plan.specifications, placed.camera);
+			const rp::SensorSpecification* sensor = spec ? rp::findSensor(plan.specifications, spec->sensor) : nullptr;
+			const math::Vec3d half = (sensor ? sensor->body.size : rp::SensorBody{}.size) / 2.0;
+			nearest.offer(hitBox(ray, *laid->planFromCamera, half), Selection::object(Selected::Camera, placed.id));
+		}
+		for (const rp::PlacedLight& placed : plan.lights)
+		{
+			if (const math::RigidTransformd* pose = rp::findPose(layout.lights, placed.id))
+				nearest.offer(hitSphere(ray, pose->translation(), kMarkerRadius), Selection::object(Selected::Light, placed.id));
+		}
+		for (const rp::Mount& mount : plan.mounts)
+		{
+			const math::RigidTransformd* pose = rp::findPose(layout.mounts, mount.id);
+			if (pose && std::holds_alternative<rp::FixedPoint>(mount.kind))
+				nearest.offer(hitSphere(ray, pose->translation(), kMarkerRadius), Selection::object(Selected::Mount, mount.id));
+		}
+		for (const rp::BoardMover& board : plan.boards)
+			offerPath(nearest, ray, board.id, board.path);
+		for (const rp::Prop& prop : plan.props)
+		{
+			if (prop.path)
+				offerPath(nearest, ray, prop.id, *prop.path);
+		}
+		return nearest.selection.kind != Selected::Nothing ? nearest.selection : room.selection;
+	}
+} // namespace rigplan

@@ -100,7 +100,10 @@ ways:
 No single `W` is right for both. `W = hardware_concurrency() - 1` — multi's own default — **plus a
 participating caller** is exactly one runner per core for every primitive in the process. So
 `ParallelScheduler` waits with `waitAll(handle)`, which spins through `waitUntil` running stolen
-tasks, and then `get()`, which is a non-blocking fetch that rethrows.
+tasks, and then `get()`, which is a non-blocking fetch that rethrows. *(**Amended 2026-12-24**, with
+multi's `93c5243`: a participating wait that has found nothing to steal for 20 ms stops spinning and
+sleeps between looks, 1 ms at most, so a long wait no longer burns a core and may notice its end that
+much late. It still steals, so the sizing stands.)*
 
 This also retires two undocumented deviations that happened to cancel out. The wrapper used
 `handle.wait()`, the one wait that does *not* steal, and compensated by starting

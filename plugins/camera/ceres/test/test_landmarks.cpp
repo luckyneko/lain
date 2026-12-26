@@ -102,15 +102,15 @@ namespace
 			{
 				const std::size_t c = (i + k) % cameras;
 				const math::Vec3d q = scene.cameraFromReference[c].apply(p);
-				const Projection<double> pixel = project(scene.problem.models[c], q.x, q.y, q.z);
-				REQUIRE(pixel.ok());
+				const std::optional<math::Vec2d> pixel = project(scene.problem.models[c], q);
+				REQUIRE(pixel.has_value());
 				const ImageGeometry& image = scene.problem.models[c].image();
-				REQUIRE(pixel.u >= 0);
-				REQUIRE(pixel.v >= 0);
-				REQUIRE(pixel.u <= double(image.width - 1));
-				REQUIRE(pixel.v <= double(image.height - 1));
+				REQUIRE(pixel->x >= 0);
+				REQUIRE(pixel->y >= 0);
+				REQUIRE(pixel->x <= double(image.width - 1));
+				REQUIRE(pixel->y <= double(image.height - 1));
 				scene.problem.landmarkObservations.push_back(
-					{std::uint32_t(c), std::uint32_t(i), {pixel.u + noise * random.gaussian(), pixel.v + noise * random.gaussian()}, std::nullopt});
+					{std::uint32_t(c), std::uint32_t(i), {pixel->x + noise * random.gaussian(), pixel->y + noise * random.gaussian()}, std::nullopt});
 			}
 		}
 		scene.problem.landmarks = scene.points;
@@ -241,8 +241,7 @@ TEST_CASE("the refiner whitens a landmark observation as it whitens a corner", "
 	const auto residualOf = [&](const LandmarkObservation& o)
 	{
 		const math::Vec3d q = problem.cameraFromReference[o.camera].apply(problem.landmarks[o.landmark]);
-		const Projection<double> predicted = project(problem.models[o.camera], q.x, q.y, q.z);
-		return math::Vec2d{predicted.u, predicted.v} - o.pixel;
+		return project(problem.models[o.camera], q).value() - o.pixel;
 	};
 
 	SECTION("by the noise model's sigma")
@@ -434,9 +433,9 @@ TEST_CASE("a body and landmarks refine in one problem, and the body holds the sc
 		{
 			const math::Vec3d corner = *spec.cornerPosition(id);
 			const math::Vec3d q = scene.cameraFromReference[c].apply(body.apply(corner));
-			const Projection<double> pixel = project(problem.models[c], q.x, q.y, q.z);
-			REQUIRE(pixel.ok());
-			problem.observations.push_back({c, 0, corner, {pixel.u, pixel.v}, std::nullopt});
+			const std::optional<math::Vec2d> pixel = project(problem.models[c], q);
+			REQUIRE(pixel.has_value());
+			problem.observations.push_back({c, 0, corner, *pixel, std::nullopt});
 		}
 	}
 	perturb(problem, 60);

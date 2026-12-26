@@ -1241,9 +1241,10 @@ namespace lain::flow
 		task::RecipeHandle handle = task::async(std::move(recipe));
 
 		// waitAll, NOT handle.wait(), and the difference is a whole core. multi's plain wait blocks
-		// the caller idle; waitAll spins through waitUntil, running stolen tasks meanwhile — the same
-		// model parallel/each/range already use, so one worker count (hardware_concurrency() - 1 plus
-		// this participating thread) is right for every primitive in the process.
+		// the caller idle; waitAll runs stolen tasks meanwhile, sleeping only when there have been none
+		// to take for a while — the same model parallel/each/range already use, so one worker count
+		// (hardware_concurrency() - 1 plus this participating thread) is right for every primitive in
+		// the process.
 		task::waitAll(handle);
 
 		// Non-blocking fetch that rethrows the first exception a step let escape. It is only correct

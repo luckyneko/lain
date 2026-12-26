@@ -34,6 +34,7 @@ namespace lain::camera::board
 
 	enum class SpecificationProblem
 	{
+		InvalidPattern,			 // Pattern::create refuses the parameters: one for each of its reasons
 		NoIdentity,				 // an empty instance identity
 		NonPositiveLength,		 // a square length that is zero or negative
 		BoundsDoNotContainValue, // a lower bound above the value, or an upper bound below it
@@ -58,6 +59,9 @@ namespace lain::camera::board
 	{
 	public:
 		static SpecificationResult create(const Pattern& pattern, const Instance& instance);
+		// The same from a pattern's parameters, creating the pattern too. Every problem of both is
+		// reported, not the pattern's alone.
+		static SpecificationResult create(const PatternParameters& pattern, const Instance& instance);
 
 		const Pattern& pattern() const { return m_pattern; }
 		const Instance& instance() const { return m_instance; }

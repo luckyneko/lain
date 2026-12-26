@@ -52,14 +52,13 @@ namespace lain::camera::board
 			if (!corner)
 				continue;
 			const math::Vec3d point = cameraFromBoard.apply(*corner);
-			const Projection<double> predicted = project(model, point.x, point.y, point.z);
-			const Unprojection<double> observed = unproject(model, f.pixel.x, f.pixel.y);
-			if (!predicted.ok() || !observed.ok())
+			const std::optional<math::Vec2d> predicted = project(model, point);
+			const std::optional<math::Vec3d> ray = unproject(model, f.pixel);
+			if (!predicted || !ray)
 				continue;
-			const math::Vec3d ray{observed.x, observed.y, observed.z};
 			const math::Vec3d towards = math::normalize(point);
-			const double angle = std::atan2(math::length(math::cross(ray, towards)), math::dot(ray, towards));
-			const double pixels = math::length(math::Vec2d{predicted.u, predicted.v} - f.pixel);
+			const double angle = std::atan2(math::length(math::cross(*ray, towards)), math::dot(*ray, towards));
+			const double pixels = math::length(*predicted - f.pixel);
 			out.sumSquaredAngle += angle * angle;
 			out.sumSquaredPixels += pixels * pixels;
 			out.worstPixels = std::max(out.worstPixels, pixels);
@@ -82,7 +81,7 @@ namespace lain::camera::board
 		std::uint32_t usable = 0;
 		for (const FeatureObservation& f : view.features)
 		{
-			if (board.cornerPosition(f.id) && unproject(model, f.pixel.x, f.pixel.y).ok())
+			if (board.cornerPosition(f.id) && unproject(model, f.pixel))
 				++usable;
 		}
 		if (usable < kMinimumCorners)

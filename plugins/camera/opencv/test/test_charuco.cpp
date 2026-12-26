@@ -92,9 +92,9 @@ namespace
 						  std::uint32_t id)
 	{
 		const math::Vec3d p = pose.apply(*spec.cornerPosition(id));
-		const Projection<double> pixel = project(camera, p.x, p.y, p.z);
-		REQUIRE(pixel.ok());
-		return {pixel.u, pixel.v};
+		const std::optional<math::Vec2d> pixel = project(camera, p);
+		REQUIRE(pixel.has_value());
+		return *pixel;
 	}
 
 	struct Scene

@@ -44,13 +44,6 @@ namespace lain::camera
 		parameters.firstMarkerId = count(param(m_firstMarkerId).get<int>());
 		parameters.layout = param(m_layout).get<board::CharucoLayout>();
 
-		const board::PatternResult pattern = board::Pattern::create(parameters);
-		if (!pattern.pattern)
-		{
-			evaluation.fail("not a board pattern: " + detail::reason(pattern.diagnostics));
-			return;
-		}
-
 		// A whole number of micrometres: the precision a float holds at board scale, so 23.7 means
 		// 23.7 mm rather than the 23.700000763 a float stores.
 		const float millimetres = param(m_squareLength).get<float>();
@@ -59,7 +52,7 @@ namespace lain::camera
 		instance.squareLength.value =
 			core::Length::from<core::Length::Micrometres>(std::isfinite(millimetres) ? std::round(double(millimetres) * 1000.0) : 0.0);
 
-		const board::SpecificationResult specification = board::Specification::create(*pattern.pattern, instance);
+		const board::SpecificationResult specification = board::Specification::create(parameters, instance);
 		if (!specification.specification)
 		{
 			evaluation.fail("not a board specification: " + detail::reason(specification.diagnostics));

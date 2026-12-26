@@ -299,12 +299,8 @@ namespace lain::camera::feature
 		pairs.reserve(matches.size());
 		for (const auto& [ca, cb] : matches)
 		{
-			const math::Vec2d pa = a.statics.keypoint(ca).pixel;
-			const math::Vec2d pb = b.statics.keypoint(cb).pixel;
-			const Unprojection<double> ra = unproject(cameraA.model, pa.x, pa.y);
-			const Unprojection<double> rb = unproject(cameraB.model, pb.x, pb.y);
-			pairs.push_back({ra.ok() ? math::Vec3d{ra.x, ra.y, ra.z} : math::Vec3d{0.0},
-							 rb.ok() ? math::Vec3d{rb.x, rb.y, rb.z} : math::Vec3d{0.0}});
+			pairs.push_back({unproject(cameraA.model, a.statics.keypoint(ca).pixel).value_or(math::Vec3d{0.0}),
+							 unproject(cameraB.model, b.statics.keypoint(cb).pixel).value_or(math::Vec3d{0.0})});
 		}
 		const GeometryResult g = relativePose(pairs, request.geometry);
 		work.geometry = g.provenance;

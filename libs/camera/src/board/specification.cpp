@@ -3,14 +3,17 @@
 #include <lain/string/format.h>
 
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace lain::camera::board
 {
-	SpecificationResult Specification::create(const Pattern& pattern, const Instance& instance)
+	// Everything wrong with an instance, whatever pattern it was printed from.
+	static std::vector<SpecificationDiagnostic> problemsOf(const Instance& instance)
 	{
-		SpecificationResult result;
-		const auto problem = [&result](SpecificationProblem kind, std::string detail)
-		{ result.diagnostics.push_back({kind, std::move(detail)}); };
+		std::vector<SpecificationDiagnostic> problems;
+		const auto problem = [&problems](SpecificationProblem kind, std::string detail)
+		{ problems.push_back({kind, std::move(detail)}); };
 
 		if (instance.identity.empty())
 			problem(SpecificationProblem::NoIdentity, "a board instance needs an identity");
@@ -23,9 +26,29 @@ namespace lain::camera::board
 			problem(SpecificationProblem::BoundsDoNotContainValue, "the lower bound is above the measured square length");
 		if (square.upperBound && *square.upperBound < square.value)
 			problem(SpecificationProblem::BoundsDoNotContainValue, "the upper bound is below the measured square length");
+		return problems;
+	}
 
+	SpecificationResult Specification::create(const Pattern& pattern, const Instance& instance)
+	{
+		SpecificationResult result;
+		result.diagnostics = problemsOf(instance);
 		if (result.diagnostics.empty())
 			result.specification = Specification{pattern, instance};
+		return result;
+	}
+
+	SpecificationResult Specification::create(const PatternParameters& pattern, const Instance& instance)
+	{
+		const PatternResult created = Pattern::create(pattern);
+		if (created.pattern)
+			return create(*created.pattern, instance);
+
+		SpecificationResult result;
+		for (const PatternDiagnostic& diagnostic : created.diagnostics)
+			result.diagnostics.push_back({SpecificationProblem::InvalidPattern, diagnostic.detail});
+		for (SpecificationDiagnostic& diagnostic : problemsOf(instance))
+			result.diagnostics.push_back(std::move(diagnostic));
 		return result;
 	}
 

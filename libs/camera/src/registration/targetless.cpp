@@ -520,14 +520,14 @@ namespace lain::camera::registration::targetless
 						continue;
 					}
 					const math::Vec3d q = cameraFromReference[s.view].apply(*landmarks[e]);
-					const Projection<double> predicted = project(rig[s.view].model, q.x, q.y, q.z);
+					const std::optional<math::Vec2d> predicted = project(rig[s.view].model, q);
 					++fitted;
 					++camera.residuals;
 					depths.push_back(q.z);
 					sumAngles[s.view] += std::pow(math::angleBetween(s.ray, q), 2);
-					if (predicted.ok())
+					if (predicted)
 					{
-						const math::Vec2d r = math::Vec2d{predicted.u, predicted.v} - s.pixel;
+						const math::Vec2d r = *predicted - s.pixel;
 						sumPixels[s.view] += math::dot(r, r);
 						rmsWhitened = std::sqrt(detail::whitenedSquared(r, s.covariance, request.noise));
 					}
@@ -693,9 +693,9 @@ namespace lain::camera::registration::targetless
 			for (const feature::SceneObservation& o : track->observations)
 			{
 				const std::uint32_t camera = cameraOfView[o.view];
-				const Unprojection<double> ray = unproject(canonical.cameras[camera].model, o.pixel.x, o.pixel.y);
-				if (ray.ok())
-					usable.seen.push_back({camera, o.pixel, o.covariance, math::normalize(math::Vec3d{ray.x, ray.y, ray.z})});
+				const std::optional<math::Vec3d> ray = unproject(canonical.cameras[camera].model, o.pixel);
+				if (ray)
+					usable.seen.push_back({camera, o.pixel, o.covariance, math::normalize(*ray)});
 			}
 			std::sort(usable.seen.begin(), usable.seen.end(), [](const Seen& x, const Seen& y)
 					  { return x.view < y.view; });

@@ -140,7 +140,7 @@ namespace lain::camera::registration
 				if (o == m)
 					continue;
 				const math::Vec3d p = registered[members[o]->camera].cameraFromReference.apply(start.point);
-				projects = project(*registered[members[o]->camera].model, p.x, p.y, p.z).ok();
+				projects = project(*registered[members[o]->camera].model, p).has_value();
 			}
 			if (!projects)
 				continue;
@@ -168,9 +168,8 @@ namespace lain::camera::registration
 			Scored& s = *scored[predicted[i]];
 			s.scoring = Scoring::Transfer;
 			s.angle = math::angleBetween(member.ray, q);
-			const Projection<double> pixel = project(*c.model, q.x, q.y, q.z);
-			if (pixel.ok())
-				s.pixels = math::length(math::Vec2d{pixel.u, pixel.v} - member.pixel);
+			if (const std::optional<math::Vec2d> pixel = project(*c.model, q))
+				s.pixels = math::length(*pixel - member.pixel);
 		}
 	}
 
@@ -240,10 +239,10 @@ namespace lain::camera::registration
 							 m.camera = *cameraOfView[o.view];
 							 m.pixel = o.pixel;
 							 m.covariance = o.covariance;
-							 const Unprojection<double> ray = unproject(*registered[m.camera].model, o.pixel.x, o.pixel.y);
-							 m.usable = ray.ok();
+							 const std::optional<math::Vec3d> ray = unproject(*registered[m.camera].model, o.pixel);
+							 m.usable = ray.has_value();
 							 if (m.usable)
-								 m.ray = math::normalize(math::Vec3d{ray.x, ray.y, ray.z});
+								 m.ray = math::normalize(*ray);
 							 members.push_back(m);
 						 }
 						 std::vector<Scored>& out = scores[i];

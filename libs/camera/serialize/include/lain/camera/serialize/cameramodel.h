@@ -5,9 +5,6 @@
 #include <lain/data/data.h>
 
 #include <cstdint>
-#include <optional>
-#include <string>
-#include <vector>
 
 // Camera models as documents. Each distortion variant has a stable SERIALIZATION IDENTITY (ADR-0016):
 // its arm key below, which a document names and a reader resolves. Renaming one breaks every document
@@ -40,17 +37,10 @@ namespace lain::camera
 	// A camera model as a document: {version, image, intrinsics, distortion}.
 	data::Value cameraModelToValue(const CameraModel& model);
 
-	// The outcome of reading a camera-model document: a model, or every reason there is none.
-	struct CameraModelRead
-	{
-		std::optional<CameraModel> model;
-		std::vector<std::string> problems; // empty exactly when `model` is set
-	};
-
-	// A camera model from a document, read STRICTLY (data::shapeDifferences), where lain::data reads a
+	// A camera model from a document, read STRICTLY (data::readStrictly), where lain::data reads a
 	// member best-effort: an unknown or missing key, an unknown distortion variant, or a value of the
 	// wrong kind is a problem named by its path, never a silent default. A hand-typed manufacturer model is exactly where a
 	// misspelled "k2" would otherwise load as zero. What is read then goes through CameraModel::create,
 	// whose diagnostics join the problems.
-	CameraModelRead cameraModelFromValue(const data::Value& document);
+	data::StrictRead<CameraModel> cameraModelFromValue(const data::Value& document);
 } // namespace lain::camera

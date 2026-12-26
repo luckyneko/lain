@@ -26,7 +26,7 @@ namespace lain::camera::testing
 		return *result.pattern;
 	}
 
-	inline board::Specification specification(const board::Pattern& p = pattern(), double millimetres = 24.0)
+	inline board::Specification specification(const board::PatternParameters& p = patternParameters(), double millimetres = 24.0)
 	{
 		board::Instance instance;
 		instance.identity = "test board";

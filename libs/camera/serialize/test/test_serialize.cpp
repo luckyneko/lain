@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <utility>
 #include <variant>
@@ -107,26 +108,26 @@ TEST_CASE("every distortion model round-trips, under its own stable key", "[came
 		REQUIRE(document.find("distortion") != nullptr);
 		CHECK(*document.find("distortion")->find("type")->asString() == c.key);
 
-		const CameraModelRead read = cameraModelFromValue(document);
+		const data::StrictRead<CameraModel> read = cameraModelFromValue(document);
 		INFO("problems:" << joined(read.problems));
-		REQUIRE(read.model.has_value());
+		REQUIRE(read.value.has_value());
 		CHECK(read.problems.empty());
-		CHECK(read.model->image() == model.image());
-		CHECK(read.model->intrinsics().fx == model.intrinsics().fx);
-		CHECK(read.model->intrinsics().cy == model.intrinsics().cy);
-		CHECK(cameraModelToValue(*read.model) == document); // written back, byte for byte the same document
+		CHECK(read.value->image() == model.image());
+		CHECK(read.value->intrinsics().fx == model.intrinsics().fx);
+		CHECK(read.value->intrinsics().cy == model.intrinsics().cy);
+		CHECK(cameraModelToValue(*read.value) == document); // written back, byte for byte the same document
 	}
 }
 
 TEST_CASE("a camera-model document is read strictly", "[camera][serialize]")
 {
 	const Value good = cameraModelToValue(modelWith(BrownConrady5{-0.11, 0.052, 0.0011, -0.0004, 0.003}));
-	REQUIRE(cameraModelFromValue(good).model.has_value());
+	REQUIRE(cameraModelFromValue(good).value.has_value());
 
 	SECTION("an unknown distortion model is named, not read as no distortion")
 	{
-		const CameraModelRead read = cameraModelFromValue(edited(good, {"distortion", "type"}, Value("brownConrady")));
-		CHECK_FALSE(read.model.has_value());
+		const data::StrictRead<CameraModel> read = cameraModelFromValue(edited(good, {"distortion", "type"}, Value("brownConrady")));
+		CHECK_FALSE(read.value.has_value());
 		INFO("problems:" << joined(read.problems));
 		CHECK(mentions(read.problems, "'distortion.type' is 'brownConrady'"));
 	}
@@ -151,22 +152,22 @@ TEST_CASE("a camera-model document is read strictly", "[camera][serialize]")
 			renamed.set(name == "k2" ? "kk2" : name, coefficient);
 		*value = renamed;
 
-		const CameraModelRead read = cameraModelFromValue(document);
-		CHECK_FALSE(read.model.has_value());
+		const data::StrictRead<CameraModel> read = cameraModelFromValue(document);
+		CHECK_FALSE(read.value.has_value());
 		INFO("problems:" << joined(read.problems));
 		CHECK(mentions(read.problems, "'distortion.value.kk2' is not a known key"));
 		CHECK(mentions(read.problems, "'distortion.value.k2' is missing"));
 	}
 	SECTION("a value of the wrong kind is named")
 	{
-		const CameraModelRead read = cameraModelFromValue(edited(good, {"intrinsics", "fx"}, Value("640")));
-		CHECK_FALSE(read.model.has_value());
+		const data::StrictRead<CameraModel> read = cameraModelFromValue(edited(good, {"intrinsics", "fx"}, Value("640")));
+		CHECK_FALSE(read.value.has_value());
 		CHECK(mentions(read.problems, "'intrinsics.fx' is a string"));
 	}
 	SECTION("parameters that are not a camera come back with create's reasons")
 	{
-		const CameraModelRead read = cameraModelFromValue(edited(good, {"intrinsics", "fx"}, Value(-640.0)));
-		CHECK_FALSE(read.model.has_value());
+		const data::StrictRead<CameraModel> read = cameraModelFromValue(edited(good, {"intrinsics", "fx"}, Value(-640.0)));
+		CHECK_FALSE(read.value.has_value());
 		CHECK(mentions(read.problems, "fx"));
 	}
 	SECTION("a document with no version, or a newer one, is refused")
@@ -196,35 +197,45 @@ TEST_CASE("a board specification round-trips in millimetres, exactly", "[camera]
 	instance.squareLength.value = core::Length::from<core::Length::Millimetres>(23.7);
 	instance.squareLength.lowerBound = core::Length::from<core::Length::Millimetres>(23.65);
 	const board::Specification spec =
-		*board::Specification::create(*board::Pattern::create(p).pattern, instance).specification;
+		*board::Specification::create(p, instance).specification;
 
 	const Value document = board::specificationToValue(spec);
 	CHECK(document.find("instance")->find("squareLengthMm")->asDouble() == 23.7);
 	CHECK(document.find("instance")->find("squareUpperBoundMm") == nullptr); // absent, not zero
 
-	const board::SpecificationRead read = board::specificationFromValue(document);
+	const data::StrictRead<board::Specification> read = board::specificationFromValue(document);
 	INFO("problems:" << joined(read.problems));
-	REQUIRE(read.specification.has_value());
-	CHECK(read.specification->pattern().fingerprint() == spec.pattern().fingerprint());
-	CHECK(read.specification->instance().squareLength.value == core::Length::from<core::Length::Millimetres>(23.7));
-	CHECK(read.specification->instance().squareLength.lowerBound == core::Length::from<core::Length::Millimetres>(23.65));
-	CHECK_FALSE(read.specification->instance().squareLength.upperBound.has_value());
-	CHECK(read.specification->instance().identity == "print 2");
+	REQUIRE(read.value.has_value());
+	CHECK(read.value->pattern().fingerprint() == spec.pattern().fingerprint());
+	CHECK(read.value->instance().squareLength.value == core::Length::from<core::Length::Millimetres>(23.7));
+	CHECK(read.value->instance().squareLength.lowerBound == core::Length::from<core::Length::Millimetres>(23.65));
+	CHECK_FALSE(read.value->instance().squareLength.upperBound.has_value());
+	CHECK(read.value->instance().identity == "print 2");
 
 	SECTION("a misspelled dictionary is named, not read as the first one")
 	{
-		const board::SpecificationRead bad =
+		const data::StrictRead<board::Specification> bad =
 			board::specificationFromValue(edited(document, {"pattern", "dictionary"}, Value("ARUCO_6X6_250")));
-		CHECK_FALSE(bad.specification.has_value());
+		CHECK_FALSE(bad.value.has_value());
 		INFO("problems:" << joined(bad.problems));
 		CHECK(mentions(bad.problems, "'pattern.dictionary' is 'ARUCO_6X6_250'"));
 	}
 	SECTION("a pattern that is not a board comes back with create's reasons")
 	{
-		const board::SpecificationRead bad =
+		const data::StrictRead<board::Specification> bad =
 			board::specificationFromValue(edited(document, {"pattern", "squaresX"}, Value(std::uint64_t{1})));
-		CHECK_FALSE(bad.specification.has_value());
+		CHECK_FALSE(bad.value.has_value());
 		CHECK(mentions(bad.problems, "2x2"));
+	}
+	SECTION("a document wrong in both its parts says so of both")
+	{
+		const Value pattern = edited(document, {"pattern", "squaresX"}, Value(std::uint64_t{1}));
+		const data::StrictRead<board::Specification> bad =
+			board::specificationFromValue(edited(pattern, {"instance", "identity"}, Value("")));
+		CHECK_FALSE(bad.value.has_value());
+		INFO("problems:" << joined(bad.problems));
+		CHECK(mentions(bad.problems, "2x2"));
+		CHECK(mentions(bad.problems, "needs an identity"));
 	}
 }
 
@@ -315,20 +326,20 @@ TEST_CASE("a registered rig round-trips, every transform as it was written", "[c
 		  rig.cameras[1].referenceFromCamera.rotation().w);
 	CHECK(second.find("referenceFromCamera")->find("translation")->find("y")->asDouble() == -0.004);
 
-	const registration::RegisteredRigRead read = registration::registeredRigFromValue(document);
+	const data::StrictRead<registration::RegisteredRig> read = registration::registeredRigFromValue(document);
 	INFO("problems:" << joined(read.problems));
-	REQUIRE(read.rig.has_value());
+	REQUIRE(read.value.has_value());
 	CHECK(read.problems.empty());
-	CHECK(read.rig->reference == rig.reference);
-	CHECK(read.rig->scale.scale == rig.scale.scale);
-	CHECK(read.rig->scale.evidence == rig.scale.evidence);
-	REQUIRE(read.rig->cameras.size() == rig.cameras.size());
+	CHECK(read.value->reference == rig.reference);
+	CHECK(read.value->scale.scale == rig.scale.scale);
+	CHECK(read.value->scale.evidence == rig.scale.evidence);
+	REQUIRE(read.value->cameras.size() == rig.cameras.size());
 	for (std::size_t c = 0; c < rig.cameras.size(); ++c)
 	{
 		INFO("camera " << rig.cameras[c].camera.value);
-		CHECK(read.rig->cameras[c].camera == rig.cameras[c].camera);
-		CHECK(read.rig->cameras[c].referenceFromCamera.translation() == rig.cameras[c].referenceFromCamera.translation());
-		CHECK(rotationDifference(read.rig->cameras[c].referenceFromCamera, rig.cameras[c].referenceFromCamera) <= 1e-15);
+		CHECK(read.value->cameras[c].camera == rig.cameras[c].camera);
+		CHECK(read.value->cameras[c].referenceFromCamera.translation() == rig.cameras[c].referenceFromCamera.translation());
+		CHECK(rotationDifference(read.value->cameras[c].referenceFromCamera, rig.cameras[c].referenceFromCamera) <= 1e-15);
 	}
 
 	SECTION("an arbitrary scale says so by name")
@@ -337,30 +348,30 @@ TEST_CASE("a registered rig round-trips, every transform as it was written", "[c
 		arbitrary.scale = {registration::Scale::Arbitrary, "the median landmark depth from /rig/cam0 is 1"};
 		const Value written = registration::registeredRigToValue(arbitrary);
 		CHECK(*written.find("scale")->find("scale")->asString() == "Arbitrary");
-		const registration::RegisteredRigRead back = registration::registeredRigFromValue(written);
-		REQUIRE(back.rig.has_value());
-		CHECK(back.rig->scale.scale == registration::Scale::Arbitrary);
+		const data::StrictRead<registration::RegisteredRig> back = registration::registeredRigFromValue(written);
+		REQUIRE(back.value.has_value());
+		CHECK(back.value->scale.scale == registration::Scale::Arbitrary);
 	}
 	SECTION("cameras listed in another order are read in the rig's")
 	{
 		Value shuffled = document;
 		std::swap(cameraOf(shuffled, 0), cameraOf(shuffled, 2));
-		const registration::RegisteredRigRead back = registration::registeredRigFromValue(shuffled);
+		const data::StrictRead<registration::RegisteredRig> back = registration::registeredRigFromValue(shuffled);
 		INFO("problems:" << joined(back.problems));
-		REQUIRE(back.rig.has_value());
+		REQUIRE(back.value.has_value());
 		// The same numbers read, so the same rig to the last bit as the document in order gave.
-		CHECK(registration::registeredRigToValue(*back.rig) == registration::registeredRigToValue(*read.rig));
+		CHECK(registration::registeredRigToValue(*back.value) == registration::registeredRigToValue(*read.value));
 	}
 }
 
 TEST_CASE("a rig document is read strictly", "[camera][serialize]")
 {
 	const Value good = registration::registeredRigToValue(threeCameraRig());
-	REQUIRE(registration::registeredRigFromValue(good).rig.has_value());
+	REQUIRE(registration::registeredRigFromValue(good).value.has_value());
 	const auto refused = [](const Value& document)
 	{
-		const registration::RegisteredRigRead read = registration::registeredRigFromValue(document);
-		CHECK_FALSE(read.rig.has_value());
+		const data::StrictRead<registration::RegisteredRig> read = registration::registeredRigFromValue(document);
+		CHECK_FALSE(read.value.has_value());
 		CHECK_FALSE(read.problems.empty());
 		return read.problems;
 	};
@@ -408,6 +419,15 @@ TEST_CASE("a rig document is read strictly", "[camera][serialize]")
 			zero.set(part, Value(0.0));
 		memberOf(cameraOf(document, 1), "referenceFromCamera").set("rotation", zero);
 		CHECK(mentions(refused(document), "its norm is 0"));
+	}
+	SECTION("a rotation that holds a NaN is refused as no unit quaternion")
+	{
+		Value document = good;
+		memberOf(memberOf(cameraOf(document, 1), "referenceFromCamera"), "rotation")
+			.set("w", Value(std::numeric_limits<double>::quiet_NaN()));
+		const std::vector<std::string> problems = refused(document);
+		INFO("problems:" << joined(problems));
+		CHECK(mentions(problems, "'cameras[1].referenceFromCamera.rotation' is not a unit quaternion"));
 	}
 	SECTION("the reference must be one of the cameras, and its transform the identity")
 	{

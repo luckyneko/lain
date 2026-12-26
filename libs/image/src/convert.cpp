@@ -123,6 +123,40 @@ namespace lain::image
 		return dst;
 	}
 
+	// --- convert to a PixelFormat and a ColorSpace --------------------------------
+
+	// The float format of `model`'s own channels.
+	static PixelFormat floatFormatOf(ColorModel model)
+	{
+		switch (model)
+		{
+			case ColorModel::Gray:
+				return PixelFormat::Gray32F;
+			case ColorModel::GrayAlpha:
+				return PixelFormat::GrayAlpha32F;
+			case ColorModel::RGB:
+				return PixelFormat::RGB32F;
+			case ColorModel::RGBA:
+				return PixelFormat::RGBA32F;
+		}
+		return PixelFormat::RGBA32F;
+	}
+
+	// The curve is undone in the source's own channels, not in the target's, which keeps what is held at
+	// once small: widened to RGBA first, an 8192 x 8192 Gray32F image (268 MB) would become two RGBA32F
+	// copies of 1 GB each. Each step is its own statement, so what it was made from is let go of before the
+	// next is made.
+	Image convert(const Image& src, PixelFormat dstFormat, ColorSpace dstSpace)
+	{
+		if (!src.valid())
+			return {};
+		if (src.colorSpace() == dstSpace)
+			return src.pixelFormat() == dstFormat ? src : convert(src, dstFormat);
+		const PixelFormat wide = floatFormatOf(src.formatDescriptor().model);
+		const Image curved = src.pixelFormat() == wide ? convert(src, dstSpace) : convert(convert(src, wide), dstSpace);
+		return convert(curved, dstFormat);
+	}
+
 	// --- convert to an AlphaMode --------------------------------------------------
 
 	Image convert(const Image& src, AlphaMode dstAlpha)

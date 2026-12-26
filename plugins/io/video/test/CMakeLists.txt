@@ -1,6 +1,7 @@
 # Aggregator test (Catch2): registerVideoCodecs() wires exactly the codecs this build has — of
 # which there are legitimately zero when the plugin is off or unavailable.
 
+get_property(_lain_video_codecs GLOBAL PROPERTY LAIN_VIDEO_CODECS)
 list(LENGTH _lain_video_codecs _lain_video_codec_count)
 
 add_executable(test-io-video-codecs

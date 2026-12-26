@@ -5,6 +5,7 @@
 #include <lain/string/format.h>
 
 #include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -88,6 +89,35 @@ namespace lain::camera
 		return result;
 	}
 
+	ModelResult CameraModel::pinhole(const ImageGeometry& image, double verticalFovDegrees)
+	{
+		// Asked here, since at 180 degrees rounding leaves a focal length that is tiny but positive.
+		if (!(verticalFovDegrees > 0 && verticalFovDegrees < 180))
+		{
+			ModelResult refused;
+			refused.diagnostics.push_back({ModelProblem::NonPositiveFocalLength,
+										   lain::string::format("a vertical field of view of {} degrees is not between 0 and 180", verticalFovDegrees)});
+			return refused;
+		}
+		CameraModelParameters parameters;
+		parameters.image = image;
+		Intrinsics& k = parameters.intrinsics;
+		k.fx = k.fy = double(image.height) / (2.0 * std::tan(math::radians(verticalFovDegrees) / 2.0));
+		// Pixel (0, 0) is the first pixel's centre, so the middle of the image is half a pixel back.
+		k.cx = (double(image.width) - 1.0) / 2.0;
+		k.cy = (double(image.height) - 1.0) / 2.0;
+		return create(parameters);
+	}
+
+	bool CameraModel::operator==(const CameraModel& rhs) const
+	{
+		const Intrinsics& a = intrinsics();
+		const Intrinsics& b = rhs.intrinsics();
+		return image() == rhs.image() && a.fx == b.fx && a.fy == b.fy && a.cx == b.cx && a.cy == b.cy &&
+			   modelOf(distortion()) == modelOf(rhs.distortion()) &&
+			   coefficients(distortion()) == coefficients(rhs.distortion());
+	}
+
 	std::string CameraModel::toString() const
 	{
 		const ImageGeometry& image = m_parameters.image;
@@ -103,9 +133,40 @@ namespace lain::camera
 
 	// --- free functions ---------------------------------------------------------
 
+	ModelResult scaled(const CameraModel& model, const ImageGeometry& image)
+	{
+		CameraModelParameters parameters = model.parameters();
+		const double sx = double(image.width) / double(model.image().width);
+		const double sy = double(image.height) / double(model.image().height);
+		Intrinsics& k = parameters.intrinsics;
+		// u + 0.5 is a pixel coordinate's distance from the image's left edge, which is what scales.
+		k.fx *= sx;
+		k.fy *= sy;
+		k.cx = (k.cx + 0.5) * sx - 0.5;
+		k.cy = (k.cy + 0.5) * sy - 0.5;
+		parameters.image = image;
+		return CameraModel::create(parameters);
+	}
+
 	Applicability applicability(const CameraModel& model, const ImageGeometry& footage)
 	{
 		return model.image() == footage ? Applicability::Unknown : Applicability::Incompatible;
+	}
+
+	std::optional<math::Vec2d> project(const CameraModel& model, const math::Vec3d& point)
+	{
+		const Projection<double> pixel = project(model, point.x, point.y, point.z);
+		if (!pixel.ok())
+			return std::nullopt;
+		return math::Vec2d{pixel.u, pixel.v};
+	}
+
+	std::optional<math::Vec3d> unproject(const CameraModel& model, const math::Vec2d& pixel)
+	{
+		const Unprojection<double> ray = unproject(model, pixel.x, pixel.y);
+		if (!ray.ok())
+			return std::nullopt;
+		return math::Vec3d{ray.x, ray.y, ray.z};
 	}
 
 	bool contains(const CameraModel& model, double u, double v)

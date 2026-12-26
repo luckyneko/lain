@@ -4,10 +4,6 @@
 #include <lain/camera/board/specification.h>
 #include <lain/data/data.h>
 
-#include <optional>
-#include <string>
-#include <vector>
-
 // Board specifications as documents: {pattern, instance}.
 namespace lain::camera::board
 {
@@ -30,17 +26,11 @@ namespace lain::camera::board
 
 	data::Value specificationToValue(const Specification& specification);
 
-	struct SpecificationRead
-	{
-		std::optional<Specification> specification;
-		std::vector<std::string> problems; // empty exactly when `specification` is set
-	};
-
-	// A specification from its parts, through Pattern::create and Specification::create, with every
-	// diagnostic as a problem.
-	SpecificationRead specificationFrom(const SpecificationParameters& parameters);
+	// A specification from its parts, through Specification::create, with every diagnostic as a
+	// problem.
+	data::StrictRead<Specification> specificationFrom(const SpecificationParameters& parameters);
 
 	// A board specification from a document, read strictly (data::fromValueStrict): a misspelled
 	// dictionary name is a problem, not the first dictionary. Then specificationFrom.
-	SpecificationRead specificationFromValue(const data::Value& document);
+	data::StrictRead<Specification> specificationFromValue(const data::Value& document);
 } // namespace lain::camera::board

@@ -2,7 +2,10 @@
 
 #include "lain/camera/cameramodel.h"
 
+#include <lain/math/types.h>
+
 #include <array>
+#include <optional>
 #include <type_traits>
 #include <variant>
 
@@ -79,6 +82,12 @@ namespace lain::camera
 		return std::visit([&](const auto& d)
 						  { return d.unproject(d.coefficients(), xd, yd, model.domain()); }, model.distortion());
 	}
+
+	// project() and unproject() over double vectors: the pixel a camera-frame point projects to, and
+	// the unit ray through a pixel. Nothing wherever the scalar function's status is not Ok; a caller
+	// that needs to know which failure it was asks that function.
+	std::optional<math::Vec2d> project(const CameraModel& model, const math::Vec3d& point);
+	std::optional<math::Vec3d> unproject(const CameraModel& model, const math::Vec2d& pixel);
 
 	// Whether pixel (u, v) lies inside the model's image rectangle.
 	bool contains(const CameraModel& model, double u, double v);

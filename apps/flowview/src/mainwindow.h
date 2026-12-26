@@ -16,6 +16,7 @@
 #include <lain/gui/context.h>
 
 #include <memory>
+#include <string>
 
 namespace flowview
 {
@@ -35,6 +36,9 @@ namespace flowview
 	public:
 		bool onInit(lain::app::Window& window) override;
 		void onRender(lain::app::Window& window, const lain::app::TimeState& time) override;
+		// The close button goes through the document's guard, as Quit does: with unsaved work the window
+		// stays open while the question is asked.
+		bool onCloseRequested(lain::app::Window& window) override;
 		void onShutdown(lain::app::Window& window) override;
 
 	private:
@@ -58,6 +62,9 @@ namespace flowview
 		// A document swap happened at the end of last frame: drop its thumbnails at the top of this
 		// one, never in the swap itself, which runs after the panes have drawn them (see onRender).
 		bool m_dropPreviews = false;
+
+		// Why the last frame was not drawn, so it is logged only when it changes.
+		std::string m_renderError;
 
 		// The shared model the panes read/write: graph-adjacent metadata, cross-pane signals, and the
 		// document / pending-load state. The window owns it and hands panes a reference.

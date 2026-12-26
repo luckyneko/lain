@@ -15,20 +15,15 @@ namespace flowview
 {
 	using namespace lain;
 
-	FileResult<camera::CameraModel> loadCameraModel(const core::Uri& uri)
+	data::StrictRead<camera::CameraModel> loadCameraModel(const core::Uri& uri)
 	{
-		FileResult<camera::CameraModel> result;
 		const std::optional<data::Value> document = io::data::load(uri);
 		if (!document)
-		{
-			result.problems.push_back(uri.toString() + ": could not be loaded as a document");
-			return result;
-		}
-		camera::CameraModelRead read = camera::cameraModelFromValue(*document);
-		for (const std::string& problem : read.problems)
-			result.problems.push_back(uri.toString() + ": " + problem);
-		result.value = std::move(read.model);
-		return result;
+			return {std::nullopt, {uri.toString() + ": could not be loaded as a document"}};
+		data::StrictRead<camera::CameraModel> read = camera::cameraModelFromValue(*document);
+		for (std::string& problem : read.problems)
+			problem = uri.toString() + ": " + problem;
+		return read;
 	}
 
 	bool saveCameraModel(const core::Uri& uri, const camera::CameraModel& model)
@@ -36,20 +31,15 @@ namespace flowview
 		return io::data::save(uri, camera::cameraModelToValue(model));
 	}
 
-	FileResult<camera::registration::RegisteredRig> loadRegisteredRig(const core::Uri& uri)
+	data::StrictRead<camera::registration::RegisteredRig> loadRegisteredRig(const core::Uri& uri)
 	{
-		FileResult<camera::registration::RegisteredRig> result;
 		const std::optional<data::Value> document = io::data::load(uri);
 		if (!document)
-		{
-			result.problems.push_back(uri.toString() + ": could not be loaded as a document");
-			return result;
-		}
-		camera::registration::RegisteredRigRead read = camera::registration::registeredRigFromValue(*document);
-		for (const std::string& problem : read.problems)
-			result.problems.push_back(uri.toString() + ": " + problem);
-		result.value = std::move(read.rig);
-		return result;
+			return {std::nullopt, {uri.toString() + ": could not be loaded as a document"}};
+		data::StrictRead<camera::registration::RegisteredRig> read = camera::registration::registeredRigFromValue(*document);
+		for (std::string& problem : read.problems)
+			problem = uri.toString() + ": " + problem;
+		return read;
 	}
 
 	bool saveRegisteredRig(const core::Uri& uri, const camera::registration::RegisteredRig& rig)
@@ -131,20 +121,20 @@ namespace flowview
 		return problems;
 	}
 
-	// One value per camera of `folder`, each through `one` (an entry to a FileResult<T>). Every camera is
+	// One value per camera of `folder`, each through `one` (an entry to a data::StrictRead<T>). Every camera is
 	// tried, so a refusal names each bad one rather than only the first; `none` says what a folder with no
 	// camera lacks. Entries that would be one camera are refused, each name with all its entries.
 	template <typename T, typename One>
-	static FileResult<std::vector<T>> eachCamera(const std::filesystem::path& folder, RigFolder kind, const char* none, One one)
+	static data::StrictRead<std::vector<T>> eachCamera(const std::filesystem::path& folder, RigFolder kind, const char* none, One one)
 	{
-		FileResult<std::vector<T>> result;
+		data::StrictRead<std::vector<T>> result;
 		std::vector<T> values;
 		const std::vector<RigEntry> cameras = rigCameras(folder, kind, result.problems);
 		const std::vector<std::string> shared = sharedNames(cameras);
 		result.problems.insert(result.problems.end(), shared.begin(), shared.end());
 		for (const RigEntry& found : cameras)
 		{
-			FileResult<T> value = one(found.entry);
+			data::StrictRead<T> value = one(found.entry);
 			if (value.value)
 				values.push_back(std::move(*value.value));
 			result.problems.insert(result.problems.end(), value.problems.begin(), value.problems.end());
@@ -156,19 +146,19 @@ namespace flowview
 		return result;
 	}
 
-	FileResult<std::vector<camera::CameraModel>> loadRigModels(const std::filesystem::path& folder)
+	data::StrictRead<std::vector<camera::CameraModel>> loadRigModels(const std::filesystem::path& folder)
 	{
 		return eachCamera<camera::CameraModel>(folder, RigFolder::Models, "holds no camera-model documents (.json)",
 											   [](const std::filesystem::path& entry)
 											   { return loadCameraModel(core::Uri::fromPath(entry)); });
 	}
 
-	FileResult<std::vector<media::FrameSequence>> openRigFootage(const std::filesystem::path& folder)
+	data::StrictRead<std::vector<media::FrameSequence>> openRigFootage(const std::filesystem::path& folder)
 	{
 		return eachCamera<media::FrameSequence>(folder, RigFolder::Footage, "holds no footage",
 												[](const std::filesystem::path& entry)
 												{
-													FileResult<media::FrameSequence> footage;
+													data::StrictRead<media::FrameSequence> footage;
 													footage.value = io::sequence::open(core::Uri::fromPath(entry));
 													if (!footage.value)
 														footage.problems.push_back(entry.string() + ": could not be opened as footage");

@@ -31,6 +31,15 @@ namespace lain::image
 	// first and the alpha mode second (as flow-example's BlurNode does).
 	Image convert(const Image& src, ColorSpace dstSpace);
 
+	// Convert to a PixelFormat and a ColorSpace at once, as a device's texture or a display's 8-bit
+	// sRGB wants. The curve is applied in float, in the source's own channels, and the format changed
+	// after it, so an 8-bit result is quantised once, after its curve, never before; and beside the
+	// source it holds at most one float copy of its own channels and the result. The same as the two
+	// conversions above with the space's in float, texel for texel. Already in both, the source comes
+	// back as it is. REQUIRES what each of the two does: a known source space, and dstSpace Linear for
+	// a reduction to Gray.
+	Image convert(const Image& src, PixelFormat dstFormat, ColorSpace dstSpace);
+
 	// Convert to an AlphaMode: premultiplies / un-premultiplies the color channels by alpha
 	// (alpha-bearing formats; a no-op on formats without alpha). REQUIRES a known
 	// (non-Unspecified) source alpha mode.

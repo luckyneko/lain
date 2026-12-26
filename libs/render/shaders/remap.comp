@@ -1,0 +1,155 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+// The remap of a picture drawn through a ray table (ADR-0028): each camera pixel adds the bilinear blend,
+// from one tile of the intermediate image, of every one of its s x s rays that the tile takes. One
+// dispatch per tile and band, both pushed; resolve.frag divides by s * s once every tile has added its
+// share. A ray is its pixel's four corner rays blended (RayTable::direction); its face is its major axis,
+// ties to the earlier face (camera::cubeFaceOf); a tile takes it when the floor of where it lands lies in
+// the tile's interior. raytable.cpp cuts the faces and tiles so that whatever these choose is drawn, float
+// arithmetic included, and test_raytable.cpp checks that it did. The blocks must match blocks.h's.
+
+#include "shared.glsl"
+
+layout(local_size_x = kGroupSide, local_size_y = kGroupSide) in;
+
+struct Tile
+{
+	vec4 face;	  // x: focal length, yz: principal point, both in face texels
+	ivec4 texels; // the tile's first texel column and row, then its last, of the face
+	ivec4 open;	  // whether its left, top, right and bottom edges are open
+	ivec4 pixels; // the camera pixels it serves: first column and row, then end
+	ivec4 rule;	  // x: its face's axis (kFront to kUp), y: 1 when faces are chosen by major axis
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Tiles
+{
+	Tile tiles[]; // every tile of the ray table
+};
+
+layout(push_constant) uniform Push
+{
+	uint tile;	  // which of tiles this dispatch adds
+	uint samples; // s
+	int first;	  // the first camera row of the band it adds it to
+	int end;	  // and its end
+	int width;	  // the camera's image
+}
+push;
+
+// The tile, as drawn: its render target, finished for compute.
+layout(set = 0, binding = 1) uniform texture2D intermediate;
+
+layout(std430, set = 0, binding = 2) readonly buffer Corners
+{
+	vec4 corners[]; // the band's pixel-corner rays, its rows and one more, width + 1 a row
+};
+
+layout(std430, set = 0, binding = 3) buffer Sums
+{
+	vec4 sums[]; // the band's pixels, each the sum so far of its rays' blends
+};
+
+int majorAxis(vec3 d)
+{
+	int axis = kFront;
+	float best = d.z;
+	if (d.x > best)
+	{
+		axis = kRight;
+		best = d.x;
+	}
+	if (-d.x > best)
+	{
+		axis = kLeft;
+		best = -d.x;
+	}
+	if (d.y > best)
+	{
+		axis = kDown;
+		best = d.y;
+	}
+	if (-d.y > best)
+		axis = kUp;
+	return axis;
+}
+
+// `d` in the frame of the face along `axis`: choosing and negating components, as lain::camera's inFace.
+vec3 inFace(int axis, vec3 d)
+{
+	if (axis == kRight)
+		return vec3(-d.z, d.y, d.x);
+	if (axis == kLeft)
+		return vec3(d.z, d.y, -d.x);
+	if (axis == kDown)
+		return vec3(d.x, -d.z, d.y);
+	if (axis == kUp)
+		return vec3(d.x, d.z, -d.y);
+	return d;
+}
+
+bool accepts(Tile tile, ivec2 at)
+{
+	return (tile.open.x != 0 || at.x >= tile.texels.x) && (tile.open.z != 0 || at.x < tile.texels.z) &&
+		   (tile.open.y != 0 || at.y >= tile.texels.y) && (tile.open.w != 0 || at.y < tile.texels.w);
+}
+
+vec4 texel(Tile tile, ivec2 at)
+{
+	// A ray lands at least the guard band inside its face, so this only keeps a read inside the tile.
+	return texelFetch(intermediate, clamp(at, ivec2(0), tile.texels.zw - tile.texels.xy), 0);
+}
+
+void main()
+{
+	const Tile tile = tiles[push.tile];
+	const int first = max(tile.pixels.y, push.first);
+	const int end = min(tile.pixels.w, push.end);
+	const ivec2 pixel = ivec2(tile.pixels.x, first) + ivec2(gl_GlobalInvocationID.xy);
+	if (pixel.x >= tile.pixels.z || pixel.y >= end)
+		return;
+
+	const int width = push.width;
+	const int row = pixel.y - push.first;
+	const vec3 c00 = corners[row * (width + 1) + pixel.x].xyz;
+	const vec3 c10 = corners[row * (width + 1) + pixel.x + 1].xyz;
+	const vec3 c01 = corners[(row + 1) * (width + 1) + pixel.x].xyz;
+	const vec3 c11 = corners[(row + 1) * (width + 1) + pixel.x + 1].xyz;
+
+	const int s = int(push.samples);
+	vec4 sum = vec4(0.0);
+	for (int j = 0; j < s; ++j)
+	{
+		const float b = (float(j) + 0.5) / float(s);
+		for (int k = 0; k < s; ++k)
+		{
+			const float a = (float(k) + 0.5) / float(s);
+			// Not normalised: choosing a face and projecting onto it are both ratios.
+			const vec3 top = c00 + a * (c10 - c00);
+			const vec3 bottom = c01 + a * (c11 - c01);
+			const vec3 d = top + b * (bottom - top);
+			const int axis = tile.rule.y != 0 ? majorAxis(d) : kFront;
+			if (axis != tile.rule.x)
+				continue;
+			const vec3 f = inFace(axis, d);
+			const vec2 q = tile.face.x * (f.xy / f.z) + tile.face.yz;
+			const vec2 low = floor(q);
+			const ivec2 at = ivec2(low);
+			if (!accepts(tile, at))
+				continue;
+			// Texel i of the face sits at face coordinate i. Written a + t (b - a), so equal texels blend
+			// to themselves exactly.
+			const vec2 t = q - low;
+			const ivec2 local = at - tile.texels.xy;
+			const vec4 t00 = texel(tile, local);
+			const vec4 t10 = texel(tile, local + ivec2(1, 0));
+			const vec4 t01 = texel(tile, local + ivec2(0, 1));
+			const vec4 t11 = texel(tile, local + ivec2(1, 1));
+			const vec4 upper = t00 + t.x * (t10 - t00);
+			const vec4 lower = t01 + t.x * (t11 - t01);
+			sum += upper + t.y * (lower - upper);
+		}
+	}
+	sums[row * width + pixel.x] += sum;
+}
