@@ -97,7 +97,7 @@ namespace lain::render::detail
 			camera::ProjectionStatus why = camera::ProjectionStatus::Ok;
 		};
 		std::vector<Missing> missing(rows);
-		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(rows),
+		task::range(task::PerItem, std::ptrdiff_t{0}, std::ptrdiff_t(rows), std::ptrdiff_t{1},
 					[&](std::ptrdiff_t y)
 					{
 						for (std::size_t x = 0; x < row; ++x)
@@ -168,7 +168,7 @@ namespace lain::render::detail
 			std::uint32_t x = 0;
 		};
 		std::vector<Worst> worst(height);
-		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(height),
+		task::range(task::PerItem, std::ptrdiff_t{0}, std::ptrdiff_t(height), std::ptrdiff_t{1},
 					[&](std::ptrdiff_t y)
 					{
 						Worst& of = worst[std::size_t(y)];
@@ -343,7 +343,7 @@ namespace lain::render::detail
 	{
 		const camera::ImageGeometry image = table.model().image();
 		std::vector<CandidateStats> rowStats(image.height);
-		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(image.height),
+		task::range(task::PerItem, std::ptrdiff_t{0}, std::ptrdiff_t(image.height), std::ptrdiff_t{1},
 					[&](std::ptrdiff_t y)
 					{
 						CandidateStats& stats = rowStats[std::size_t(y)];
@@ -476,7 +476,7 @@ namespace lain::render::detail
 		const std::uint32_t width = m_model.image().width;
 		const std::uint32_t height = m_model.image().height;
 		std::vector<std::vector<PixelRect>> rowRects(height, std::vector<PixelRect>(m_tiles.size()));
-		task::range(std::ptrdiff_t{0}, std::ptrdiff_t(height),
+		task::range(task::PerItem, std::ptrdiff_t{0}, std::ptrdiff_t(height), std::ptrdiff_t{1},
 					[&](std::ptrdiff_t y)
 					{
 						std::vector<PixelRect>& rects = rowRects[std::size_t(y)];

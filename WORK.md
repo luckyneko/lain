@@ -22570,25 +22570,121 @@ reports print it, so the registration goldens move. A graph saved with the param
 a parameter its node does not declare and says so (`libs/flow/serialize/src/serialize.cpp`; read, not run).
 flowview registers a codec and an editor for the policy (`graphio.cpp`, `parameditors.cpp`), which go with it.
 
-### Found and not fixed: stopping the pool under a task that waits on nested work never returns
+### Fixed 2026-12-26, and `multi`'s pin moves with it: stopping the pool under a task that waits on nested work
 
 Seen once, 2026-12-24. A full `ctest -j8` (macOS Release, at `ceb566b`) stayed 2 h 56 min on `test-render`'s "a
 host with a frame to draw is told a camera's ray table is being built, and never waits", with one core busy, until
-the case was stopped by hand. Every other full run that day passed. A sample of the process had the main thread in
-`multi::details::WorkerPool::stop()`, joining, and the pool's one worker in the `task::range` of
-`RayTable::castCorners`, in `Context::tryRunSteal` and `sched_yield`.
+the case was stopped by hand. A sample of the process had the main thread in `multi::details::WorkerPool::stop()`,
+joining, and the pool's one worker in the `task::range` of `RayTable::castCorners`, in `Context::tryRunSteal` and
+`sched_yield`.
 
-Read, not reproduced: `WorkerPool::stop()` (`extern/multi/src/workerpool.cpp`) deactivates its operation lock
-before it joins the workers, and `tryStealAny` answers false once the lock is deactivated. A task that submitted a
-batch before that, and waits for it in `Context::runQueueJob`, can take none of it back. Its worker never returns,
-and the drain of what is left runs after the join. In the test the pool is declared after the renderer, so it
-stops first, and the case's last statement leaves a build queued that starts as the scope ends. The renderer's
-destructor waits for a build in flight, so a renderer destroyed before the pool stops is safe.
+**The cause, reproduced the same day.** `WorkerPool::stop()` (`extern/multi/src/workerpool.cpp`) deactivates its
+operation lock before it joins the workers, and `tryStealAny` answered false once the lock was deactivated. A task
+that had submitted a batch before that, and waited for it in `Context::runQueueJob`, could take none of it back: its
+worker never returned, and the drain of what is left runs after the join. `range`, `each`, `parallel` and a `waitAll`
+on nested `async` all wait this way. Two more threads that `stop()` waits for were refused alike: the one running
+`stop()`, when one leftover it drains waits for another, and a submitter whose task a full deque runs inline.
 
-Owed: a bounded case in `multi` that shows it, the fix there, the test's order, a search of lain's other tests for
-the same order, and whether anything with a build in flight outlives `task::stop()` in `Application`
-(`libs/app/src/application.cpp`). Until then a hung run does not end, since lain's ctest has no timeout: the run
-that verified the merge above was given `--timeout 1200` by hand.
+**The fix, in `multi`** (`b6db598`, merged as [multi's pull request 2](https://github.com/luckyneko/multi/pull/2)):
+stealing has an operation lock of its own, `m_stealLock`, which `stop()` closes last. It closes the pool to new work,
+joins the workers, drains what is left, then refuses thieves and frees the deques. Nothing can be queued after the
+first step, so the deques only shrink, and until they are empty any thread that waits by stealing can take from them,
+outside threads included. A stolen task keeps its slot while it runs, so `stop()` returns only once every queued task
+has finished, whichever thread ran it. Before, one that an outside thread stole just ahead of the close could outlast
+it. A submit after the close still runs inline.
+
+An earlier version let only the threads `stop()` waits for go on stealing, by a thread-local record of the pools each
+one held. The repo owner refused it, and it covered less: a task waiting through an outside thread still hung.
+
+**`stop()` is for application shutdown.** Calling it in a task, or having a task wait for it to return, is programmer
+error, since it waits for that task. Lain calls it in three places, `Application::shutdown`, `flowview-examples`' main
+and `lain::testing::ThreadPool`'s destructor, and none is in a task.
+
+**The pin moves** from `0e2a6ce` to `4c2626e`, `multi`'s `develop` with the fix merged: the 32 commits up to `95d7cd3`,
+then the fix. Decided 2026-12-24: the move was planned for after M15 merged, and is made now rather than porting the
+fix to the old version. What the 32 bring that lain can see:
+
+- **`each` and `range` without a policy run in chunks** (`2dacbf9`), `multi::Auto`'s four a thread, where they made one
+  task an item. A throw now ends the rest of its chunk, and items that wait for each other can deadlock in one; no
+  body here does either. Eight calls in lain named no policy. Six now ask for `task::PerItem`, which is what they
+  had: the four over a table's rows in `RayTable` (`raytable.cpp`), since chunks made its build slower (measured
+  below), and `RenderedSource::drawAll` (`texturedscene.h`) and flowview's `writeMovingFootage` (`camerafootage.cpp`),
+  which draw a whole frame an item. The other two are in `test_sensor.cpp` and `test_sequencefeatures.cpp`, with 8 and
+  16 items on 4 workers: fewer than the 20 chunks, so still a task each. `lain::camera`'s `bulk` always named its
+  policy.
+- **A waiter with nothing to steal backs off** (`93c5243`, `b14d331`): after 20 ms it sleeps between looks, 1 ms at
+  most, where it spun for the whole wait. A graph run or a calibration that waits on one long task stops burning a
+  core, and may notice its end about 1 ms late.
+- **A parked worker is woken for work queued behind a busy one** (`9fc529e`, `139d343`). A task went to one worker and
+  waited for it, whoever else slept: a camera's ray table could sit behind a two-second bake with the rest of the
+  pool idle.
+- **A recipe's stack stays flat** (`4199ebf`, `a2cbc02`) when its steps run inline, as every step does under
+  `--threads 0`, and when a failed step skips a long chain. Independent steps may run in another order than before
+  under `--threads 0`: still dependency order, and still the same every time.
+- **A step's callable is let go once it has run** (`4cbd991`), not when its handle goes.
+- **`Handle::take(&out)`** (`1f42521`) moves a result out, where `get` copies it. Lain does not use it yet. `get(&out)`
+  on an empty handle answers false (`c8fd18a`), where it was undefined.
+- **`multi`'s own warnings are no longer errors inside lain** (`545ff11`), and it leaves lain's build type alone
+  (`59a772e`).
+
+The rest is a fix for signed ranges wider than their type, which lain has none of (`e315b2b`), and refactors, tests,
+build, docs and benchmarks.
+
+**Lain's prose was read against it**: `CLAUDE.md`, `AGENTS.md`, `CONTEXT.md` (*Waiting on the pool*), every ADR that
+names the pool, and the comments in `libs`, `apps` and `plugins` that do. Two sentences said a participating wait
+spins, in ADR-0024, amended in place, and in `ParallelScheduler::executePlan`; `drawAll`'s "one task a frame" is true
+again by its policy. The rest holds: one task a plan step, waiting by stealing, a pool one short of the machine,
+`--threads 0` inline in dependency order. Dated sections of this file are left as history.
+
+**What chunks do to a ray table's build**, timed by hand on the Mac in Release: `RayTable::build` on the pool, seven
+interleaved runs of each, the median and the range in ms. "Old" is `multi` at `0e2a6ce`; the other two are `95d7cd3`
+with the earlier version of the fix, with the rows in chunks and with a task a row. It was not timed again at
+`4c2626e`: `multi`'s own benchmarks show no measurable difference between the two versions.
+
+| Workers | Picture, model | Old | Chunks | A task a row |
+|---|---|---|---|---|
+| 13 | 320 × 240, Kannala-Brandt | 2.02 (2.01–2.35) | 2.11 (2.09–2.13) | 2.04 (2.00–2.07) |
+| 13 | 640 × 480, Brown-Conrady | 5.45 (5.43–6.54) | 5.51 (5.46–6.17) | 5.46 (5.36–5.56) |
+| 13 | 1920 × 1440, Brown-Conrady | 46.4 (46.4–47.9) | 48.8 (48.5–49.2) | 46.3 (45.9–46.7) |
+| 13 | 1920 × 1440, Kannala-Brandt | 61.8 (61.4–62.6) | 67.0 (66.7–67.9) | 61.3 (61.0–62.1) |
+| 13 | 3840 × 2880, rational | 214 (213–215) | 231 (229–233) | 213 (212–215) |
+| 3 | 3840 × 2880, rational | 607 (599–614) | 617 (606–623) | 598 (595–600) |
+| 1 | 3840 × 2880, rational | 1189 (1180–1199) | 1172 (1160–1187) | 1176 (1155–1186) |
+
+On a full pool chunks cost the large tables 5 to 8 %, with no overlap between the runs, and on 3 workers or 1 the
+three are within about 2 % at every size. So the rows ask for a task each, which builds as fast as the old pin did.
+Why chunks are slower was not looked into; the likely reason is the wait at the end of each pass for the last, larger
+task.
+
+**Lain's side.** The test's pool was declared after its renderer, so it stopped first, and the case's last statement
+leaves a build queued that starts as the scope ends. It hung so rarely because `HeldWorker`'s destructor waits by
+stealing, so the main thread nearly always ran that build itself, and only a worker that took it first could hang.
+The pool is now declared first, so the renderer goes while it still runs, and `ModelRays::~ModelRays` waits for the
+build. "a renderer drawing through one model after another keeps one ray table on the device" had the same order, and
+could meet it only by failing part way; it is turned round too. **No other test has the shape**: every other
+`ThreadPool` in the tree is over calls that join what they start (`flow`'s schedulers, `lain::camera`'s ranges,
+`writeCapture`, `RayTable::build`), or is declared before what does not (flowview's `Runner`).
+
+**Nothing in either app outlives `task::stop()`**, which `Application::shutdown` calls last. rigplan's
+`MainWindow::onShutdown` waits for the asset jobs, then releases the visibility pane, which waits for its counts, and
+destroys the three panes, whose renderers wait for their ray tables. flowview's `onStop` joins the `Runner`; it has
+no renderer.
+
+**The test order is kept**, though the fixed `multi` passes either way: the pool is then the last thing to go, as it is
+in an application.
+
+**Verified.** `multi`'s CI passed all 20 jobs on the pull request: GCC 13 and 14, Clang 17 and 18, MSVC on Windows
+2022 and 2025, and macOS, each in Debug and Release, with ASan and UBSan, TSan, Android and iOS among the rest. It
+adds twelve cases for this. In lain, on the Mac in Release, `test_remap.cpp`'s case with the pool declared last, in a
+copy made to let the worker win, hung every run at the old pin (12 of 12, over four delays) in the place above, and
+passed 240 of 240 at the new one. Lain on `7fbb5fb` with the new pin:
+`ctest -j8` **1780/1780**, 14 of them skipped, with video, OpenCV and Ceres on, and `format-check` clean.
+**Not run:** either app's window, a Debug build of lain, MSVC, GCC, Linux, lain's CI. That runs when `feature/M15` is
+pushed, so until then none of those has built lain against the new `multi`.
+
+**Known in `multi`, and not fixed** (its `CLAUDE.md`, *Known defects*): `start()` can crash if outside threads are
+already using the pool, and `stop()` writes the worker count while `threadCount()` may be reading it. Lain starts the
+pool once, before any other thread uses it, and stops it last.
 
 ### Owed: `lain::camera`, fewer types around its verbs
 
@@ -23645,19 +23741,18 @@ and the same section says how the work is cut into lanes (*› Decided 2026-12-2
 
 ### Known defects, each owed its own commit
 
-Not deferred features — acknowledged bugs, listed here so they stop being rediscovered. **Three are
+Not deferred features — acknowledged bugs, listed here so they stop being rediscovered. **Two are
 open:**
 
-- **Stopping the pool under a task that waits on nested work never returns.** Seen once, 2026-12-24, as a
-  `test-render` case that hung a full run; read to `multi`'s `WorkerPool::stop()`, not reproduced. *(§The M15 pull
-  request and `lain::camera`, reviewed › Found and not fixed.)*
 - **`writeCapture` refuses valid plans**, over camera names that sort differently as folders and as documents.
   *(§The rigplan library, reviewed › Owed, found by the review and not built.)*
 - **`ApplicabilityPolicy::Refuse` refuses every registration**, since `applicability()` never answers Compatible.
   Decided 2026-12-24 and not built: the assessment and the policy are taken out until a capture manifest can
   answer it. *(§The M15 pull request and `lain::camera`, reviewed › Found and not fixed.)*
 
-**Seventeen earlier ones are fixed** — five the M15 review found by reading (2026-12-24: a frame pattern with no
+**Eighteen earlier ones are fixed** — stopping the pool under a task that waits on nested work, which hung a full
+run (2026-12-26; see *The M15 pull request and `lain::camera`, reviewed* › *Fixed 2026-12-26, and `multi`'s pin moves
+with it*), five the M15 review found by reading (2026-12-24: a frame pattern with no
 key, the camera view's blank picture, a message that never expired, Cancel reading a catalogue, a rotation of NaN
 norm; see *The M15 pull request and `lain::camera`, reviewed* › *Fixed 2026-12-24*), the comparison case
 failing on Apple Silicon's GPU (2026-12-05: its

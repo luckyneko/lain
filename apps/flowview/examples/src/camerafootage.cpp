@@ -135,7 +135,7 @@ namespace flowview::examples::footage
 		const camera::CameraModel model = boardCameraModel();
 		const std::vector<math::RigidTransformd> poses = camera::synthetic::arcPath(frames);
 		std::vector<image::Image> drawn(frames);
-		task::range(std::size_t{0}, frames,
+		task::range(task::PerItem, std::size_t{0}, frames, std::size_t{1},
 					[&](std::size_t i)
 					{ drawn[i] = camera::synthetic::render(scene, model, poses[i], i, 2, 2); });
 

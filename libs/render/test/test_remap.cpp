@@ -542,12 +542,12 @@ TEST_CASE("a renderer drawing through one model after another keeps one ray tabl
 	// Each model's corners take over half a block of the device's memory, so a second table beside the first
 	// would need another block, and blocks are never given back: the count is the most ever needed at once.
 	// The models differ by too little to change a tile, so nothing else is made anew.
+	lain::testing::ThreadPool pool(1); // before the renderer, which waits for a table still being built as it goes
 	DEVICE_AND_RENDERER(renderer);
 	camera::CameraModelParameters p;
 	p.image = {1920, 1200};
 	p.intrinsics = {1500, 1510, 961.25, 598.75};
 	Target target(*device, Target::Kind::Light, 1);
-	lain::testing::ThreadPool pool(1);
 	std::size_t blocks = 0;
 	for (int i = 0; i < 6; ++i)
 	{
@@ -584,8 +584,10 @@ TEST_CASE("a renderer drawing through one model after another keeps one ray tabl
 
 TEST_CASE("a host with a frame to draw is told a camera's ray table is being built, and never waits", "[render][raytable][gpu]")
 {
-	DEVICE_AND_RENDERER(renderer);
+	// Before the renderer, so that it stops after the renderer has gone, as an application stops its pool last:
+	// the last frame leaves a table being built, which the renderer waits for as it goes.
 	lain::testing::ThreadPool pool(1);
+	DEVICE_AND_RENDERER(renderer);
 	const Scene scene = litPlane(Lighting{});
 	const Camera camera{modelOf(render::testing::strongCamera(5, 0.5))};
 	Target target(*device, Target::Kind::Light, 1);
